@@ -442,6 +442,10 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
         }
     }
 
+    deinit {
+        invalidateAllEncoders()
+    }
+
     private func invalidateAllEncoders() {
         for session in encoderCache.values {
             VTCompressionSessionInvalidate(session)
@@ -450,6 +454,26 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
         compressionSession = nil
         activeEncoderWidth = 0
         activeEncoderHeight = 0
+    }
+
+    @discardableResult
+    private func encodeFrame(
+        session: VTCompressionSession,
+        imageBuffer: CVPixelBuffer,
+        presentationTimeStamp: CMTime,
+        frameProperties: CFDictionary?
+    ) -> OSStatus {
+        VTCompressionSessionEncodeFrame(
+            session,
+            imageBuffer: imageBuffer,
+            presentationTimeStamp: presentationTimeStamp,
+            duration: .invalid,
+            frameProperties: frameProperties,
+            infoFlagsOut: nil
+        ) { [weak self] status, _, sampleBuffer in
+            guard status == noErr, let sampleBuffer, let self else { return }
+            self.handleEncodedSampleBuffer(sampleBuffer)
+        }
     }
 
     func requestKeyframe() {
@@ -467,14 +491,11 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
                 let nextPTS = CMTime(seconds: baseSec + 0.002, preferredTimescale: 1_000_000)
                 self.lastEncodedPTS = nextPTS
                 let props = [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary
-                VTCompressionSessionEncodeFrame(
-                    session,
+                self.encodeFrame(
+                    session: session,
                     imageBuffer: buf,
                     presentationTimeStamp: nextPTS,
-                    duration: .invalid,
-                    frameProperties: props,
-                    sourceFrameRefcon: nil,
-                    infoFlagsOut: nil
+                    frameProperties: props
                 )
             } else if let activeStream = self.stream,
                       let filter = self.currentFilter,
@@ -509,8 +530,8 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
             self.idleRefineWorkItem = nil
             self.lastEncodedPixelBuffer = nil
             self.croppedPixelBuffer = nil
+            self.invalidateAllEncoders()
         }
-        invalidateAllEncoders()
     }
 
     private func activateEncoder(width: Int32, height: Int32, fps: Int, forceH264: Bool = false) throws {
@@ -542,8 +563,8 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
             encoderSpecification: encoderSpec as CFDictionary,
             imageBufferAttributes: nil,
             compressedDataAllocator: nil,
-            outputCallback: vtOutputCallback,
-            refcon: Unmanaged.passUnretained(self).toOpaque(),
+            outputCallback: nil,
+            refcon: nil,
             compressionSessionOut: &session
         )
         if status != noErr || session == nil {
@@ -557,8 +578,8 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
                 encoderSpecification: nil,
                 imageBufferAttributes: nil,
                 compressedDataAllocator: nil,
-                outputCallback: vtOutputCallback,
-                refcon: Unmanaged.passUnretained(self).toOpaque(),
+                outputCallback: nil,
+                refcon: nil,
                 compressionSessionOut: &session
             )
         }
@@ -660,14 +681,11 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
             forceNextKeyframe = false
             frameProps = [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary
         }
-        let encodeStatus = VTCompressionSessionEncodeFrame(
-            activeSession,
+        let encodeStatus = encodeFrame(
+            session: activeSession,
             imageBuffer: bufferToEncode,
             presentationTimeStamp: pts,
-            duration: .invalid,
-            frameProperties: frameProps,
-            sourceFrameRefcon: nil,
-            infoFlagsOut: nil
+            frameProperties: frameProps
         )
         if encodeStatus != noErr {
             invalidateAllEncoders()
@@ -679,14 +697,11 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
                 let retryProps = (wasForcedKeyframe || wasFirstFrame)
                     ? ([kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary)
                     : nil
-                VTCompressionSessionEncodeFrame(
-                    activeSession,
+                encodeFrame(
+                    session: activeSession,
                     imageBuffer: bufferToEncode,
                     presentationTimeStamp: pts,
-                    duration: .invalid,
-                    frameProperties: retryProps,
-                    sourceFrameRefcon: nil,
-                    infoFlagsOut: nil
+                    frameProperties: retryProps
                 )
             }
         }
@@ -713,14 +728,11 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
                     : CFAbsoluteTimeGetCurrent()
                 let nextPTS = CMTime(seconds: baseSec + 0.016, preferredTimescale: 1_000_000)
                 self.lastEncodedPTS = nextPTS
-                VTCompressionSessionEncodeFrame(
-                    session,
+                self.encodeFrame(
+                    session: session,
                     imageBuffer: buf,
                     presentationTimeStamp: nextPTS,
-                    duration: .invalid,
-                    frameProperties: nil,
-                    sourceFrameRefcon: nil,
-                    infoFlagsOut: nil
+                    frameProperties: nil
                 )
             }
             idleRefineWorkItem = item
@@ -916,7 +928,7 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
         }
     }
 
-    fileprivate func handleEncodedSampleBuffer(_ sampleBuffer: CMSampleBuffer) {
+    private func handleEncodedSampleBuffer(_ sampleBuffer: CMSampleBuffer) {
         guard let dataBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) else { return }
 
         var isKeyframe = false
@@ -1017,16 +1029,4 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
         let wireCodec: UInt8 = isHEVC ? 2 : 1
         onEncodedFrame?(wireCodec, flags, targetWindowID, ptsUS, encodedWidth, encodedHeight, annexB)
     }
-}
-
-private func vtOutputCallback(
-    outputCallbackRefCon: UnsafeMutableRawPointer?,
-    sourceFrameRefCon: UnsafeMutableRawPointer?,
-    status: OSStatus,
-    infoFlags: VTEncodeInfoFlags,
-    sampleBuffer: CMSampleBuffer?
-) {
-    guard status == noErr, let outputCallbackRefCon, let sampleBuffer else { return }
-    let engine = Unmanaged<ScreenCaptureEngine>.fromOpaque(outputCallbackRefCon).takeUnretainedValue()
-    engine.handleEncodedSampleBuffer(sampleBuffer)
 }

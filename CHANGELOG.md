@@ -2,6 +2,17 @@
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。
 
+## [v0.7.8] - 2026-12-01
+
+### 🐛 稳定性修复与中转线路优化
+- **修复 macOS 被控端硬件编码器（VideoToolbox）偶发闪退问题**：
+  - 将 `ScreenCaptureEngine` 的 `VTCompressionSession` 编码回调从裸指针 `Unmanaged.passUnretained` C 回调迁移为安全的 `[weak self]` closure 回调（`outputHandler`），彻底消除窗口关闭或编码器重建时在途异步回调触发 `EXC_BAD_ACCESS`（`vtOutputCallback`）悬空指针崩溃的隐患。
+  - 将 `stopCapture()` 中的编码器销毁统一串行化至 `captureQueue`，并补充 `deinit` 兜底释放，消除停止采集与帧编码提交之间的并发竞态。
+- **已优化中转线路**：
+  - 优化远程中转链路传输稳定性与连接表现，提升跨网中继场景下的远控流畅度。
+
+---
+
 ## [v0.7.7] - 2026-11-25
 
 ### ✨ 体验优化与关键问题修复：全端键鼠输入、精准关窗与输入法气泡隐藏
