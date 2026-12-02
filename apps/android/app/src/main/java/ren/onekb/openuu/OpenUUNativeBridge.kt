@@ -132,6 +132,16 @@ object OpenUUNativeBridge {
     external fun nativeSendAudioControl(handle: Long, enabled: Boolean, muteHost: Boolean): Int
 
     @JvmStatic
+    external fun nativeSendStreamQuality(
+        handle: Long,
+        qualityMode: Int,
+        maxLongEdge: Int,
+        maxFps: Int,
+        maxBitrateKbps: Int,
+        preferHevc: Boolean
+    ): Int
+
+    @JvmStatic
     external fun nativeSendResizeWindow(
         handle: Long,
         windowId: Int,

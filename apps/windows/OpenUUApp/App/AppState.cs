@@ -662,6 +662,7 @@ public sealed class AppState : ObservableBase, IDisposable
                 {
                     _clientRequestedAudioEnabled = true;
                     _clientRequestedMuteHost = null;
+                    CaptureManager.ClientQuality = new();
                     SyncHostAudioPreferences();
                     RefreshIdentitySnapshot();
                     ClipboardSync.Start();
@@ -675,6 +676,8 @@ public sealed class AppState : ObservableBase, IDisposable
                     _clientRequestedMuteHost = null;
                     HostLinkBadge = "";
                     CaptureManager.NetworkTier = StreamNetworkTier.Lan;
+                    CaptureManager.LinkRttMs = 0;
+                    CaptureManager.ClientQuality = new();
                     NotificationMonitor.Stop();
                     if (ConnectedHostCount == 0)
                         ClipboardSync.Stop();
@@ -695,8 +698,33 @@ public sealed class AppState : ObservableBase, IDisposable
                     System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
                     {
                         CaptureManager.NetworkTier = tier;
+                        CaptureManager.LinkRttMs = rtt;
                         HostLinkBadge = rtt > 0 ? $"{tier.GetLabel()} · {rtt}ms" : tier.GetLabel();
                         StateMutated?.Invoke();
+                    });
+                    break;
+                }
+                case "stream_quality":
+                {
+                    var cfg = new OpenUU.Host.ClientStreamQualityConfig(
+                        Mode: evt.QualityMode ?? 0,
+                        MaxLongEdge: (int)(evt.MaxLongEdge ?? 0),
+                        MaxFps: (int)(evt.MaxFps ?? 0),
+                        MaxBitrateKbps: (int)(evt.MaxBitrateKbps ?? 0),
+                        PreferHevc: evt.PreferHevc ?? false
+                    );
+                    System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+                    {
+                        CaptureManager.ClientQuality = cfg;
+                    });
+                    break;
+                }
+                case "congestion_hint":
+                {
+                    uint wid = evt.WindowId ?? 0;
+                    System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+                    {
+                        CaptureManager.HandleCongestion(wid);
                     });
                     break;
                 }

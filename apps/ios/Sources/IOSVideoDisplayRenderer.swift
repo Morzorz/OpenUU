@@ -10,6 +10,8 @@ struct VideoStreamTelemetry: Sendable, Equatable {
     let bitrateMbps: Double
     let encodedWidth: Int
     let encodedHeight: Int
+    let nominalWidth: Int
+    let nominalHeight: Int
     let decodedFrames: UInt64
     let avgDecodeMs: Double
     let isLastKeyframe: Bool
@@ -20,6 +22,8 @@ struct VideoStreamTelemetry: Sendable, Equatable {
         bitrateMbps: 0,
         encodedWidth: 0,
         encodedHeight: 0,
+        nominalWidth: 0,
+        nominalHeight: 0,
         decodedFrames: 0,
         avgDecodeMs: 0,
         isLastKeyframe: false
@@ -34,6 +38,12 @@ final class IOSVideoDisplayRenderer: @unchecked Sendable {
     private nonisolated(unsafe) var sbRenderer: AVSampleBufferVideoRenderer?
     private nonisolated(unsafe) var controlTimebase: CMTimebase?
     private let renderQueue = DispatchQueue(label: "ren.onekb.openuu.render", qos: .userInteractive)
+    private let pendingLock = NSLock()
+    private var pendingPackets: [EncodedVideoPacket] = []
+    private var drainScheduled: Bool = false
+    private var pendingResync: Bool = false
+    private var waitingForKeyframeAfterDrop: Bool = false
+    private static let maxPendingQueueDepth = 6
 
     private var formatDescription: CMVideoFormatDescription?
     private var lastVPS: Data?
@@ -128,8 +138,58 @@ final class IOSVideoDisplayRenderer: @unchecked Sendable {
     }
 
     func enqueue(packet: EncodedVideoPacket) {
-        renderQueue.async { [weak self] in
-            self?.processAnnexB(packet: packet, cachePacket: true)
+        var shouldSchedule = false
+        pendingLock.lock()
+        let isKey = (packet.flags & 0x01) != 0
+        if isKey {
+            pendingPackets.removeAll(keepingCapacity: true)
+            pendingResync = false
+        } else if pendingPackets.count >= Self.maxPendingQueueDepth {
+            pendingPackets.removeAll(keepingCapacity: true)
+            pendingResync = true
+        }
+        pendingPackets.append(packet)
+        if !drainScheduled {
+            drainScheduled = true
+            shouldSchedule = true
+        }
+        pendingLock.unlock()
+
+        if shouldSchedule {
+            renderQueue.async { [weak self] in
+                self?.drainPendingPackets()
+            }
+        }
+    }
+
+    private func drainPendingPackets() {
+        while true {
+            pendingLock.lock()
+            let needResync = pendingResync
+            pendingResync = false
+            let next: EncodedVideoPacket?
+            if pendingPackets.isEmpty {
+                drainScheduled = false
+                next = nil
+            } else {
+                next = pendingPackets.removeFirst()
+            }
+            pendingLock.unlock()
+
+            if needResync {
+                waitingForKeyframeAfterDrop = true
+                lastScheduledPTS = 0
+                sbRenderer?.flush()
+                maybeRequestKeyframe(now: CFAbsoluteTimeGetCurrent())
+            }
+            guard let pkt = next else { break }
+            if waitingForKeyframeAfterDrop {
+                if (pkt.flags & 0x01) == 0 {
+                    continue
+                }
+                waitingForKeyframeAfterDrop = false
+            }
+            processAnnexB(packet: pkt, cachePacket: true)
         }
     }
 
@@ -141,8 +201,14 @@ final class IOSVideoDisplayRenderer: @unchecked Sendable {
 
     /// Flushes the display layer, removes the displayed image, and resets decoder state for a new stream.
     func resetStream(resetDecodedCounter: Bool = true) {
+        pendingLock.lock()
+        pendingPackets.removeAll(keepingCapacity: true)
+        pendingResync = false
+        pendingLock.unlock()
+
         renderQueue.async { [weak self] in
             guard let self else { return }
+            self.waitingForKeyframeAfterDrop = false
             self.formatDescription = nil
             self.lastVPS = nil
             self.lastSPS = nil
@@ -367,7 +433,7 @@ final class IOSVideoDisplayRenderer: @unchecked Sendable {
     }
 
     private func maybeRequestKeyframe(now: CFAbsoluteTime) {
-        if now - lastKeyframeRequestAt >= 1.0 {
+        if now - lastKeyframeRequestAt >= 0.38 {
             lastKeyframeRequestAt = now
             onRequestKeyframe?()
         }
@@ -416,6 +482,8 @@ final class IOSVideoDisplayRenderer: @unchecked Sendable {
             bitrateMbps: bitrateMbps,
             encodedWidth: encW,
             encodedHeight: encH,
+            nominalWidth: Int(packet.width),
+            nominalHeight: Int(packet.height),
             decodedFrames: decodedFramesTotal,
             avgDecodeMs: avgDecodeMs,
             isLastKeyframe: (packet.flags & 0x01) != 0

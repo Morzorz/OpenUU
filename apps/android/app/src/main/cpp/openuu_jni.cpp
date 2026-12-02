@@ -676,6 +676,29 @@ Java_ren_onekb_openuu_OpenUUNativeBridge_nativeSendAudioControl(
 }
 
 extern "C" JNIEXPORT jint JNICALL
+Java_ren_onekb_openuu_OpenUUNativeBridge_nativeSendStreamQuality(
+    JNIEnv * /*env*/,
+    jclass /*clazz*/,
+    jlong handle,
+    jint quality_mode,
+    jint max_long_edge,
+    jint max_fps,
+    jint max_bitrate_kbps,
+    jboolean prefer_hevc
+) {
+    auto entry = lookup_entry(static_cast<uint64_t>(handle));
+    if (!entry || !entry->rt) return -1;
+    return openuu_send_stream_quality(
+        entry->rt,
+        static_cast<uint32_t>(quality_mode),
+        static_cast<uint32_t>(max_long_edge),
+        static_cast<uint32_t>(max_fps),
+        static_cast<uint32_t>(max_bitrate_kbps),
+        prefer_hevc == JNI_TRUE
+    );
+}
+
+extern "C" JNIEXPORT jint JNICALL
 Java_ren_onekb_openuu_OpenUUNativeBridge_nativeSendResizeWindow(
     JNIEnv * /*env*/,
     jclass /*clazz*/,

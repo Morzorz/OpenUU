@@ -226,8 +226,10 @@ class PrivDaemonClient(
         width: Int,
         height: Int,
         dpi: Int,
+        maxLongEdge: Int = 1920,
         fps: Int = 45,
-        bitrateBps: Int = 4_500_000
+        bitrateBps: Int = 4_500_000,
+        preferHevc: Boolean = false
     ): Boolean = sendCmd(
         JSONObject().apply {
             put("cmd", "open_window")
@@ -235,8 +237,10 @@ class PrivDaemonClient(
             put("width", width)
             put("height", height)
             put("dpi", dpi)
+            put("max_long_edge", maxLongEdge)
             put("fps", fps)
             put("bitrate", bitrateBps)
+            put("prefer_hevc", preferHevc)
         }
     )
 
@@ -260,6 +264,21 @@ class PrivDaemonClient(
         JSONObject().apply {
             put("cmd", "update_bitrate")
             put("bitrate", bitrateBps)
+        }
+    )
+
+    fun updateStreamQuality(
+        maxLongEdge: Int,
+        fps: Int,
+        bitrateBps: Int,
+        preferHevc: Boolean
+    ): Boolean = sendCmd(
+        JSONObject().apply {
+            put("cmd", "update_quality")
+            put("max_long_edge", maxLongEdge)
+            put("fps", fps)
+            put("bitrate", bitrateBps)
+            put("prefer_hevc", preferHevc)
         }
     )
 

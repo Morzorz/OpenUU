@@ -2,10 +2,14 @@ $ErrorActionPreference = "Stop"
 
 $RootDir = Split-Path -Parent $PSScriptRoot
 $SrcIcon = Join-Path $RootDir "apps\macos\Resources\AppIcon.png"
+$SrcMark = Join-Path $RootDir "apps\macos\Resources\BrandMark.png"
 $OutDir  = Join-Path $RootDir "apps\windows\OpenUUApp\Resources"
 
 if (-not (Test-Path $SrcIcon)) {
     throw "Source AppIcon.png not found at $SrcIcon"
+}
+if (-not (Test-Path $SrcMark)) {
+    throw "Source BrandMark.png not found at $SrcMark"
 }
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
@@ -13,6 +17,7 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Add-Type -AssemblyName System.Drawing
 
 $srcBmp = [System.Drawing.Bitmap]::FromFile($SrcIcon)
+$markBmp = [System.Drawing.Bitmap]::FromFile($SrcMark)
 try {
     # Crop 100..924 on 1024x1024 canvas (824x824 squircle body, identical to macOS IconCompositor & sync-brand-icons.swift)
     $scaleX = $srcBmp.Width / 1024.0
@@ -22,8 +27,9 @@ try {
     $cropW = [int][Math]::Round(824.0 * $scaleX)
     $cropH = [int][Math]::Round(824.0 * $scaleY)
     $srcRect = New-Object System.Drawing.Rectangle($cropX, $cropY, $cropW, $cropH)
+    $markRect = New-Object System.Drawing.Rectangle(0, 0, $markBmp.Width, $markBmp.Height)
 
-    function New-ResizedPngBytes([int]$size) {
+    function New-ResizedPngBytes([System.Drawing.Bitmap]$bmp, [System.Drawing.Rectangle]$rect, [int]$size) {
         $dst = New-Object System.Drawing.Bitmap($size, $size, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
         try {
             $g = [System.Drawing.Graphics]::FromImage($dst)
@@ -33,7 +39,7 @@ try {
                 $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
                 $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
                 $dstRect = New-Object System.Drawing.Rectangle(0, 0, $size, $size)
-                $g.DrawImage($srcBmp, $dstRect, $srcRect, [System.Drawing.GraphicsUnit]::Pixel)
+                $g.DrawImage($bmp, $dstRect, $rect, [System.Drawing.GraphicsUnit]::Pixel)
             } finally {
                 $g.Dispose()
             }
@@ -45,17 +51,17 @@ try {
         }
     }
 
-    # 1. Save 256x256 squircle AppIcon.png for in-app UI & badge compositing
-    $png256 = New-ResizedPngBytes 256
+    # 1. Save 256x256 enlarged squircle AppIcon.png for badge compositing
+    $png256 = New-ResizedPngBytes $srcBmp $srcRect 256
     $outPngPath = Join-Path $OutDir "AppIcon.png"
     [System.IO.File]::WriteAllBytes($outPngPath, $png256)
     Write-Host "  -> Wrote $outPngPath ($($png256.Length) bytes)"
 
-    # 2. Build multi-resolution Windows .ico (16, 24, 32, 48, 64, 128, 256) with embedded RGBA PNG payloads
+    # 2. Build multi-resolution Windows .ico (16..256) from transparent BrandMark.png
     $sizes = @(16, 24, 32, 48, 64, 128, 256)
     $payloads = New-Object 'System.Collections.Generic.List[byte[]]'
     foreach ($sz in $sizes) {
-        $payloads.Add((New-ResizedPngBytes $sz))
+        $payloads.Add((New-ResizedPngBytes $markBmp $markRect $sz))
     }
 
     $icoStream = New-Object System.IO.MemoryStream
@@ -90,4 +96,5 @@ try {
     Write-Host "  -> Wrote $outIcoPath ($($icoStream.Length) bytes, sizes: $($sizes -join ','))"
 } finally {
     $srcBmp.Dispose()
+    $markBmp.Dispose()
 }

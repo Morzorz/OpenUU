@@ -4,6 +4,14 @@
 
 ## [v0.7.8] - 2026-12-01
 
+### 🚀 移动端自适应降画质提速与抗拥塞优化
+- **新增五档画质调节（自动 / 原画 / 均衡 / 流畅 / 极速）**：
+  - Android 与 iOS 客户端新增实时画质切换（会话控制面板与默认远控偏好），支持 **自动**（随 LAN / P2P / 中继及实时 RTT 智能调节分辨率、帧率与码率）、**原画 (2560P·60帧)**、**均衡 (1080P·45帧)**、**流畅 (720P·30帧)** 与 **极速 (540P·24帧)**，降画质时逻辑窗口尺寸与触控坐标零偏移。
+  - macOS、Windows 与 Android 双模式被控端全面支持动态画质下调、HEVC 优先编码与拥塞阶梯降级；Android 被控卡片同步新增「被控传输画质」快捷调节与高刷屏 `KEY_MAX_FPS_TO_ENCODER` 限帧保护。
+- **消除弱网队列积压与中端芯片软解回退**：
+  - `openuu-core` 视频发送层引入实时非阻塞丢帧与同窗口依赖帧抑制，拥塞时通过新 IDR + `stream.reset_zero()` 瞬时恢复，彻底告别旧帧排队延迟。
+  - 优化 Android `VideoDecoderSurface` 与 iOS `IOSVideoDisplayRenderer` 有界待渲染队列合并机制，并修复 Retina 逻辑包头导致部分 Android 芯片误退回慢速软件解码的问题。
+
 ### 🐛 稳定性修复与中转线路优化
 - **修复 macOS 被控端硬件编码器（VideoToolbox）偶发闪退问题**：
   - 将 `ScreenCaptureEngine` 的 `VTCompressionSession` 编码回调从裸指针 `Unmanaged.passUnretained` C 回调迁移为安全的 `[weak self]` closure 回调（`outputHandler`），彻底消除窗口关闭或编码器重建时在途异步回调触发 `EXC_BAD_ACCESS`（`vtOutputCallback`）悬空指针崩溃的隐患。

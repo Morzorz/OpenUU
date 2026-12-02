@@ -83,11 +83,40 @@ enum IconCompositor {
         return (croppedImg, maskImg)
     }()
 
-    /// Tightly cropped OpenUU squircle icon ready for in-app headers, toolbars, and about views.
+    /// Tightly cropped OpenUU squircle icon ready for Dock badges and squircle surfaces.
     @MainActor
     static var brandSquircleIcon: NSImage {
         brandAssets?.squircle ?? rawAppIcon ?? NSApp.applicationIconImage
     }
+
+    /// Transparent-background Brand Mark (chameleon + window frame without outer dark squircle)
+    /// for in-app headers, sidebars, and update sheets.
+    @MainActor
+    static let brandMarkIcon: NSImage = {
+        if let url = Bundle.main.url(forResource: "BrandMark", withExtension: "png"),
+           let img = NSImage(contentsOf: url) {
+            return img
+        }
+        let fm = FileManager.default
+        var candidates: [URL] = [
+            URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("apps/macos/Resources/BrandMark.png"),
+            URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("Resources/BrandMark.png"),
+        ]
+        if let execURL = Bundle.main.executableURL {
+            var dir = execURL.deletingLastPathComponent()
+            for _ in 0..<6 {
+                candidates.append(dir.appendingPathComponent("Resources/BrandMark.png"))
+                candidates.append(dir.appendingPathComponent("apps/macos/Resources/BrandMark.png"))
+                dir.deleteLastPathComponent()
+            }
+        }
+        for url in candidates where fm.fileExists(atPath: url.path) {
+            if let img = NSImage(contentsOf: url) {
+                return img
+            }
+        }
+        return brandSquircleIcon
+    }()
 
     private static func makeBitmapRep(points: CGFloat, pixels: Int) -> NSBitmapImageRep? {
         let rep = NSBitmapImageRep(

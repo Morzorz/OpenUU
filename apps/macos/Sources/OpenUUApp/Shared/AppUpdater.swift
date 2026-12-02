@@ -618,8 +618,9 @@ struct SoftwareUpdateSheet: View {
 
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Image(nsImage: IconCompositor.brandSquircleIcon)
+                Image(nsImage: IconCompositor.brandMarkIcon)
                     .resizable()
+                    .aspectRatio(contentMode: .fit)
                     .frame(width: 44, height: 44)
 
                 VStack(alignment: .leading, spacing: 3) {

@@ -87,9 +87,35 @@ final class MultiWindowCaptureManager {
         didSet {
             guard networkTier != oldValue else { return }
             for engine in engines.values {
-                engine.setNetworkTier(networkTier)
+                engine.setNetworkTier(networkTier, rttMs: linkRTTMs)
             }
             audioStreamer.setNetworkTier(networkTier)
+        }
+    }
+    var linkRTTMs: UInt32 = 0 {
+        didSet {
+            guard linkRTTMs != oldValue else { return }
+            for engine in engines.values {
+                engine.setNetworkTier(networkTier, rttMs: linkRTTMs)
+            }
+        }
+    }
+    var clientQuality: ClientStreamQualityConfig = .default {
+        didSet {
+            guard clientQuality != oldValue else { return }
+            for engine in engines.values {
+                engine.setClientQuality(clientQuality)
+            }
+        }
+    }
+
+    func handleCongestion(windowID: UInt32) {
+        if windowID != 0, let engine = engines[windowID] {
+            engine.handleCongestion()
+        } else {
+            for engine in engines.values {
+                engine.handleCongestion()
+            }
         }
     }
 
@@ -155,6 +181,8 @@ final class MultiWindowCaptureManager {
             let engine = ScreenCaptureEngine()
             engine.dynamicResolutionEnabled = dynamicResolutionEnabled
             engine.networkTier = networkTier
+            engine.linkRTTMs = linkRTTMs
+            engine.clientQuality = clientQuality
             engine.onEncodedFrame = { [weak self] codec, flags, winID, pts, w, h, data in
                 self?.onEncodedFrame?(codec, flags, winID, pts, w, h, data)
             }
@@ -439,6 +467,8 @@ final class MultiWindowCaptureManager {
         let engine = ScreenCaptureEngine()
         engine.dynamicResolutionEnabled = dynamicResolutionEnabled
         engine.networkTier = networkTier
+        engine.linkRTTMs = linkRTTMs
+        engine.clientQuality = clientQuality
         let frameHandler = self.onEncodedFrame
         engine.onEncodedFrame = { codec, flags, winID, pts, w, h, data in
             frameHandler?(codec, flags, winID, pts, w, h, data)

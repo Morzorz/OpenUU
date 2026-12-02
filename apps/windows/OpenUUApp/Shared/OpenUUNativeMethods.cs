@@ -162,6 +162,16 @@ internal static unsafe class OpenUUNativeMethods
     );
 
     [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int openuu_send_stream_quality(
+        IntPtr rt,
+        uint qualityMode,
+        uint maxLongEdge,
+        uint maxFps,
+        uint maxBitrateKbps,
+        [MarshalAs(UnmanagedType.I1)] bool preferHevc
+    );
+
+    [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int openuu_send_mouse_event(
         IntPtr rt,
         uint windowId,

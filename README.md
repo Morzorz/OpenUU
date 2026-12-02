@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./apps/macos/Resources/AppIcon.png" width="108" alt="OpenUU Logo" />
+  <img src="./apps/macos/Resources/BrandMark.png" width="108" alt="OpenUU Logo" />
 </p>
 
 <h1 align="center">OpenUU</h1>

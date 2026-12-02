@@ -438,6 +438,21 @@ public sealed class ControlEventMessage
     [JsonPropertyName("mute_host")]
     public bool? MuteHost { get; set; }
 
+    [JsonPropertyName("quality_mode")]
+    public uint? QualityMode { get; set; }
+
+    [JsonPropertyName("max_long_edge")]
+    public uint? MaxLongEdge { get; set; }
+
+    [JsonPropertyName("max_fps")]
+    public uint? MaxFps { get; set; }
+
+    [JsonPropertyName("max_bitrate_kbps")]
+    public uint? MaxBitrateKbps { get; set; }
+
+    [JsonPropertyName("prefer_hevc")]
+    public bool? PreferHevc { get; set; }
+
     [JsonPropertyName("windows")]
     public List<WindowTopologyItem>? Windows { get; set; }
 

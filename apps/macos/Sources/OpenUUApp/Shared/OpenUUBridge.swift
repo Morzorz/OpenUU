@@ -123,6 +123,11 @@ struct ControlEventMessage: Codable, Sendable {
     let remote_addr: String?
     let audio_enabled: Bool?
     let mute_host: Bool?
+    let quality_mode: UInt32?
+    let max_long_edge: UInt32?
+    let max_fps: UInt32?
+    let max_bitrate_kbps: UInt32?
+    let prefer_hevc: Bool?
     let windows: [WindowTopologyItem]?
     let apps: [RemoteAppSummary]?
 }
@@ -344,6 +349,23 @@ final class OpenUUBridge: @unchecked Sendable {
 
     func sendAudioControl(enabled: Bool, muteHost: Bool) {
         _ = openuu_send_audio_control(runtime, enabled, muteHost)
+    }
+
+    func sendStreamQuality(
+        qualityMode: UInt32,
+        maxLongEdge: UInt32 = 0,
+        maxFPS: UInt32 = 0,
+        maxBitrateKbps: UInt32 = 0,
+        preferHEVC: Bool = true
+    ) {
+        _ = openuu_send_stream_quality(
+            runtime,
+            qualityMode,
+            maxLongEdge,
+            maxFPS,
+            maxBitrateKbps,
+            preferHEVC
+        )
     }
 
     func sendMouse(

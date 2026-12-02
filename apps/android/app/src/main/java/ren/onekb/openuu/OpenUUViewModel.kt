@@ -199,6 +199,12 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
     private val _videoFitMode = MutableStateFlow(VideoFitMode.FIT)
     val videoFitMode: StateFlow<VideoFitMode> = _videoFitMode.asStateFlow()
 
+    private val _streamQualityPreset = MutableStateFlow(
+        StreamQualityPreset.fromPref(audioPrefs.getString("stream_quality_preset", "auto"))
+    )
+    val streamQualityPreset: StateFlow<StreamQualityPreset> = _streamQualityPreset.asStateFlow()
+    private var lastSentStreamQuality: ResolvedStreamQuality? = null
+
     private val _cursorPos = MutableStateFlow(Offset(0.5f, 0.5f))
     val cursorPos: StateFlow<Offset> = _cursorPos.asStateFlow()
 
@@ -230,6 +236,11 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         WirelessAdbActivator.loadVirtualWindowScale(appContext)
     )
     val virtualWindowScale: StateFlow<VirtualWindowScalePreset> = _virtualWindowScale.asStateFlow()
+
+    private val _hostQualityPreset = MutableStateFlow(
+        StreamQualityPreset.fromPref(hostPrefs.getString("host_quality_preset", "auto"))
+    )
+    val hostQualityPreset: StateFlow<StreamQualityPreset> = _hostQualityPreset.asStateFlow()
 
     private val _isAccessibilityEnabled = MutableStateFlow(
         OpenUURemoteInputService.isEnabledInSettings(appContext)
@@ -342,6 +353,21 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                     android.content.Intent(appContext, AndroidHostService::class.java).apply {
                         action = AndroidHostService.ACTION_UPDATE_VIRTUAL_DPI
                         putExtra(AndroidHostService.EXTRA_VIRTUAL_BASE_DPI, preset.baseDpi)
+                    }
+                )
+            }
+        }
+    }
+
+    fun setHostQualityPreset(preset: StreamQualityPreset) {
+        hostPrefs.edit().putString("host_quality_preset", preset.prefValue).apply()
+        _hostQualityPreset.value = preset
+        if (localHostState.value.isRunning) {
+            runCatching {
+                appContext.startService(
+                    android.content.Intent(appContext, AndroidHostService::class.java).apply {
+                        action = AndroidHostService.ACTION_UPDATE_HOST_QUALITY
+                        putExtra(AndroidHostService.EXTRA_HOST_QUALITY, preset.prefValue)
                     }
                 )
             }
@@ -841,6 +867,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         _linkMode.value = ""
         _linkRttMs.value = 0
         _linkBadge.value = ""
+        lastSentStreamQuality = null
         _videoTelemetry.value = VideoTelemetry()
         videoDecoder.resetStream()
     }
@@ -861,6 +888,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
             activeWindowIdAtomic = 0
             _selectedWindowId.value = 0
         }
+        syncStreamQualityToHost(force = true)
         OpenUUNativeBridge.nativeStartRemoteSession(runtimeHandle, bundleId, 0)
     }
 
@@ -1080,6 +1108,35 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         } else {
             VideoFitMode.FIT
         }
+    }
+
+    fun setStreamQualityPreset(preset: StreamQualityPreset) {
+        _streamQualityPreset.value = preset
+        audioPrefs.edit().putString("stream_quality_preset", preset.prefValue).apply()
+        syncStreamQualityToHost(force = true)
+    }
+
+    fun syncStreamQualityToHost(force: Boolean = false) {
+        val handle = runtimeHandle
+        if (handle == 0L || !_connectionPhase.value.isConnected) return
+        val resolved = _streamQualityPreset.value.resolveForLink(
+            linkMode = _linkMode.value,
+            rttMs = _linkRttMs.value
+        )
+        if (!force && resolved == lastSentStreamQuality) return
+        lastSentStreamQuality = resolved
+        OpenUUNativeBridge.nativeSendStreamQuality(
+            handle,
+            resolved.qualityMode,
+            resolved.maxLongEdge,
+            resolved.maxFps,
+            resolved.maxBitrateKbps,
+            resolved.preferHevc
+        )
+        appendLog(
+            "画质档位已同步: ${_streamQualityPreset.value.shortLabel} " +
+                "(${resolved.maxLongEdge}P · ${resolved.maxFps}fps · ${resolved.maxBitrateKbps}kbps)"
+        )
     }
 
     fun updateCursorPos(normalized: Offset) {
@@ -1640,6 +1697,9 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                         else -> evt.linkMode
                     }
                     _linkBadge.value = if (evt.rttMs > 0) "$label · ${evt.rttMs}ms" else label
+                    if (_streamQualityPreset.value == StreamQualityPreset.AUTO) {
+                        syncStreamQualityToHost(force = false)
+                    }
                 }
                 is ControlEvent.ListAppsResp -> {
                     _remoteApps.value = evt.apps
@@ -1813,6 +1873,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                             _muteHostAudio.value
                         )
                     }
+                    syncStreamQualityToHost(force = true)
                     refreshIdentityAndDeviceBook()
                     refreshRemoteApps()
                     _selectedTab.value = MainTab.REMOTE

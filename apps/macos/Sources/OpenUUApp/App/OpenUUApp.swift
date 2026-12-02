@@ -366,6 +366,7 @@ final class AppState: ObservableObject {
                 if msg.hasPrefix("client connected:") {
                     self.clientRequestedAudioEnabled = true
                     self.clientRequestedMuteHost = nil
+                    self.captureManager.clientQuality = .default
                     self.syncHostAudioPreferences()
                     self.refreshIdentitySnapshot()
                     self.clipboardSync.start()
@@ -377,6 +378,8 @@ final class AppState: ObservableObject {
                     self.clientRequestedMuteHost = nil
                     self.hostLinkBadge = ""
                     self.captureManager.networkTier = .lan
+                    self.captureManager.linkRTTMs = 0
+                    self.captureManager.clientQuality = .default
                     self.notificationMonitor.stop()
                     if self.connectedHostCount == 0 {
                         self.clipboardSync.stop()
@@ -395,7 +398,25 @@ final class AppState: ObservableObject {
                 let tier = StreamNetworkTier(rawValue: modeRaw) ?? .lan
                 Task { @MainActor in
                     self.captureManager.networkTier = tier
+                    self.captureManager.linkRTTMs = rtt
                     self.hostLinkBadge = rtt > 0 ? "\(tier.label) · \(rtt)ms" : tier.label
+                }
+            case "stream_quality":
+                let qMode = StreamQualityMode(rawValue: evt.quality_mode ?? 0) ?? .auto
+                let cfg = ClientStreamQualityConfig(
+                    mode: qMode,
+                    maxLongEdge: Int(evt.max_long_edge ?? 0),
+                    maxFPS: Int(evt.max_fps ?? 0),
+                    maxBitrateKbps: Int(evt.max_bitrate_kbps ?? 0),
+                    preferHEVC: evt.prefer_hevc ?? false
+                )
+                Task { @MainActor in
+                    self.captureManager.clientQuality = cfg
+                }
+            case "congestion_hint":
+                let winID = evt.window_id ?? 0
+                Task { @MainActor in
+                    self.captureManager.handleCongestion(windowID: winID)
                 }
             case "list_apps_req":
                 Task { @MainActor in

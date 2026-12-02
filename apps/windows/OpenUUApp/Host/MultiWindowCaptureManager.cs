@@ -44,6 +44,8 @@ public sealed class MultiWindowCaptureManager : IDisposable
     private bool _dynamicResolutionEnabled = true;
     private int _targetFps = 45;
     private StreamNetworkTier _networkTier = StreamNetworkTier.Lan;
+    private uint _linkRttMs;
+    private ClientStreamQualityConfig _clientQuality = new();
 
     public HostAudioStreamer AudioStreamer { get; } = new();
     public ScreenCaptureEngine.EncodedFrameHandler? OnEncodedFrame { get; set; }
@@ -97,6 +99,41 @@ public sealed class MultiWindowCaptureManager : IDisposable
         }
     }
 
+    public uint LinkRttMs
+    {
+        get => _linkRttMs;
+        set
+        {
+            if (_linkRttMs == value) return;
+            _linkRttMs = value;
+            foreach (var eng in _engines.Values)
+                eng.LinkRttMs = value;
+        }
+    }
+
+    public ClientStreamQualityConfig ClientQuality
+    {
+        get => _clientQuality;
+        set
+        {
+            if (_clientQuality == value) return;
+            _clientQuality = value;
+            foreach (var eng in _engines.Values)
+                eng.ClientQuality = value;
+        }
+    }
+
+    public void HandleCongestion(uint windowId)
+    {
+        if (windowId != 0 && _engines.TryGetValue(windowId, out var target))
+        {
+            target.HandleCongestion();
+            return;
+        }
+        foreach (var eng in _engines.Values)
+            eng.HandleCongestion();
+    }
+
     public void AddSharedApp(string appId)
     {
         if (string.IsNullOrWhiteSpace(appId)) return;
@@ -136,6 +173,8 @@ public sealed class MultiWindowCaptureManager : IDisposable
         {
             DynamicResolutionEnabled = _dynamicResolutionEnabled,
             NetworkTier = _networkTier,
+            LinkRttMs = _linkRttMs,
+            ClientQuality = _clientQuality,
             OnEncodedFrame = (codec, flags, wid, pts, rw, rh, data) =>
                 OnEncodedFrame?.Invoke(codec, flags, wid, pts, rw, rh, data)
         };
@@ -421,6 +460,8 @@ public sealed class MultiWindowCaptureManager : IDisposable
             {
                 DynamicResolutionEnabled = _dynamicResolutionEnabled,
                 NetworkTier = _networkTier,
+                LinkRttMs = _linkRttMs,
+                ClientQuality = _clientQuality,
                 OnEncodedFrame = (codec, flags, wid, pts, rw, rh, data) =>
                     OnEncodedFrame?.Invoke(codec, flags, wid, pts, rw, rh, data)
             };

@@ -171,6 +171,16 @@ final class MobileSessionViewModel: ObservableObject {
     @Published var touchMode: TouchControlMode = .directTouch
     @Published var manualFullscreen: Bool = false
     @Published var videoFitMode: VideoFitMode = .fit
+    @Published var streamQualityPreset: StreamQualityPreset = StreamQualityPreset(
+        rawValue: UserDefaults.standard.string(forKey: "openuu.ios.streamQuality") ?? "auto"
+    ) ?? .auto {
+        didSet {
+            UserDefaults.standard.set(streamQualityPreset.rawValue, forKey: "openuu.ios.streamQuality")
+            if phase.isConnected {
+                syncStreamQualityToHost(force: true)
+            }
+        }
+    }
     @Published var isLandscape: Bool = false
     @Published var showGestureGuide: Bool = false
     @Published var gestureFeedbackBadge: String?
@@ -223,6 +233,8 @@ final class MobileSessionViewModel: ObservableObject {
     private var lastConnectedPort: UInt16 = OpenUUConstants.defaultPort
     private var lastConnectedPin: String = ""
     private var autoOpenDesktopOnConnect: Bool = false
+    private var currentLinkMode: String = ""
+    private var lastSentStreamQuality: ResolvedStreamQuality?
     private var lastSyncedClipHash: String = ""
     private var discoveryTask: Task<Void, Never>?
     private var bannerDismissTask: Task<Void, Never>?
@@ -602,6 +614,8 @@ final class MobileSessionViewModel: ObservableObject {
         gestureFeedbackBadge = nil
         linkBadge = ""
         linkRttMs = 0
+        currentLinkMode = ""
+        lastSentStreamQuality = nil
         stickyModifiers = 0
         videoTelemetry = .empty
         canvasZoomScale = 1.0
@@ -625,7 +639,20 @@ final class MobileSessionViewModel: ObservableObject {
             selectedWindowID = 0
             videoRenderer.resetStream(resetDecodedCounter: true)
         }
+        syncStreamQualityToHost(force: true)
         bridge.startRemoteSession(bundleID: bundleID, windowID: 0)
+    }
+
+    func syncStreamQualityToHost(force: Bool = false) {
+        guard phase.isConnected else { return }
+        let resolved = streamQualityPreset.resolveForLink(linkMode: currentLinkMode, rttMs: linkRttMs)
+        if !force && resolved == lastSentStreamQuality { return }
+        lastSentStreamQuality = resolved
+        bridge.sendStreamQuality(resolved)
+        appendLog(
+            "画质档位已同步: \(streamQualityPreset.shortLabel) " +
+                "(\(resolved.maxLongEdge)P · \(resolved.maxFPS)fps · \(resolved.maxBitrateKbps)kbps)"
+        )
     }
 
     func openFullDesktop() {
@@ -803,10 +830,12 @@ final class MobileSessionViewModel: ObservableObject {
            topo.width > 0, topo.height > 0 {
             return CGSize(width: CGFloat(topo.width), height: CGFloat(topo.height))
         }
-        if videoTelemetry.encodedWidth > 0 && videoTelemetry.encodedHeight > 0 {
+        let nomW = videoTelemetry.nominalWidth > 0 ? videoTelemetry.nominalWidth : videoTelemetry.encodedWidth
+        let nomH = videoTelemetry.nominalHeight > 0 ? videoTelemetry.nominalHeight : videoTelemetry.encodedHeight
+        if nomW > 0 && nomH > 0 {
             return CGSize(
-                width: CGFloat(videoTelemetry.encodedWidth) / 2.0,
-                height: CGFloat(videoTelemetry.encodedHeight) / 2.0
+                width: CGFloat(nomW) / 2.0,
+                height: CGFloat(nomH) / 2.0
             )
         }
         return CGSize(width: 960, height: 600)
@@ -1235,6 +1264,7 @@ final class MobileSessionViewModel: ObservableObject {
             phase = .connected(hostName.isEmpty ? "Mac" : hostName)
             audioPlayer.setMuted(!remoteAudioEnabled)
             bridge.sendAudioControl(enabled: remoteAudioEnabled, muteHost: muteHostAudio)
+            syncStreamQualityToHost(force: true)
             refreshIdentityAndDeviceBook()
             let remoteDevID = identity?.trusted_peers.first?.device_id ?? ""
             if !lastConnectedTarget.isEmpty {
@@ -1280,6 +1310,7 @@ final class MobileSessionViewModel: ObservableObject {
         case "link_quality":
             let mode = evt.link_mode ?? "lan"
             let rtt = evt.rtt_ms ?? 0
+            currentLinkMode = mode
             linkRttMs = rtt
             videoRenderer.setWanJitterMode(mode != "lan")
             let label: String
@@ -1290,6 +1321,9 @@ final class MobileSessionViewModel: ObservableObject {
             default: label = mode
             }
             linkBadge = rtt > 0 ? "\(label) · \(rtt)ms" : label
+            if streamQualityPreset == .auto {
+                syncStreamQualityToHost(force: false)
+            }
 
         case "list_apps_resp":
             let apps = evt.apps ?? []

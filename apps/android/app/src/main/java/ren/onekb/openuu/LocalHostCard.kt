@@ -81,6 +81,7 @@ fun LocalAndroidHostCard(
     val savedPin by viewModel.savedHostPin.collectAsState()
     val preferredMode by viewModel.preferredHostMode.collectAsState()
     val windowScale by viewModel.virtualWindowScale.collectAsState()
+    val hostQualityPreset by viewModel.hostQualityPreset.collectAsState()
     val enhancedState by viewModel.enhancedEngineState.collectAsState()
     val isAccessibilityOn by viewModel.isAccessibilityEnabled.collectAsState()
     val suppressSafetyPrompt by viewModel.suppressHostAntiFraud.collectAsState()
@@ -446,7 +447,47 @@ fun LocalAndroidHostCard(
                     }
                 }
 
-                // Row 3: Virtual Window Content Scale (Enhanced Mode) + Active Host Telemetry / Hint
+                // Row 3: Host Outgoing Video Quality Selector (Auto / High / Balanced / Smooth / Low)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "被控传输画质",
+                        fontSize = 11.sp,
+                        color = SecondaryText
+                    )
+                    Surface(
+                        color = ElevatedBg,
+                        shape = RoundedCornerShape(7.dp),
+                        border = BorderStroke(0.5.dp, BorderCol)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            StreamQualityPreset.entries.forEach { preset ->
+                                val selected = hostQualityPreset == preset
+                                Surface(
+                                    onClick = { viewModel.setHostQualityPreset(preset) },
+                                    color = if (selected) PillSelectedBg else Color.Transparent,
+                                    shape = RoundedCornerShape(5.dp)
+                                ) {
+                                    Text(
+                                        text = preset.shortLabel,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) PrimaryText else SecondaryText,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Row 4: Virtual Window Content Scale (Enhanced Mode) + Active Host Telemetry / Hint
                 if (effectiveMode == AndroidHostMode.ENHANCED_MULTI_WINDOW) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -521,6 +562,7 @@ fun LocalAndroidHostCard(
                                     val sub = listOfNotNull(
                                         hostState.hostMode.label,
                                         hostState.linkBadge.takeIf { it.isNotBlank() },
+                                        hostState.qualityBadge.takeIf { it.isNotBlank() },
                                         streamTag,
                                         if (hostState.audioCaptureActive) "声音同步中" else null
                                     ).joinToString(" · ")

@@ -61,7 +61,7 @@ import kotlin.system.exitProcess
 object OpenUUPrivServer {
 
     const val PROTOCOL_MAGIC: Int = 0x4F555550 // "OUUP"
-    const val SERVER_VERSION: Int = 706
+    const val SERVER_VERSION: Int = 709
 
     // Desktop-calibrated Retina VirtualDisplay defaults:
     // 832x1536 px -> 416x768 pt desktop window (1:1 Retina, fits 13"/14" laptops & 1080p@125% displays unscaled).
@@ -112,7 +112,8 @@ object OpenUUPrivServer {
         val isFullDesktopMirror: Boolean,
         var title: String,
         val iconPngB64: String,
-        var desiredPhysWidth: Int,
+        var nominalWidth: Int,
+        var nominalHeight: Int,
         var baseDpi: Int,
         var width: Int,
         var height: Int,
@@ -143,7 +144,13 @@ object OpenUUPrivServer {
     private val resolvedAppsCache = ConcurrentHashMap<String, ResolvedAppEntry>()
     private val iconB64Cache = ConcurrentHashMap<String, String>()
     @Volatile
+    private var activeMaxLongEdge: Int = 1920
+    @Volatile
+    private var activeFps: Int = 45
+    @Volatile
     private var activeBitrateBps: Int = 4_500_000
+    @Volatile
+    private var activePreferHevc: Boolean = false
     @Volatile
     private var activeBaseDpi: Int = DEFAULT_APP_BASE_DPI
 
@@ -351,9 +358,15 @@ object OpenUUPrivServer {
                 val reqWidth = obj.optInt("width", DEFAULT_APP_WINDOW_WIDTH)
                 val reqHeight = obj.optInt("height", DEFAULT_APP_WINDOW_HEIGHT)
                 val reqDpi = obj.optInt("dpi", activeBaseDpi)
-                val fps = obj.optInt("fps", 45)
-                val bitrate = obj.optInt("bitrate", activeBitrateBps)
-                openOrFocusWindow(bundleId, reqWidth, reqHeight, reqDpi, fps, bitrate)
+                val maxEdge = obj.optInt("max_long_edge", activeMaxLongEdge).coerceIn(640, 2560)
+                val fps = obj.optInt("fps", activeFps).coerceIn(20, 60)
+                val bitrate = obj.optInt("bitrate", activeBitrateBps).coerceIn(350_000, 12_000_000)
+                val preferHevc = obj.optBoolean("prefer_hevc", activePreferHevc)
+                activeMaxLongEdge = maxEdge
+                activeFps = fps
+                activeBitrateBps = bitrate
+                activePreferHevc = preferHevc
+                openOrFocusWindow(bundleId, reqWidth, reqHeight, reqDpi, maxEdge, fps, bitrate, preferHevc)
             }
             "set_virtual_dpi" -> {
                 val nextBaseDpi = obj.optInt("base_dpi", DEFAULT_APP_BASE_DPI).coerceIn(180, 400)
@@ -376,11 +389,22 @@ object OpenUUPrivServer {
                 requestKeyframesInternal(winId)
             }
             "update_bitrate" -> {
-                val bps = obj.optInt("bitrate", 4_500_000).coerceIn(800_000, 12_000_000)
+                val bps = obj.optInt("bitrate", 4_500_000).coerceIn(350_000, 12_000_000)
                 activeBitrateBps = bps
                 synchronized(windowsLock) {
                     windowsById.values.forEach { it.encoder.updateBitrate(bps) }
                 }
+            }
+            "update_quality" -> {
+                val nextEdge = obj.optInt("max_long_edge", activeMaxLongEdge).coerceIn(640, 2560)
+                val nextFps = obj.optInt("fps", activeFps).coerceIn(20, 60)
+                val nextBps = obj.optInt("bitrate", activeBitrateBps).coerceIn(350_000, 12_000_000)
+                val nextHevc = obj.optBoolean("prefer_hevc", activePreferHevc)
+                activeMaxLongEdge = nextEdge
+                activeFps = nextFps
+                activeBitrateBps = nextBps
+                activePreferHevc = nextHevc
+                reconcileOpenWindowsQuality()
             }
             "resize_window" -> {
                 val winId = obj.optLong("window_id", 0L).toInt()
@@ -471,8 +495,10 @@ object OpenUUPrivServer {
         reqWidth: Int,
         reqHeight: Int,
         reqDpi: Int,
+        maxLongEdge: Int,
         fps: Int,
-        bitrateBps: Int
+        bitrateBps: Int,
+        preferHevc: Boolean
     ) {
         val isFullDesktop = rawBundleId.isBlank() || rawBundleId == OpenUUConstants.FULL_DESKTOP_BUNDLE_ID
         val (pkg, userId) = if (isFullDesktop) {
@@ -496,6 +522,7 @@ object OpenUUPrivServer {
             if (!isFullDesktop) {
                 launchAppOnDisplay(pkg, userId, existing.displayId)
             }
+            reconcileOpenWindowsQuality()
             publishTopologyEvent()
             existing.encoder.requestKeyframe()
             scheduleWarmupKeyframes(existing.encoder)
@@ -516,17 +543,17 @@ object OpenUUPrivServer {
         }
         val iconB64 = meta?.iconPngB64.orEmpty()
 
-        val desiredW = if (isFullDesktop) {
+        val rawDesiredW = if (isFullDesktop) {
             reqWidth.coerceAtLeast(320)
         } else {
             reqWidth.takeIf { it in 360..2560 } ?: DEFAULT_APP_WINDOW_WIDTH
         }
-        val desiredH = if (isFullDesktop) {
+        val rawDesiredH = if (isFullDesktop) {
             reqHeight.coerceAtLeast(320)
         } else {
             reqHeight.takeIf { it in 360..2560 } ?: DEFAULT_APP_WINDOW_HEIGHT
         }
-        val baseDpi = if (isFullDesktop) {
+        val rawBaseDpi = if (isFullDesktop) {
             reqDpi.coerceIn(160, 640)
         } else {
             val chosen = reqDpi.takeIf { it in 180..400 } ?: activeBaseDpi
@@ -534,25 +561,42 @@ object OpenUUPrivServer {
             chosen
         }
 
-        val maxEdges = if (isFullDesktop) listOf(1920, 1600) else listOf(2240, 1920, 1600)
+        // Nominal 2x logical size stays anchored to 1920/2240 cap so lowering quality never shrinks windows!
+        val nominalCap = if (isFullDesktop) 1920 else 2240
+        val (nominalW, nominalH, nominalScale) = ScreenCaptureEncoder.computeAlignedEncodeSizeWithScale(
+            rawDesiredW,
+            rawDesiredH,
+            nominalCap
+        )
+        val baseDpi = kotlin.math.round(rawBaseDpi * nominalScale).toInt().coerceIn(140, 480)
+
+        val candidateEdges = buildList {
+            add(maxLongEdge.coerceIn(640, nominalCap))
+            if (maxLongEdge > 1600) add(1600)
+            if (maxLongEdge > 1280) add(1280)
+        }.distinct()
+
         var startedEncoder: ScreenCaptureEncoder? = null
         var startedSurface: android.view.Surface? = null
-        var encW = desiredW
-        var encH = desiredH
+        var encW = nominalW
+        var encH = nominalH
         var effectiveDpi = baseDpi
 
-        for (maxEdge in maxEdges) {
+        for (edge in candidateEdges) {
             val (candW, candH, scale) = ScreenCaptureEncoder.computeAlignedEncodeSizeWithScale(
-                desiredW,
-                desiredH,
-                maxEdge
+                nominalW,
+                nominalH,
+                edge
             )
-            val candDpi = kotlin.math.round(baseDpi * scale).toInt().coerceIn(120, 480)
+            val candDpi = kotlin.math.round(baseDpi * scale).toInt().coerceIn(100, 480)
             val candEnc = ScreenCaptureEncoder(
                 width = candW,
                 height = candH,
-                fps = fps.coerceIn(24, 60),
-                bitrateBps = bitrateBps.coerceIn(800_000, 12_000_000),
+                reportedWidth = nominalW,
+                reportedHeight = nominalH,
+                fps = fps.coerceIn(20, 60),
+                bitrateBps = bitrateBps.coerceIn(350_000, 12_000_000),
+                preferHevc = preferHevc,
                 useSyntheticFrames = false,
                 onEncodedPacket = { codec, flags, ptsUs, w, h, bytes ->
                     sendVideoFramePacket(windowId, codec, flags, w, h, ptsUs, bytes)
@@ -574,7 +618,7 @@ object OpenUUPrivServer {
         if (encoder == null || surface == null) {
             sendEventJson(JSONObject().apply {
                 put("event", "error")
-                put("message", "无法为 $title 创建 H.264 硬件编码器（可能超出芯片并发上限）")
+                put("message", "无法为 $title 创建硬件视频编码器（可能超出芯片并发上限）")
             })
             return
         }
@@ -604,7 +648,8 @@ object OpenUUPrivServer {
             isFullDesktopMirror = isFullDesktop,
             title = title,
             iconPngB64 = iconB64,
-            desiredPhysWidth = desiredW,
+            nominalWidth = nominalW,
+            nominalHeight = nominalH,
             baseDpi = baseDpi,
             width = encW,
             height = encH,
@@ -622,7 +667,7 @@ object OpenUUPrivServer {
         val approxSwDp = (minOf(encW, encH) * 160) / effectiveDpi.coerceAtLeast(1)
         logLine(
             "Opened windowId=$windowId bundle=$canonicalBundle displayId=$targetDisplayId " +
-                "${encW}x${encH}@${effectiveDpi}dpi (~${approxSwDp}dp, baseDpi=$baseDpi, active=$openCount)"
+                "${encW}x${encH}@${effectiveDpi}dpi (nominal=${nominalW}x${nominalH}, ~${approxSwDp}dp, active=$openCount)"
         )
 
         if (!isFullDesktop && targetDisplayId != Display.DEFAULT_DISPLAY) {
@@ -710,9 +755,9 @@ object OpenUUPrivServer {
         if (snapshot.isEmpty()) return
         mainHandler.post {
             for (win in snapshot) {
-                val scale = (win.width.toFloat() / win.desiredPhysWidth.coerceAtLeast(1).toFloat())
+                val scale = (win.width.toFloat() / win.nominalWidth.coerceAtLeast(1).toFloat())
                     .coerceIn(0.35f, 1.25f)
-                val newDpi = kotlin.math.round(newBaseDpi * scale).toInt().coerceIn(120, 440)
+                val newDpi = kotlin.math.round(newBaseDpi * scale).toInt().coerceIn(100, 440)
                 win.baseDpi = newBaseDpi
                 if (newDpi != win.dpi) {
                     runCatching {
@@ -727,6 +772,71 @@ object OpenUUPrivServer {
         }
     }
 
+    private fun reconcileOpenWindowsQuality() {
+        val snapshot = synchronized(windowsLock) { windowsById.values.toList() }
+        if (snapshot.isEmpty()) return
+        val targetMaxEdge = activeMaxLongEdge
+        val targetFps = activeFps.coerceIn(20, 60)
+        val targetBps = activeBitrateBps.coerceIn(350_000, 12_000_000)
+        val targetHevc = activePreferHevc
+
+        for (win in snapshot) {
+            val nominalCap = if (win.isFullDesktopMirror) 1920 else 2240
+            val effectiveEdge = targetMaxEdge.coerceIn(640, nominalCap)
+            val (candW, candH, scale) = ScreenCaptureEncoder.computeAlignedEncodeSizeWithScale(
+                win.nominalWidth,
+                win.nominalHeight,
+                effectiveEdge
+            )
+            val candDpi = kotlin.math.round(win.baseDpi * scale).toInt().coerceIn(100, 480)
+            if (candW == win.width &&
+                candH == win.height &&
+                win.encoder.fps == targetFps &&
+                win.encoder.preferHevc == targetHevc
+            ) {
+                win.encoder.updateBitrate(targetBps)
+                continue
+            }
+
+            val windowId = win.windowId
+            val candEnc = ScreenCaptureEncoder(
+                width = candW,
+                height = candH,
+                reportedWidth = win.nominalWidth,
+                reportedHeight = win.nominalHeight,
+                fps = targetFps,
+                bitrateBps = targetBps,
+                preferHevc = targetHevc,
+                useSyntheticFrames = false,
+                onEncodedPacket = { codec, flags, ptsUs, w, h, bytes ->
+                    sendVideoFramePacket(windowId, codec, flags, w, h, ptsUs, bytes)
+                }
+            )
+            val surf = candEnc.start()
+            if (surf == null) {
+                win.encoder.updateBitrate(targetBps)
+                continue
+            }
+            val oldEncoder = win.encoder
+            mainHandler.post {
+                runCatching {
+                    win.virtualDisplay.resize(candW, candH, candDpi)
+                    win.virtualDisplay.surface = surf
+                    win.width = candW
+                    win.height = candH
+                    win.dpi = candDpi
+                    win.encoder = candEnc
+                }
+                logLine(
+                    "Adjusted quality windowId=$windowId -> ${candW}x${candH}@${targetFps}fps " +
+                        "kbps=${targetBps / 1000} hevc=$targetHevc"
+                )
+                Thread({ oldEncoder.stop() }, "StopOldQualityEnc").start()
+                scheduleWarmupKeyframes(candEnc)
+            }
+        }
+    }
+
     private fun resizeExistingWindow(windowId: Int, reqLogicalW: Int, reqLogicalH: Int, reqBaseDpi: Int) {
         val existing = synchronized(windowsLock) { windowsById[windowId] } ?: return
         if (existing.isFullDesktopMirror) return
@@ -735,7 +845,13 @@ object OpenUUPrivServer {
         // Multiply both axes uniformly by 2 to preserve exact aspect ratio and 2x Retina sharpness.
         val desiredPhysW = reqLogicalW.coerceIn(200, 1920) * 2
         val desiredPhysH = reqLogicalH.coerceIn(200, 1920) * 2
-        val baseDpi = reqBaseDpi.takeIf { it in 180..400 } ?: existing.baseDpi
+        val rawBaseDpi = reqBaseDpi.takeIf { it in 180..400 } ?: existing.baseDpi
+        val (nominalW, nominalH, nominalScale) = ScreenCaptureEncoder.computeAlignedEncodeSizeWithScale(
+            desiredPhysW,
+            desiredPhysH,
+            2240
+        )
+        val baseDpi = kotlin.math.round(rawBaseDpi * nominalScale).toInt().coerceIn(140, 440)
 
         var newEncoder: ScreenCaptureEncoder? = null
         var newSurf: android.view.Surface? = null
@@ -743,21 +859,34 @@ object OpenUUPrivServer {
         var newH = existing.height
         var newDpi = existing.dpi
 
-        for (maxEdge in listOf(2240, 1920, 1600)) {
+        val candidateEdges = buildList {
+            add(activeMaxLongEdge.coerceIn(640, 2240))
+            if (activeMaxLongEdge > 1600) add(1600)
+        }.distinct()
+
+        for (maxEdge in candidateEdges) {
             val (candW, candH, scale) = ScreenCaptureEncoder.computeAlignedEncodeSizeWithScale(
-                desiredPhysW,
-                desiredPhysH,
+                nominalW,
+                nominalH,
                 maxEdge
             )
-            val candDpi = kotlin.math.round(baseDpi * scale).toInt().coerceIn(120, 440)
-            if (candW == existing.width && candH == existing.height && candDpi == existing.dpi) {
+            val candDpi = kotlin.math.round(baseDpi * scale).toInt().coerceIn(100, 440)
+            if (candW == existing.width &&
+                candH == existing.height &&
+                candDpi == existing.dpi &&
+                nominalW == existing.nominalWidth &&
+                nominalH == existing.nominalHeight
+            ) {
                 return
             }
             val candEnc = ScreenCaptureEncoder(
                 width = candW,
                 height = candH,
-                fps = 45,
+                reportedWidth = nominalW,
+                reportedHeight = nominalH,
+                fps = activeFps.coerceIn(20, 60),
                 bitrateBps = activeBitrateBps,
+                preferHevc = activePreferHevc,
                 useSyntheticFrames = false,
                 onEncodedPacket = { codec, flags, ptsUs, w, h, bytes ->
                     sendVideoFramePacket(windowId, codec, flags, w, h, ptsUs, bytes)
@@ -782,7 +911,8 @@ object OpenUUPrivServer {
             runCatching {
                 existing.virtualDisplay.resize(newW, newH, newDpi)
                 existing.virtualDisplay.surface = startedSurf
-                existing.desiredPhysWidth = desiredPhysW
+                existing.nominalWidth = nominalW
+                existing.nominalHeight = nominalH
                 existing.baseDpi = baseDpi
                 existing.width = newW
                 existing.height = newH
@@ -838,8 +968,8 @@ object OpenUUPrivServer {
         synchronized(windowsLock) {
             var idx = 0
             for (win in windowsById.values) {
-                val logicalW = (win.width / 2.0f).coerceAtLeast(160f)
-                val logicalH = (win.height / 2.0f).coerceAtLeast(160f)
+                val logicalW = (win.nominalWidth / 2.0f).coerceAtLeast(160f)
+                val logicalH = (win.nominalHeight / 2.0f).coerceAtLeast(160f)
                 arr.put(
                     JSONObject().apply {
                         put("window_id", win.windowId.toLong() and 0xFFFF_FFFFL)

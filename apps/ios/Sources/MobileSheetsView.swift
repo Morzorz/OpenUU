@@ -291,6 +291,11 @@ struct SettingsLogsSheet: View {
                 .listRowBackground(OpenUUTheme.surface)
 
                 Section("远控偏好") {
+                    Picker("默认画质档位", selection: $viewModel.streamQualityPreset) {
+                        ForEach(StreamQualityPreset.allCases) { preset in
+                            Text(preset.shortLabel).tag(preset)
+                        }
+                    }
                     Picker("默认操控模式", selection: $viewModel.touchMode) {
                         ForEach(TouchControlMode.allCases) { mode in
                             Text(mode.label).tag(mode)

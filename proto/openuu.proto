@@ -21,6 +21,7 @@ message ControlEnvelope {
     FocusWindowRequest focus_window = 22;
     RequestKeyframe request_keyframe = 23;
     AudioControlRequest audio_control = 24;
+    StreamQualityRequest stream_quality = 25;
 
     // 3. Input Events & Local IME Text Commit
     MouseEvent mouse_event = 30;
@@ -132,6 +133,14 @@ message RequestKeyframe {
 message AudioControlRequest {
   bool enabled = 1;            // Whether Client wants Host to stream remote audio
   bool mute_host = 2;          // Whether Host should mute its local speakers while streaming
+}
+
+message StreamQualityRequest {
+  uint32 quality_mode = 1;     // 0 = Auto, 1 = High, 2 = Balanced, 3 = Smooth, 4 = Low
+  uint32 max_long_edge = 2;    // 0 = Auto, otherwise max encoded pixel long edge (e.g. 2560, 1920, 1280, 960)
+  uint32 max_fps = 3;          // 0 = Auto, otherwise max FPS cap (e.g. 60, 45, 30, 24)
+  uint32 max_bitrate_kbps = 4; // 0 = Auto, otherwise max bitrate cap in kbps
+  bool prefer_hevc = 5;        // true = prefer HEVC for higher transmission efficiency
 }
 
 message MouseEvent {

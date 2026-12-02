@@ -364,6 +364,8 @@ pub struct PeerSession {
     control_in_tx: mpsc::Sender<Bytes>,
     video_in_tx: mpsc::Sender<Bytes>,
     audio_in_tx: mpsc::Sender<Bytes>,
+    dropped_pframe_windows: std::sync::Mutex<std::collections::HashSet<u32>>,
+    idr_inflight: std::sync::atomic::AtomicBool,
 }
 
 impl PeerSession {
@@ -401,6 +403,53 @@ impl PeerSession {
         self.video_in_tx
             .try_send(encoded)
             .map_err(|_| OpenUUError::Protocol("video send queue full or closed".into()))
+    }
+
+    /// Congestion-aware video frame submission for live interactive streaming:
+    /// - Returns `0` when queued normally.
+    /// - Returns `1` when a P-frame was dropped due to QUIC send-queue congestion (or while awaiting IDR recovery),
+    ///   preventing multi-second bufferbloat and signaling the Host encoder to emit a fresh IDR & lower bitrate.
+    pub fn submit_video_frame_realtime(
+        self: &Arc<Self>,
+        rt: &tokio::runtime::Runtime,
+        frame: &VideoFrame,
+    ) -> i32 {
+        let win_id = frame.window_id;
+        if frame.is_keyframe() {
+            if let Ok(mut set) = self.dropped_pframe_windows.lock() {
+                set.remove(&win_id);
+            }
+            let encoded = frame.encode_frame();
+            if self.video_in_tx.try_send(encoded.clone()).is_err() {
+                if !self
+                    .idr_inflight
+                    .swap(true, std::sync::atomic::Ordering::AcqRel)
+                {
+                    let sess = Arc::clone(self);
+                    rt.spawn(async move {
+                        let _ = sess.video_in_tx.send(encoded).await;
+                        sess.idr_inflight
+                            .store(false, std::sync::atomic::Ordering::Release);
+                    });
+                }
+            }
+            0
+        } else {
+            if let Ok(set) = self.dropped_pframe_windows.lock() {
+                if set.contains(&win_id) {
+                    return 1;
+                }
+            }
+            match self.try_send_video_frame(frame) {
+                Ok(()) => 0,
+                Err(_) => {
+                    if let Ok(mut set) = self.dropped_pframe_windows.lock() {
+                        set.insert(win_id);
+                    }
+                    1
+                }
+            }
+        }
     }
 
     /// Send a hardware-encoded video frame over the dedicated unidirectional Video Stream.
@@ -1022,10 +1071,10 @@ fn spawn_session_loops(
     mut control_rx: BackendRecvStream,
 ) -> (Arc<PeerSession>, IncomingChannels) {
     let (ctrl_out_tx, ctrl_out_rx) = mpsc::channel::<pb::ControlEnvelope>(256);
-    let (vid_out_tx, vid_out_rx) = mpsc::channel::<VideoFrame>(128);
+    let (vid_out_tx, vid_out_rx) = mpsc::channel::<VideoFrame>(48);
     let (aud_out_tx, aud_out_rx) = mpsc::channel::<AudioFrame>(96);
     let (ctrl_in_tx, mut ctrl_in_rx) = mpsc::channel::<Bytes>(512);
-    let (vid_in_tx, mut vid_in_rx) = mpsc::channel::<Bytes>(128);
+    let (vid_in_tx, mut vid_in_rx) = mpsc::channel::<Bytes>(24);
     let (aud_in_tx, mut aud_in_rx) = mpsc::channel::<Bytes>(96);
 
     // Control stream writer (strict FIFO order, zero mutex contention across Tokio threads)
@@ -1205,6 +1254,8 @@ fn spawn_session_loops(
         control_in_tx: ctrl_in_tx,
         video_in_tx: vid_in_tx,
         audio_in_tx: aud_in_tx,
+        dropped_pframe_windows: std::sync::Mutex::new(std::collections::HashSet::new()),
+        idr_inflight: std::sync::atomic::AtomicBool::new(false),
     });
 
     (

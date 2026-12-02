@@ -309,6 +309,89 @@ struct WindowTopologyItem: Codable, Identifiable, Equatable, Hashable, Sendable 
     }
 }
 
+struct ResolvedStreamQuality: Equatable, Sendable {
+    let qualityMode: UInt32
+    let maxLongEdge: UInt32
+    let maxFPS: UInt32
+    let maxBitrateKbps: UInt32
+    let preferHEVC: Bool
+}
+
+enum StreamQualityPreset: String, CaseIterable, Identifiable, Sendable {
+    case auto = "auto"
+    case high = "high"
+    case balanced = "balanced"
+    case smooth = "smooth"
+    case low = "low"
+
+    var id: String { rawValue }
+
+    var modeCode: UInt32 {
+        switch self {
+        case .auto: return 0
+        case .high: return 1
+        case .balanced: return 2
+        case .smooth: return 3
+        case .low: return 4
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .auto: return "自动"
+        case .high: return "原画"
+        case .balanced: return "均衡"
+        case .smooth: return "流畅"
+        case .low: return "极速"
+        }
+    }
+
+    var detailLabel: String {
+        switch self {
+        case .auto: return "智能降画质提速（随网络延迟自动调节）"
+        case .high: return "高清锐利（最高 2560P · 60帧）"
+        case .balanced: return "清晰均衡（1080P · 45帧）"
+        case .smooth: return "降画质省流（720P · 30帧）"
+        case .low: return "弱网超低码率（540P · 24帧）"
+        }
+    }
+
+    func resolveForLink(linkMode: String, rttMs: UInt32) -> ResolvedStreamQuality {
+        switch self {
+        case .high:
+            return ResolvedStreamQuality(qualityMode: 1, maxLongEdge: 2560, maxFPS: 60, maxBitrateKbps: 8500, preferHEVC: false)
+        case .balanced:
+            return ResolvedStreamQuality(qualityMode: 2, maxLongEdge: 1920, maxFPS: 45, maxBitrateKbps: 3400, preferHEVC: true)
+        case .smooth:
+            return ResolvedStreamQuality(qualityMode: 3, maxLongEdge: 1280, maxFPS: 30, maxBitrateKbps: 1500, preferHEVC: true)
+        case .low:
+            return ResolvedStreamQuality(qualityMode: 4, maxLongEdge: 960, maxFPS: 24, maxBitrateKbps: 780, preferHEVC: true)
+        case .auto:
+            switch linkMode {
+            case "lan":
+                if rttMs >= 60 {
+                    return ResolvedStreamQuality(qualityMode: 0, maxLongEdge: 1600, maxFPS: 36, maxBitrateKbps: 2400, preferHEVC: true)
+                }
+                return ResolvedStreamQuality(qualityMode: 0, maxLongEdge: 1920, maxFPS: 45, maxBitrateKbps: 4500, preferHEVC: true)
+            case "wan_direct", "p2p", "ipv6":
+                if rttMs >= 125 {
+                    return ResolvedStreamQuality(qualityMode: 0, maxLongEdge: 960, maxFPS: 24, maxBitrateKbps: 820, preferHEVC: true)
+                } else if rttMs >= 50 {
+                    return ResolvedStreamQuality(qualityMode: 0, maxLongEdge: 1280, maxFPS: 30, maxBitrateKbps: 1450, preferHEVC: true)
+                }
+                return ResolvedStreamQuality(qualityMode: 0, maxLongEdge: 1600, maxFPS: 36, maxBitrateKbps: 2300, preferHEVC: true)
+            case "wan_relay", "relay":
+                if rttMs >= 95 {
+                    return ResolvedStreamQuality(qualityMode: 0, maxLongEdge: 960, maxFPS: 24, maxBitrateKbps: 750, preferHEVC: true)
+                }
+                return ResolvedStreamQuality(qualityMode: 0, maxLongEdge: 1280, maxFPS: 30, maxBitrateKbps: 1280, preferHEVC: true)
+            default:
+                return ResolvedStreamQuality(qualityMode: 0, maxLongEdge: 1600, maxFPS: 36, maxBitrateKbps: 2400, preferHEVC: true)
+            }
+        }
+    }
+}
+
 struct ControlEventMessage: Codable, Sendable {
     let type: String
     let window_id: UInt32?
@@ -347,6 +430,11 @@ struct ControlEventMessage: Codable, Sendable {
     let remote_addr: String?
     let audio_enabled: Bool?
     let mute_host: Bool?
+    let quality_mode: UInt32?
+    let max_long_edge: UInt32?
+    let max_fps: UInt32?
+    let max_bitrate_kbps: UInt32?
+    let prefer_hevc: Bool?
     let windows: [WindowTopologyItem]?
     let apps: [RemoteAppSummary]?
 }
@@ -566,6 +654,17 @@ final class OpenUUBridge: @unchecked Sendable {
 
     func sendAudioControl(enabled: Bool, muteHost: Bool) {
         _ = openuu_send_audio_control(runtime, enabled, muteHost)
+    }
+
+    func sendStreamQuality(_ quality: ResolvedStreamQuality) {
+        _ = openuu_send_stream_quality(
+            runtime,
+            quality.qualityMode,
+            quality.maxLongEdge,
+            quality.maxFPS,
+            quality.maxBitrateKbps,
+            quality.preferHEVC
+        )
     }
 
     func sendResizeWindow(windowID: UInt32, width: Float, height: Float) {

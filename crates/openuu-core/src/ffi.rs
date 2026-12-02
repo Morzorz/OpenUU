@@ -60,6 +60,7 @@ pub type OpenUUAudioCallback = extern "C" fn(
 );
 
 type AudioCbSlot = Arc<Mutex<Option<(OpenUUAudioCallback, SendPtr)>>>;
+type ControlCbSlot = Arc<Mutex<Option<(OpenUUControlCallback, SendPtr)>>>;
 
 #[derive(Clone, Copy)]
 struct SendPtr(usize);
@@ -131,6 +132,8 @@ pub struct OpenUURuntime {
     connect_attempt_seq: Arc<AtomicU64>,
     pending_connect_abort: Mutex<Option<tokio::task::AbortHandle>>,
     audio_cb: AudioCbSlot,
+    host_control_cb: ControlCbSlot,
+    last_congestion_emit_ms: AtomicU64,
     host_ticket: Arc<Mutex<String>>,
     coord_status: Arc<Mutex<String>>,
     host_running: Arc<AtomicBool>,
@@ -329,6 +332,16 @@ enum ControlEventJson {
         audio_enabled: bool,
         mute_host: bool,
     },
+    StreamQuality {
+        quality_mode: u32,
+        max_long_edge: u32,
+        max_fps: u32,
+        max_bitrate_kbps: u32,
+        prefer_hevc: bool,
+    },
+    CongestionHint {
+        window_id: u32,
+    },
     ResizeWindow {
         window_id: u32,
         width: f32,
@@ -450,6 +463,13 @@ fn envelope_to_json(env: &pb::ControlEnvelope) -> String {
         Some(pb::control_envelope::Payload::AudioControl(ac)) => ControlEventJson::AudioControl {
             audio_enabled: ac.enabled,
             mute_host: ac.mute_host,
+        },
+        Some(pb::control_envelope::Payload::StreamQuality(sq)) => ControlEventJson::StreamQuality {
+            quality_mode: sq.quality_mode,
+            max_long_edge: sq.max_long_edge,
+            max_fps: sq.max_fps,
+            max_bitrate_kbps: sq.max_bitrate_kbps,
+            prefer_hevc: sq.prefer_hevc,
         },
         Some(pb::control_envelope::Payload::Notification(n)) => ControlEventJson::Notification {
             app_bundle_id: n.app_bundle_id.clone(),
@@ -761,6 +781,8 @@ pub unsafe extern "C" fn openuu_runtime_create(device_name: *const c_char) -> *m
             connect_attempt_seq: Arc::new(AtomicU64::new(0)),
             pending_connect_abort: Mutex::new(None),
             audio_cb: Arc::new(Mutex::new(None)),
+            host_control_cb: Arc::new(Mutex::new(None)),
+            last_congestion_emit_ms: AtomicU64::new(0),
             host_ticket: Arc::new(Mutex::new(String::new())),
             coord_status: Arc::new(Mutex::new("未启动".to_string())),
             host_running: Arc::new(AtomicBool::new(false)),
@@ -818,6 +840,8 @@ pub unsafe extern "C" fn openuu_runtime_create_with_dir(
             connect_attempt_seq: Arc::new(AtomicU64::new(0)),
             pending_connect_abort: Mutex::new(None),
             audio_cb: Arc::new(Mutex::new(None)),
+            host_control_cb: Arc::new(Mutex::new(None)),
+            last_congestion_emit_ms: AtomicU64::new(0),
             host_ticket: Arc::new(Mutex::new(String::new())),
             coord_status: Arc::new(Mutex::new("未启动".to_string())),
             host_running: Arc::new(AtomicBool::new(false)),
@@ -1197,6 +1221,9 @@ pub unsafe extern "C" fn openuu_start_host(
     }
 
     let ctx = SendPtr::new(user_ctx);
+    if let Ok(mut cb_guard) = rt.host_control_cb.lock() {
+        *cb_guard = on_control.map(|cb| (cb, ctx));
+    }
     emit_status(
         on_status,
         ctx,
@@ -2557,6 +2584,9 @@ pub unsafe extern "C" fn openuu_stop_host(rt: *mut OpenUURuntime) {
     if let Ok(mut disc_guard) = rt.discovery.lock() {
         *disc_guard = None;
     }
+    if let Ok(mut cb_guard) = rt.host_control_cb.lock() {
+        *cb_guard = None;
+    }
 }
 
 #[no_mangle]
@@ -2591,12 +2621,22 @@ pub unsafe extern "C" fn openuu_send_video_frame(
         height,
         payload,
     };
-    if session.try_send_video_frame(&frame).is_err() {
-        rt.tokio_rt.spawn(async move {
-            let _ = session.send_video_frame(&frame).await;
-        });
+    let rc = session.submit_video_frame_realtime(rt.tokio_rt, &frame);
+    if rc == 1 {
+        let now_ms = now_epoch_ms();
+        let prev_ms = rt.last_congestion_emit_ms.load(Ordering::Relaxed);
+        if now_ms.saturating_sub(prev_ms) >= 350
+            && rt
+                .last_congestion_emit_ms
+                .compare_exchange(prev_ms, now_ms, Ordering::AcqRel, Ordering::Relaxed)
+                .is_ok()
+        {
+            if let Some((cb, cb_ctx)) = rt.host_control_cb.lock().ok().and_then(|g| *g) {
+                emit_control_json(Some(cb), cb_ctx, &ControlEventJson::CongestionHint { window_id });
+            }
+        }
     }
-    0
+    rc
 }
 
 #[no_mangle]
@@ -2669,6 +2709,30 @@ pub unsafe extern "C" fn openuu_send_audio_control(
         pb::control_envelope::Payload::AudioControl(pb::AudioControlRequest {
             enabled,
             mute_host,
+        }),
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_send_stream_quality(
+    rt: *mut OpenUURuntime,
+    quality_mode: u32,
+    max_long_edge: u32,
+    max_fps: u32,
+    max_bitrate_kbps: u32,
+    prefer_hevc: bool,
+) -> i32 {
+    if rt.is_null() {
+        return -1;
+    }
+    send_control_async(
+        &*rt,
+        pb::control_envelope::Payload::StreamQuality(pb::StreamQualityRequest {
+            quality_mode,
+            max_long_edge,
+            max_fps,
+            max_bitrate_kbps,
+            prefer_hevc,
         }),
     )
 }

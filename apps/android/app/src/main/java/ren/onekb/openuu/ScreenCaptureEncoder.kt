@@ -17,17 +17,20 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Low-latency H.264 Annex-B Surface encoder for Android Host screen sharing.
+ * Low-latency H.264 / HEVC Annex-B Surface encoder for Android Host screen sharing.
  *
- * Outputs Annex-B packets (`codec = 1`) where every IDR keyframe (`flags = 0x01`) is guaranteed
- * to carry prepended Annex-B SPS/PPS parameter sets so macOS, Windows, iOS, and Android decoders
- * can lock onto the stream immediately without waiting for out-of-band CSD.
+ * Outputs Annex-B packets (`codec = 1` H.264 or `codec = 2` HEVC) where every IDR keyframe
+ * (`flags = 0x01`) is guaranteed to carry prepended Annex-B VPS/SPS/PPS parameter sets so
+ * macOS, Windows, iOS, and Android decoders can lock onto the stream immediately.
  */
 class ScreenCaptureEncoder(
     val width: Int,
     val height: Int,
-    private val fps: Int = 45,
+    val reportedWidth: Int = width,
+    val reportedHeight: Int = height,
+    val fps: Int = 45,
     private val bitrateBps: Int = 4_500_000,
+    val preferHevc: Boolean = false,
     private val useSyntheticFrames: Boolean = false,
     private val onEncodedPacket: (
         codec: Int,
@@ -41,6 +44,7 @@ class ScreenCaptureEncoder(
     companion object {
         private const val TAG = "OpenUUScreenEnc"
         const val CODEC_H264 = 1
+        const val CODEC_HEVC = 2
         const val FLAG_KEYFRAME = 0x01
         private val ANNEX_B_START = byteArrayOf(0, 0, 0, 1)
 
@@ -66,7 +70,11 @@ class ScreenCaptureEncoder(
 
     private val running = AtomicBoolean(false)
     private val pendingSyncRequest = AtomicBoolean(false)
-    private val activeBitrate = AtomicInteger(bitrateBps)
+    private val activeBitrate = AtomicInteger(bitrateBps.coerceIn(350_000, 12_000_000))
+
+    @Volatile
+    var activeCodecType: Int = CODEC_H264
+        private set
 
     @Volatile
     var inputSurface: Surface? = null
@@ -119,12 +127,12 @@ class ScreenCaptureEncoder(
         val replay = synchronized(csdLock) { latestCompleteIdr }
         if (replay != null && running.get()) {
             val nowUs = System.nanoTime() / 1_000L
-            onEncodedPacket(CODEC_H264, FLAG_KEYFRAME, nowUs, width, height, replay)
+            onEncodedPacket(activeCodecType, FLAG_KEYFRAME, nowUs, reportedWidth, reportedHeight, replay)
         }
     }
 
     fun updateBitrate(newBitrateBps: Int) {
-        val clamped = newBitrateBps.coerceIn(800_000, 12_000_000)
+        val clamped = newBitrateBps.coerceIn(350_000, 12_000_000)
         if (activeBitrate.getAndSet(clamped) == clamped) return
         val enc = encoder ?: return
         runCatching {
@@ -160,65 +168,98 @@ class ScreenCaptureEncoder(
     }
 
     private fun configureAndStartEncoder(): MediaCodec? {
-        val mime = MediaFormat.MIMETYPE_VIDEO_AVC
-        val candidates = buildEncoderCandidateNames(mime, width, height)
+        val mimeTries = if (preferHevc && !useSyntheticFrames) {
+            listOf(MediaFormat.MIMETYPE_VIDEO_HEVC, MediaFormat.MIMETYPE_VIDEO_AVC)
+        } else {
+            listOf(MediaFormat.MIMETYPE_VIDEO_AVC)
+        }
 
-        for (candidateName in candidates) {
-            for (lowLatency in listOf(true, false)) {
-                var mc: MediaCodec? = null
-                var surf: Surface? = null
-                try {
-                    mc = if (candidateName != null) {
-                        MediaCodec.createByCodecName(candidateName)
-                    } else {
-                        MediaCodec.createEncoderByType(mime)
-                    }
-                    val fmt = MediaFormat.createVideoFormat(mime, width, height).apply {
-                        setInteger(
-                            MediaFormat.KEY_COLOR_FORMAT,
-                            MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
-                        )
-                        setInteger(MediaFormat.KEY_BIT_RATE, activeBitrate.get())
-                        setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-                        setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-                        setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000L)
-                        if (lowLatency) {
-                            setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
-                            setInteger(MediaFormat.KEY_PRIORITY, 0)
+        for (mime in mimeTries) {
+            val isHevc = mime == MediaFormat.MIMETYPE_VIDEO_HEVC
+            val candidates = buildEncoderCandidateNames(mime, width, height, hardwareOnly = isHevc)
+
+            for (candidateName in candidates) {
+                for (lowLatency in listOf(true, false)) {
+                    var mc: MediaCodec? = null
+                    var surf: Surface? = null
+                    try {
+                        mc = if (candidateName != null) {
+                            MediaCodec.createByCodecName(candidateName)
+                        } else {
+                            MediaCodec.createEncoderByType(mime)
+                        }
+                        val fmt = MediaFormat.createVideoFormat(mime, width, height).apply {
+                            setInteger(
+                                MediaFormat.KEY_COLOR_FORMAT,
+                                MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
+                            )
+                            setInteger(MediaFormat.KEY_BIT_RATE, activeBitrate.get())
+                            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+                            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 3)
+                            setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 180_000L)
+                            // Cap VSync frame ingestion on 90Hz/120Hz phones so encoder respects target FPS & bitrate!
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1)
+                                setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps.toFloat())
+                            } else {
+                                setFloat("max-fps-to-encoder", fps.toFloat())
                             }
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                                setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                            if (lowLatency) {
+                                setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                                setInteger(MediaFormat.KEY_PRIORITY, 0)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1)
+                                }
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                    setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                                }
                             }
                         }
+                        mc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                        surf = mc.createInputSurface()
+                        mc.start()
+                        encoder = mc
+                        inputSurface = surf
+                        activeCodecType = if (isHevc) CODEC_HEVC else CODEC_H264
+                        Log.i(
+                            TAG,
+                            "Started ${if (isHevc) "HEVC" else "H.264"} Surface encoder ${width}x${height}@${fps}fps " +
+                                "kbps=${activeBitrate.get() / 1000} (${mc.name})"
+                        )
+                        return mc
+                    } catch (t: Throwable) {
+                        runCatching { surf?.release() }
+                        runCatching { mc?.release() }
+                        Log.w(TAG, "Encoder init attempt failed (mime=$mime, name=${candidateName ?: "default"}, ll=$lowLatency): ${t.message}")
                     }
-                    mc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                    surf = mc.createInputSurface()
-                    mc.start()
-                    encoder = mc
-                    inputSurface = surf
-                    Log.i(TAG, "Started H.264 Surface encoder ${width}x${height}@${fps}fps (${mc.name})")
-                    return mc
-                } catch (t: Throwable) {
-                    runCatching { surf?.release() }
-                    runCatching { mc?.release() }
-                    Log.w(TAG, "Encoder init attempt failed (name=${candidateName ?: "default"}, ll=$lowLatency): ${t.message}")
                 }
             }
         }
-        Log.e(TAG, "All H.264 Surface encoder candidates failed for ${width}x${height}")
+        Log.e(TAG, "All Surface encoder candidates failed for ${width}x${height}")
         return null
     }
 
-    private fun buildEncoderCandidateNames(mime: String, w: Int, h: Int): List<String?> {
+    private fun buildEncoderCandidateNames(
+        mime: String,
+        w: Int,
+        h: Int,
+        hardwareOnly: Boolean
+    ): List<String?> {
         val result = ArrayList<String?>(4)
-        result.add(null) // System preferred hardware encoder first
+        if (!hardwareOnly) {
+            result.add(null) // System preferred encoder first for H.264
+        }
         runCatching {
             val infos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
             for (info in infos) {
                 if (!info.isEncoder) continue
                 if (info.supportedTypes.none { it.equals(mime, ignoreCase = true) }) continue
+                val nameLower = info.name.lowercase()
+                val isSw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    info.isSoftwareOnly
+                } else {
+                    nameLower.startsWith("c2.android.") || nameLower.startsWith("omx.google.")
+                }
+                if (hardwareOnly && isSw) continue
                 val caps = runCatching { info.getCapabilitiesForType(mime) }.getOrNull() ?: continue
                 val supportsSurface = caps.colorFormats.any {
                     it == MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface
@@ -310,8 +351,18 @@ class ScreenCaptureEncoder(
             return
         }
 
-        val isKey = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0 || containsH264IdrSlice(annexB)
-        val packetBytes = if (isKey && !containsH264SpsPps(annexB)) {
+        val codecType = activeCodecType
+        val isKey = if (codecType == CODEC_HEVC) {
+            (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0 || containsHevcIdrSlice(annexB)
+        } else {
+            (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0 || containsH264IdrSlice(annexB)
+        }
+        val hasCsd = if (codecType == CODEC_HEVC) {
+            containsHevcParameterSets(annexB)
+        } else {
+            containsH264SpsPps(annexB)
+        }
+        val packetBytes = if (isKey && !hasCsd) {
             val csd = synchronized(csdLock) { cachedAnnexBCsd }
             if (csd != null && csd.isNotEmpty()) {
                 ByteArray(csd.size + annexB.size).also { merged ->
@@ -333,7 +384,7 @@ class ScreenCaptureEncoder(
 
         val ptsUs = if (info.presentationTimeUs > 0L) info.presentationTimeUs else (System.nanoTime() / 1_000L)
         val wireFlags = if (isKey) FLAG_KEYFRAME else 0
-        onEncodedPacket(CODEC_H264, wireFlags, ptsUs, width, height, packetBytes)
+        onEncodedPacket(codecType, wireFlags, ptsUs, reportedWidth, reportedHeight, packetBytes)
     }
 
     private fun ensureAnnexB(bytes: ByteArray): ByteArray {
@@ -354,35 +405,59 @@ class ScreenCaptureEncoder(
         out.write(ensureAnnexB(bytes))
     }
 
+    private fun containsHevcParameterSets(data: ByteArray): Boolean {
+        var hasVps = false
+        var hasSps = false
+        var hasPps = false
+        forEachNaluFirstByte(data) { firstByte ->
+            when ((firstByte shr 1) and 0x3F) {
+                32 -> hasVps = true
+                33 -> hasSps = true
+                34 -> hasPps = true
+            }
+        }
+        return hasVps && hasSps && hasPps
+    }
+
+    private fun containsHevcIdrSlice(data: ByteArray): Boolean {
+        var found = false
+        forEachNaluFirstByte(data) { firstByte ->
+            if (((firstByte shr 1) and 0x3F) in 16..21) found = true
+        }
+        return found
+    }
+
     private fun containsH264SpsPps(data: ByteArray): Boolean {
         var hasSps = false
         var hasPps = false
-        forEachH264NaluType(data) { type ->
-            if (type == 7) hasSps = true
-            if (type == 8) hasPps = true
+        forEachNaluFirstByte(data) { firstByte ->
+            when (firstByte and 0x1F) {
+                7 -> hasSps = true
+                8 -> hasPps = true
+            }
         }
         return hasSps && hasPps
     }
 
     private fun containsH264IdrSlice(data: ByteArray): Boolean {
         var found = false
-        forEachH264NaluType(data) { type ->
-            if (type == 5) found = true
+        forEachNaluFirstByte(data) { firstByte ->
+            if ((firstByte and 0x1F) == 5) found = true
         }
         return found
     }
 
-    private inline fun forEachH264NaluType(data: ByteArray, visitor: (Int) -> Unit) {
+    private inline fun forEachNaluFirstByte(data: ByteArray, visitor: (Int) -> Unit) {
         var i = 0
         val n = data.size
         while (i + 4 <= n) {
             if (data[i] == 0.toByte() && data[i + 1] == 0.toByte()) {
                 if (data[i + 2] == 0.toByte() && data[i + 3] == 1.toByte()) {
-                    if (i + 4 < n) visitor(data[i + 4].toInt() and 0x1F)
+                    if (i + 4 < n) visitor(data[i + 4].toInt() and 0xFF)
                     i += 4
                     continue
                 } else if (data[i + 2] == 1.toByte()) {
-                    visitor(data[i + 3].toInt() and 0x1F)
+                    visitor(data[i + 3].toInt() and 0xFF)
                     i += 3
                     continue
                 }

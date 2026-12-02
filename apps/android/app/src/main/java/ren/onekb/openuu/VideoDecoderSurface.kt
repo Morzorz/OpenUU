@@ -25,9 +25,19 @@ class VideoDecoderSurface(
         const val CODEC_HEVC = 2
         const val FLAG_KEYFRAME = 0x01
         const val MAX_CACHED_GOP_FRAMES = 16
+        const val MAX_PENDING_QUEUE_FRAMES = 6
         const val MAX_FIRST_FRAME_BUMPS = 4
         val START_CODE_4 = byteArrayOf(0, 0, 0, 1)
     }
+
+    private class PendingEncodedPacket(
+        val codecType: Int,
+        val flags: Int,
+        val timestampUs: Long,
+        val width: Int,
+        val height: Int,
+        val data: ByteArray
+    )
 
     private class CachedEncodedFrame(
         val codecType: Int,
@@ -45,11 +55,19 @@ class VideoDecoderSurface(
     private val handler = Handler(handlerThread.looper)
     private val released = AtomicBoolean(false)
 
+    private val pendingLock = Any()
+    private val pendingPackets = ArrayDeque<PendingEncodedPacket>(8)
+    private var drainScheduled = false
+    private var pendingResync = false
+    private var lastResyncRequestMs = 0L
+
     private var surface: Surface? = null
     private var codec: MediaCodec? = null
     private var configuredCodecType: Int = 0
     private var configuredWidth: Int = 0
     private var configuredHeight: Int = 0
+    private var actualDecodedWidth: Int = 0
+    private var actualDecodedHeight: Int = 0
 
     // Cached Annex-B parameter sets (without start codes) & latest GOP for instant Surface replay
     private var cachedVps: ByteArray? = null
@@ -147,8 +165,38 @@ class VideoDecoderSurface(
         }
     }
 
+    private val drainPendingRunnable = Runnable {
+        while (!released.get()) {
+            var nextPacket: PendingEncodedPacket? = null
+            var needResync = false
+            synchronized(pendingLock) {
+                needResync = pendingResync
+                pendingResync = false
+                if (pendingPackets.isEmpty()) {
+                    drainScheduled = false
+                } else {
+                    nextPacket = pendingPackets.removeFirst()
+                }
+            }
+            if (needResync) {
+                waitingForKeyframe = true
+                val now = System.currentTimeMillis()
+                if (now - lastResyncRequestMs >= 350L) {
+                    lastResyncRequestMs = now
+                    onRequestKeyframe()
+                }
+            }
+            val pkt = nextPacket ?: break
+            processFrameOnThread(pkt.codecType, pkt.flags, pkt.timestampUs, pkt.width, pkt.height, pkt.data)
+        }
+    }
+
     fun resetStream() {
         if (released.get()) return
+        synchronized(pendingLock) {
+            pendingPackets.clear()
+            pendingResync = false
+        }
         handler.post {
             cancelFirstFrameFlush()
             stopAndReleaseCodec()
@@ -159,6 +207,8 @@ class VideoDecoderSurface(
             configuredCodecType = 0
             configuredWidth = 0
             configuredHeight = 0
+            actualDecodedWidth = 0
+            actualDecodedHeight = 0
             waitingForKeyframe = true
             firstFrameNotified = false
             totalDecodedFrames = 0L
@@ -180,14 +230,35 @@ class VideoDecoderSurface(
         data: ByteArray
     ) {
         if (released.get() || data.isEmpty()) return
-        handler.post {
-            if (released.get()) return@post
-            processFrameOnThread(codecType, flags, timestampUs, width, height, data)
+        var shouldSchedule = false
+        synchronized(pendingLock) {
+            if ((flags and FLAG_KEYFRAME) != 0) {
+                // Newer IDR supersedes any undecoded stale frames waiting in the queue
+                pendingPackets.clear()
+                pendingResync = false
+            } else if (pendingPackets.size >= MAX_PENDING_QUEUE_FRAMES) {
+                // Prevent unbounded Handler backlog on bursts; flush stale P-frames and request fresh IDR
+                pendingPackets.clear()
+                pendingResync = true
+            }
+            pendingPackets.addLast(PendingEncodedPacket(codecType, flags, timestampUs, width, height, data))
+            if (!drainScheduled) {
+                drainScheduled = true
+                shouldSchedule = true
+            }
+        }
+        if (shouldSchedule) {
+            handler.post(drainPendingRunnable)
         }
     }
 
     fun release() {
         if (!released.compareAndSet(false, true)) return
+        synchronized(pendingLock) {
+            pendingPackets.clear()
+            pendingResync = false
+            drainScheduled = false
+        }
         handler.post {
             cancelFirstFrameFlush()
             surface = null
@@ -421,7 +492,18 @@ class VideoDecoderSurface(
                     }
                 }
                 outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    Log.i(TAG, "Output format changed: ${activeCodec.outputFormat}")
+                    val outFmt = activeCodec.outputFormat
+                    runCatching {
+                        val cropW = if (outFmt.containsKey("crop-right") && outFmt.containsKey("crop-left")) {
+                            outFmt.getInteger("crop-right") - outFmt.getInteger("crop-left") + 1
+                        } else 0
+                        val cropH = if (outFmt.containsKey("crop-bottom") && outFmt.containsKey("crop-top")) {
+                            outFmt.getInteger("crop-bottom") - outFmt.getInteger("crop-top") + 1
+                        } else 0
+                        actualDecodedWidth = if (cropW > 0) cropW else outFmt.getInteger(MediaFormat.KEY_WIDTH)
+                        actualDecodedHeight = if (cropH > 0) cropH else outFmt.getInteger(MediaFormat.KEY_HEIGHT)
+                    }
+                    Log.i(TAG, "Output format changed: $outFmt (actual=${actualDecodedWidth}x${actualDecodedHeight})")
                     // Keep non-zero timeout right after format change when awaiting the very first frame!
                     timeoutUs = if (totalDecodedFrames == 0L) 8_000L else 0L
                 }
@@ -451,6 +533,8 @@ class VideoDecoderSurface(
                     bitrateMbps = currentBitrateMbps,
                     width = width,
                     height = height,
+                    actualWidth = actualDecodedWidth,
+                    actualHeight = actualDecodedHeight,
                     decodedFrames = totalDecodedFrames
                 )
             )
@@ -465,11 +549,24 @@ class VideoDecoderSurface(
         }
     }
 
+    private fun clampDimensionsToLongEdge(width: Int, height: Int, maxEdge: Int): Pair<Int, Int> {
+        val longEdge = maxOf(width, height)
+        if (longEdge <= maxEdge || longEdge <= 0) return width to height
+        val scale = maxEdge.toFloat() / longEdge.toFloat()
+        val cw = ((width * scale).toInt() / 2 * 2).coerceAtLeast(64)
+        val ch = ((height * scale).toInt() / 2 * 2).coerceAtLeast(64)
+        return cw to ch
+    }
+
     private fun findPreferredDecoderName(mime: String, width: Int, height: Int): String? {
         return runCatching {
             val infos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
             var swCandidate: String? = null
             var hwSupportsSize = false
+            // Packet header carries nominal 2x Retina logical size (e.g. 3456x2234) even when the actual SPS
+            // is downscaled to 1920/1280/960; check hardware capability against <=1920 probe as well so mid-range
+            // phones never fall back to slow CPU software decoding on Retina Mac streams!
+            val (probeW, probeH) = if (!isPopover) clampDimensionsToLongEdge(width, height, 1920) else (width to height)
 
             for (info in infos) {
                 if (info.isEncoder) continue
@@ -480,15 +577,17 @@ class VideoDecoderSurface(
                 } else {
                     nameLower.startsWith("c2.android.") || nameLower.startsWith("omx.google.")
                 }
-                val sizeOk = runCatching {
-                    info.getCapabilitiesForType(mime)?.videoCapabilities?.isSizeSupported(width, height) ?: true
-                }.getOrDefault(true)
+                val vc = runCatching { info.getCapabilitiesForType(mime)?.videoCapabilities }.getOrNull()
+                val exactOk = runCatching { vc?.isSizeSupported(width, height) ?: true }.getOrDefault(true)
+                val probeOk = exactOk || (!isPopover && runCatching {
+                    vc?.isSizeSupported(probeW, probeH) ?: true
+                }.getOrDefault(true))
 
                 if (isSw) {
-                    if (swCandidate == null && sizeOk) {
+                    if (swCandidate == null && (exactOk || probeOk)) {
                         swCandidate = info.name
                     }
-                } else if (sizeOk) {
+                } else if (probeOk) {
                     hwSupportsSize = true
                 }
             }
@@ -506,8 +605,8 @@ class VideoDecoderSurface(
         stopAndReleaseCodec()
 
         val mime = if (codecType == CODEC_HEVC) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
-        fun buildFormat(withLowLatency: Boolean): MediaFormat {
-            val fmt = MediaFormat.createVideoFormat(mime, width, height)
+        fun buildFormat(fmtW: Int, fmtH: Int, withLowLatency: Boolean): MediaFormat {
+            val fmt = MediaFormat.createVideoFormat(mime, fmtW, fmtH)
             fmt.setInteger(MediaFormat.KEY_PRIORITY, 0)
             fmt.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
             if (withLowLatency) {
@@ -543,6 +642,12 @@ class VideoDecoderSurface(
         }
 
         val preferredName = findPreferredDecoderName(mime, width, height)
+        val sizeTries = buildList {
+            add(width to height)
+            if (!isPopover && maxOf(width, height) > 1920) {
+                add(clampDimensionsToLongEdge(width, height, 1920))
+            }
+        }.distinct()
 
         fun instantiateDecoder(byName: String?): MediaCodec {
             return if (byName != null) {
@@ -553,21 +658,23 @@ class VideoDecoderSurface(
         }
 
         fun tryConfigureAndStart(byName: String?): MediaCodec? {
-            return try {
-                var mc = instantiateDecoder(byName)
-                try {
-                    mc.configure(buildFormat(withLowLatency = true), targetSurface, null, 0)
-                } catch (e: Throwable) {
-                    runCatching { mc.release() }
-                    mc = instantiateDecoder(byName)
-                    mc.configure(buildFormat(withLowLatency = false), targetSurface, null, 0)
+            for ((tryW, tryH) in sizeTries) {
+                for (lowLatency in listOf(true, false)) {
+                    var mc: MediaCodec? = null
+                    try {
+                        mc = instantiateDecoder(byName)
+                        mc.configure(buildFormat(tryW, tryH, withLowLatency = lowLatency), targetSurface, null, 0)
+                        mc.start()
+                        return mc
+                    } catch (e: Throwable) {
+                        runCatching { mc?.release() }
+                        if (tryW == sizeTries.last().first && !lowLatency) {
+                            Log.w(TAG, "Configure failed for decoder=${byName ?: mime} ${tryW}x${tryH}", e)
+                        }
+                    }
                 }
-                mc.start()
-                mc
-            } catch (e: Throwable) {
-                Log.w(TAG, "Configure failed for decoder=${byName ?: mime} ${width}x${height}", e)
-                null
             }
+            return null
         }
 
         val started = (if (preferredName != null) tryConfigureAndStart(preferredName) else null)

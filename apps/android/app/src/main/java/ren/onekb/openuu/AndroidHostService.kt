@@ -78,6 +78,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
         const val ACTION_DISCONNECT_CLIENT = "ren.onekb.openuu.action.DISCONNECT_CLIENT"
         const val ACTION_REFRESH_PIN = "ren.onekb.openuu.action.REFRESH_PIN"
         const val ACTION_UPDATE_VIRTUAL_DPI = "ren.onekb.openuu.action.UPDATE_VIRTUAL_DPI"
+        const val ACTION_UPDATE_HOST_QUALITY = "ren.onekb.openuu.action.UPDATE_HOST_QUALITY"
 
         const val EXTRA_HOST_MODE = "extra_host_mode"
         const val EXTRA_RESULT_CODE = "extra_mp_result_code"
@@ -86,6 +87,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
         const val EXTRA_BIND_PORT = "extra_bind_port"
         const val EXTRA_SYNTHETIC_MODE = "extra_synthetic_mode"
         const val EXTRA_VIRTUAL_BASE_DPI = "extra_virtual_base_dpi"
+        const val EXTRA_HOST_QUALITY = "extra_host_quality"
 
         private val _hostState = MutableStateFlow(LocalHostUiState())
         val hostState: StateFlow<LocalHostUiState> = _hostState.asStateFlow()
@@ -129,6 +131,55 @@ class AndroidHostService : Service(), NativeCallbackListener {
     private var currentEncHeight: Int = 1600
 
     @Volatile
+    private var nominalBasicWidth: Int = 720
+
+    @Volatile
+    private var nominalBasicHeight: Int = 1600
+
+    @Volatile
+    private var hostQualityPreset: StreamQualityPreset = StreamQualityPreset.AUTO
+
+    @Volatile
+    private var clientQuality: ControlEvent.StreamQuality? = null
+
+    @Volatile
+    private var currentLinkMode: String = "lan"
+
+    @Volatile
+    private var currentRttMs: Int = 0
+
+    @Volatile
+    private var congestionLevel: Int = 0
+
+    @Volatile
+    private var lastCongestionStepMs: Long = 0L
+
+    private data class EffectiveHostStreamParams(
+        val maxLongEdge: Int,
+        val fps: Int,
+        val bitrateBps: Int,
+        val preferHevc: Boolean,
+        val qualityBadge: String
+    )
+
+    private val congestionDecayRunnable = object : Runnable {
+        override fun run() {
+            val cur = congestionLevel
+            if (cur <= 0) return
+            val now = System.currentTimeMillis()
+            if (now - lastCongestionStepMs >= 7_500L) {
+                congestionLevel = (cur - 1).coerceAtLeast(0)
+                serviceScope.launch(Dispatchers.IO) {
+                    applyEffectiveStreamParams("congestion_decay")
+                }
+            }
+            if (congestionLevel > 0) {
+                mainHandler.postDelayed(this, 8_000L)
+            }
+        }
+    }
+
+    @Volatile
     private var clientWantsAudio: Boolean = true
 
     @Volatile
@@ -160,13 +211,14 @@ class AndroidHostService : Service(), NativeCallbackListener {
 
     private val recheckOrientationRunnable = Runnable {
         if (activeHostMode != AndroidHostMode.BASIC_FULLSCREEN || activeWindowId == 0) return@Runnable
-        val (physW, physH, dpi) = queryDisplayMetrics()
-        val (newEncW, newEncH, scale) = ScreenCaptureEncoder.computeAlignedEncodeSizeWithScale(physW, physH, 1920)
-        val scaledDpi = kotlin.math.round(dpi * scale).toInt().coerceIn(140, 480)
-        if (newEncW != currentEncWidth || newEncH != currentEncHeight) {
-            emitHostLog("检测到屏幕旋转，切换编码分辨率 ${newEncW}x${newEncH}")
+        val (physW, physH, _) = queryDisplayMetrics()
+        val (newNomW, newNomH) = ScreenCaptureEncoder.computeAlignedEncodeSize(physW, physH, 1920)
+        if (newNomW != nominalBasicWidth || newNomH != nominalBasicHeight) {
+            nominalBasicWidth = newNomW
+            nominalBasicHeight = newNomH
+            emitHostLog("检测到屏幕旋转，切换编码分辨率基准 ${newNomW}x${newNomH}")
             serviceScope.launch {
-                restartBasicVideoStreamForSize(newEncW, newEncH, scaledDpi)
+                applyEffectiveStreamParams("orientation_changed", forceRestartBasic = true)
             }
         }
     }
@@ -185,6 +237,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
     override fun onCreate() {
         super.onCreate()
         ensureNotificationChannel()
+        hostQualityPreset = loadSavedHostQualityPref()
         clipboardManager = runCatching {
             getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         }.getOrNull()
@@ -264,6 +317,15 @@ class AndroidHostService : Service(), NativeCallbackListener {
                 }
                 return START_STICKY
             }
+            ACTION_UPDATE_HOST_QUALITY -> {
+                val preset = StreamQualityPreset.fromPref(intent.getStringExtra(EXTRA_HOST_QUALITY))
+                hostQualityPreset = preset
+                saveHostQualityPref(preset)
+                serviceScope.launch(Dispatchers.IO) {
+                    applyEffectiveStreamParams("host_preset_${preset.prefValue}")
+                }
+                return START_STICKY
+            }
             else -> {
                 if (!_hostState.value.isRunning) {
                     stopSelf()
@@ -274,6 +336,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(congestionDecayRunnable)
         runCatching {
             clipboardManager?.removePrimaryClipChangedListener(clipboardListener)
         }
@@ -346,10 +409,15 @@ class AndroidHostService : Service(), NativeCallbackListener {
 
         activeHostMode = requestedMode
         syntheticMode = !isEnhanced && wantSynthetic && !hasValidProjection
+        hostQualityPreset = loadSavedHostQualityPref()
+        clientQuality = null
+        congestionLevel = 0
 
         val (physW, physH, dpi) = queryDisplayMetrics()
         val (encW, encH, encScale) = ScreenCaptureEncoder.computeAlignedEncodeSizeWithScale(physW, physH, 1920)
         val scaledMirrorDpi = kotlin.math.round(dpi * encScale).toInt().coerceIn(140, 480)
+        nominalBasicWidth = encW
+        nominalBasicHeight = encH
         currentEncWidth = encW
         currentEncHeight = encH
 
@@ -491,6 +559,8 @@ class AndroidHostService : Service(), NativeCallbackListener {
                             }
                             _hostState.update { it.copy(encodedFrames = total) }
                         }
+                    } else if (rc == 1) {
+                        onCongestionDetected(windowId)
                     }
                 }
             },
@@ -548,6 +618,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
     private fun onHostBoundSuccess(boundPort: Int, activePin: String) {
         saveHostPinPref(activePin)
         encodedFrameCounter.set(0L)
+        val initialQualityBadge = computeEffectiveStreamParams().qualityBadge
         _hostState.update {
             it.copy(
                 isRunning = true,
@@ -557,6 +628,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
                 coordStatus = "正在注册跨网寻址...",
                 connectedClientName = "",
                 linkBadge = "",
+                qualityBadge = initialQualityBadge,
                 isStreamingScreen = false,
                 openWindowCount = 0,
                 encodedFrames = 0L,
@@ -603,9 +675,15 @@ class AndroidHostService : Service(), NativeCallbackListener {
                     .ifBlank { "远端设备" }
                 clientWantsAudio = true
                 clientWantsMuteHost = false
+                clientQuality = null
+                congestionLevel = 0
+                currentLinkMode = "lan"
+                currentRttMs = 0
+                val initialQualityBadge = computeEffectiveStreamParams().qualityBadge
                 _hostState.update {
                     it.copy(
                         connectedClientName = remoteName,
+                        qualityBadge = initialQualityBadge,
                         lastError = ""
                     )
                 }
@@ -617,6 +695,9 @@ class AndroidHostService : Service(), NativeCallbackListener {
                 }
             }
             msg.contains("disconnected") -> {
+                clientQuality = null
+                congestionLevel = 0
+                mainHandler.removeCallbacks(congestionDecayRunnable)
                 stopActiveMediaStreams()
                 _hostState.update {
                     it.copy(
@@ -682,6 +763,8 @@ class AndroidHostService : Service(), NativeCallbackListener {
                 }
             }
             is ControlEvent.LinkQuality -> {
+                currentLinkMode = evt.linkMode
+                currentRttMs = evt.rttMs
                 val modeLabel = when (evt.linkMode) {
                     "lan" -> "局域网直连"
                     "p2p", "ipv6", "wan_direct" -> "P2P 直连"
@@ -689,19 +772,23 @@ class AndroidHostService : Service(), NativeCallbackListener {
                     else -> evt.linkMode.uppercase()
                 }
                 val badge = if (evt.rttMs > 0) "$modeLabel · ${evt.rttMs}ms" else modeLabel
-                val targetBps = when (evt.linkMode) {
-                    "lan" -> 6_000_000
-                    "p2p", "ipv6", "wan_direct" -> 4_000_000
-                    else -> 2_200_000
-                }
-                if (activeHostMode == AndroidHostMode.ENHANCED_MULTI_WINDOW) {
-                    privClient?.updateBitrate(targetBps)
-                } else {
-                    synchronized(streamLock) {
-                        videoEncoder?.updateBitrate(targetBps)
-                    }
-                }
                 _hostState.update { it.copy(linkBadge = badge) }
+                serviceScope.launch(Dispatchers.IO) {
+                    applyEffectiveStreamParams("link_quality")
+                }
+            }
+            is ControlEvent.StreamQuality -> {
+                clientQuality = evt
+                emitHostLog(
+                    "远端切换画质策略 mode=${evt.qualityMode} edge=${evt.maxLongEdge} " +
+                        "fps=${evt.maxFps} kbps=${evt.maxBitrateKbps} hevc=${evt.preferHevc}"
+                )
+                serviceScope.launch(Dispatchers.IO) {
+                    applyEffectiveStreamParams("client_stream_quality")
+                }
+            }
+            is ControlEvent.CongestionHint -> {
+                onCongestionDetected(evt.windowId)
             }
             is ControlEvent.Mouse -> {
                 if (activeHostMode == AndroidHostMode.ENHANCED_MULTI_WINDOW) {
@@ -803,11 +890,155 @@ class AndroidHostService : Service(), NativeCallbackListener {
 
     override fun onProbeResult(json: String) = Unit
 
+    // --- Adaptive Stream Quality & Congestion Recovery ---
+
+    private fun computeEffectiveStreamParams(): EffectiveHostStreamParams {
+        val hostResolved = hostQualityPreset.resolveForLink(currentLinkMode, currentRttMs)
+        var maxEdge = if (hostResolved.maxLongEdge > 0) hostResolved.maxLongEdge else 1920
+        var fps = if (hostResolved.maxFps > 0) hostResolved.maxFps else 45
+        var kbps = if (hostResolved.maxBitrateKbps > 0) hostResolved.maxBitrateKbps else 4500
+        var preferHevc = hostResolved.preferHevc
+
+        val cq = clientQuality
+        if (cq != null) {
+            if (cq.maxLongEdge > 0) maxEdge = minOf(maxEdge, cq.maxLongEdge)
+            if (cq.maxFps > 0) fps = minOf(fps, cq.maxFps)
+            if (cq.maxBitrateKbps > 0) kbps = minOf(kbps, cq.maxBitrateKbps)
+            preferHevc = preferHevc || cq.preferHevc
+        }
+
+        when (congestionLevel) {
+            1 -> {
+                maxEdge = minOf(maxEdge, 1280)
+                fps = minOf(fps, 30)
+                kbps = (kbps * 0.68).toInt().coerceAtLeast(650)
+                preferHevc = true
+            }
+            2, 3 -> {
+                maxEdge = minOf(maxEdge, 960)
+                fps = minOf(fps, 24)
+                kbps = (kbps * 0.48).toInt().coerceAtLeast(450)
+                preferHevc = true
+            }
+        }
+
+        val clampedEdge = maxEdge.coerceIn(720, 2560)
+        val clampedFps = fps.coerceIn(20, 60)
+        val clampedBps = (kbps * 1000).coerceIn(380_000, 12_000_000)
+
+        val resTag = when {
+            clampedEdge >= 2200 -> "2K"
+            clampedEdge >= 1800 -> "1080P"
+            clampedEdge >= 1500 -> "900P"
+            clampedEdge >= 1200 -> "720P"
+            else -> "540P"
+        }
+        val modePrefix = if (hostQualityPreset != StreamQualityPreset.AUTO) {
+            hostQualityPreset.shortLabel
+        } else if (cq != null && cq.qualityMode != 0) {
+            StreamQualityPreset.fromModeCode(cq.qualityMode).shortLabel
+        } else {
+            "自动"
+        }
+        val badge = "$modePrefix · $resTag ${clampedFps}帧"
+        return EffectiveHostStreamParams(
+            maxLongEdge = clampedEdge,
+            fps = clampedFps,
+            bitrateBps = clampedBps,
+            preferHevc = preferHevc,
+            qualityBadge = badge
+        )
+    }
+
+    private fun onCongestionDetected(windowId: Int) {
+        val now = System.currentTimeMillis()
+        if (now - lastCongestionStepMs < 900L) return
+        lastCongestionStepMs = now
+
+        if (activeHostMode == AndroidHostMode.ENHANCED_MULTI_WINDOW) {
+            privClient?.requestKeyframe(windowId)
+        } else {
+            synchronized(streamLock) {
+                videoEncoder?.requestKeyframe()
+            }
+        }
+
+        if (congestionLevel < 2) {
+            congestionLevel += 1
+            mainHandler.removeCallbacks(congestionDecayRunnable)
+            mainHandler.postDelayed(congestionDecayRunnable, 8_000L)
+            serviceScope.launch(Dispatchers.IO) {
+                applyEffectiveStreamParams("congestion_step_$congestionLevel")
+            }
+        }
+    }
+
+    private fun applyEffectiveStreamParams(reason: String, forceRestartBasic: Boolean = false) {
+        val params = computeEffectiveStreamParams()
+        _hostState.update { it.copy(qualityBadge = params.qualityBadge) }
+
+        if (activeHostMode == AndroidHostMode.ENHANCED_MULTI_WINDOW) {
+            privClient?.updateStreamQuality(
+                maxLongEdge = params.maxLongEdge,
+                fps = params.fps,
+                bitrateBps = params.bitrateBps,
+                preferHevc = params.preferHevc
+            )
+            return
+        }
+
+        if (activeWindowId == 0) return
+        val (physW, physH, dpi) = queryDisplayMetrics()
+        val (nomW, nomH) = ScreenCaptureEncoder.computeAlignedEncodeSize(physW, physH, 1920)
+        nominalBasicWidth = nomW
+        nominalBasicHeight = nomH
+
+        val (encW, encH, scale) = ScreenCaptureEncoder.computeAlignedEncodeSizeWithScale(
+            physW,
+            physH,
+            params.maxLongEdge.coerceAtMost(1920)
+        )
+        val scaledDpi = kotlin.math.round(dpi * scale).toInt().coerceIn(110, 480)
+
+        val canUpdateBitrateInPlace = synchronized(streamLock) {
+            val existing = videoEncoder
+            if (!forceRestartBasic &&
+                existing != null &&
+                encW == currentEncWidth &&
+                encH == currentEncHeight &&
+                existing.fps == params.fps &&
+                existing.preferHevc == params.preferHevc
+            ) {
+                existing.updateBitrate(params.bitrateBps)
+                true
+            } else {
+                false
+            }
+        }
+        if (!canUpdateBitrateInPlace) {
+            Log.i(
+                TAG,
+                "Applying basic stream params ($reason): ${encW}x${encH}@${params.fps}fps " +
+                    "kbps=${params.bitrateBps / 1000} hevc=${params.preferHevc}"
+            )
+            restartBasicVideoStreamForParams(
+                encW = encW,
+                encH = encH,
+                dpi = scaledDpi,
+                fps = params.fps,
+                bitrateBps = params.bitrateBps,
+                preferHevc = params.preferHevc
+            )
+        }
+    }
+
     // --- Streaming Pipeline ---
 
     private fun startStreamingSession(bundleId: String) {
         val handle = hostRuntimeHandle
         if (handle == 0L) return
+        val params = computeEffectiveStreamParams()
+        _hostState.update { it.copy(qualityBadge = params.qualityBadge) }
 
         if (activeHostMode == AndroidHostMode.ENHANCED_MULTI_WINDOW) {
             val client = ensureConnectedPrivClient() ?: run {
@@ -822,8 +1053,10 @@ class AndroidHostService : Service(), NativeCallbackListener {
                     width = physW,
                     height = physH,
                     dpi = dpi,
-                    fps = 45,
-                    bitrateBps = 4_500_000
+                    maxLongEdge = params.maxLongEdge,
+                    fps = params.fps,
+                    bitrateBps = params.bitrateBps,
+                    preferHevc = params.preferHevc
                 )
             } else {
                 val baseDpi = WirelessAdbActivator.loadVirtualWindowScale(applicationContext).baseDpi
@@ -832,8 +1065,10 @@ class AndroidHostService : Service(), NativeCallbackListener {
                     width = ren.onekb.openuu.priv.OpenUUPrivServer.DEFAULT_APP_WINDOW_WIDTH,
                     height = ren.onekb.openuu.priv.OpenUUPrivServer.DEFAULT_APP_WINDOW_HEIGHT,
                     dpi = baseDpi,
-                    fps = 45,
-                    bitrateBps = 4_500_000
+                    maxLongEdge = params.maxLongEdge,
+                    fps = params.fps,
+                    bitrateBps = params.bitrateBps,
+                    preferHevc = params.preferHevc
                 )
             }
             return
@@ -846,9 +1081,23 @@ class AndroidHostService : Service(), NativeCallbackListener {
         activeWindowIconB64 = ""
 
         val (physW, physH, dpi) = queryDisplayMetrics()
-        val (encW, encH, scale) = ScreenCaptureEncoder.computeAlignedEncodeSizeWithScale(physW, physH, 1920)
-        val scaledMirrorDpi = kotlin.math.round(dpi * scale).toInt().coerceIn(140, 480)
-        restartBasicVideoStreamForSize(encW, encH, scaledMirrorDpi)
+        val (nomW, nomH) = ScreenCaptureEncoder.computeAlignedEncodeSize(physW, physH, 1920)
+        nominalBasicWidth = nomW
+        nominalBasicHeight = nomH
+        val (encW, encH, scale) = ScreenCaptureEncoder.computeAlignedEncodeSizeWithScale(
+            physW,
+            physH,
+            params.maxLongEdge.coerceAtMost(1920)
+        )
+        val scaledMirrorDpi = kotlin.math.round(dpi * scale).toInt().coerceIn(110, 480)
+        restartBasicVideoStreamForParams(
+            encW = encW,
+            encH = encH,
+            dpi = scaledMirrorDpi,
+            fps = params.fps,
+            bitrateBps = params.bitrateBps,
+            preferHevc = params.preferHevc
+        )
         reconcileAudioCapture()
 
         _hostState.update {
@@ -874,7 +1123,14 @@ class AndroidHostService : Service(), NativeCallbackListener {
         }
     }
 
-    private fun restartBasicVideoStreamForSize(encW: Int, encH: Int, dpi: Int) {
+    private fun restartBasicVideoStreamForParams(
+        encW: Int,
+        encH: Int,
+        dpi: Int,
+        fps: Int,
+        bitrateBps: Int,
+        preferHevc: Boolean
+    ) {
         val handle = hostRuntimeHandle
         val winId = activeWindowId
         if (handle == 0L || winId == 0) return
@@ -882,6 +1138,8 @@ class AndroidHostService : Service(), NativeCallbackListener {
         synchronized(streamLock) {
             currentEncWidth = encW
             currentEncHeight = encH
+            val repW = nominalBasicWidth.takeIf { it > 0 } ?: encW
+            val repH = nominalBasicHeight.takeIf { it > 0 } ?: encH
 
             virtualDisplay?.surface = null
             videoEncoder?.stop()
@@ -890,8 +1148,11 @@ class AndroidHostService : Service(), NativeCallbackListener {
             val enc = ScreenCaptureEncoder(
                 width = encW,
                 height = encH,
-                fps = 45,
-                bitrateBps = 4_500_000,
+                reportedWidth = repW,
+                reportedHeight = repH,
+                fps = fps,
+                bitrateBps = bitrateBps,
+                preferHevc = preferHevc,
                 useSyntheticFrames = syntheticMode,
                 onEncodedPacket = { codec, flags, ptsUs, w, h, bytes ->
                     val curWin = activeWindowId
@@ -916,6 +1177,8 @@ class AndroidHostService : Service(), NativeCallbackListener {
                                 }
                                 _hostState.update { it.copy(encodedFrames = total) }
                             }
+                        } else if (rc == 1) {
+                            onCongestionDetected(curWin)
                         }
                     }
                 }
@@ -923,7 +1186,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
 
             val surface = enc.start()
             if (surface == null) {
-                emitHostLog("ERROR: 无法创建 H.264 硬件编码器")
+                emitHostLog("ERROR: 无法创建硬件视频编码器")
                 return
             }
             videoEncoder = enc
@@ -937,7 +1200,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
                 }
             }
 
-            publishBasicWindowTopology(encW, encH)
+            publishBasicWindowTopology(repW, repH)
             enc.requestKeyframe()
         }
     }
@@ -1108,14 +1371,18 @@ class AndroidHostService : Service(), NativeCallbackListener {
     }
 
     private fun toNormalizedCoordsBasic(logicalX: Float, logicalY: Float): Pair<Float, Float> {
-        val lw = (currentEncWidth / 2.0f).coerceAtLeast(1f)
-        val lh = (currentEncHeight / 2.0f).coerceAtLeast(1f)
+        val repW = nominalBasicWidth.takeIf { it > 0 } ?: currentEncWidth
+        val repH = nominalBasicHeight.takeIf { it > 0 } ?: currentEncHeight
+        val lw = (repW / 2.0f).coerceAtLeast(1f)
+        val lh = (repH / 2.0f).coerceAtLeast(1f)
         return (logicalX / lw).coerceIn(0f, 1f) to (logicalY / lh).coerceIn(0f, 1f)
     }
 
     private fun toNormalizedCoordsForWindow(windowId: Int, logicalX: Float, logicalY: Float): Pair<Float, Float> {
-        val fallbackW = (currentEncWidth / 2.0f).coerceAtLeast(1f)
-        val fallbackH = (currentEncHeight / 2.0f).coerceAtLeast(1f)
+        val repW = nominalBasicWidth.takeIf { it > 0 } ?: currentEncWidth
+        val repH = nominalBasicHeight.takeIf { it > 0 } ?: currentEncHeight
+        val fallbackW = (repW / 2.0f).coerceAtLeast(1f)
+        val fallbackH = (repH / 2.0f).coerceAtLeast(1f)
         val (lw, lh) = privClient?.logicalSizeForWindow(windowId, fallbackW, fallbackH) ?: (fallbackW to fallbackH)
         return (logicalX / lw.coerceAtLeast(1f)).coerceIn(0f, 1f) to
             (logicalY / lh.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -1269,6 +1536,18 @@ class AndroidHostService : Service(), NativeCallbackListener {
         getSharedPreferences("openuu_host_prefs", Context.MODE_PRIVATE)
             .edit()
             .putString("host_pin", pin.trim())
+            .apply()
+    }
+
+    private fun loadSavedHostQualityPref(): StreamQualityPreset {
+        val prefs = getSharedPreferences("openuu_host_prefs", Context.MODE_PRIVATE)
+        return StreamQualityPreset.fromPref(prefs.getString("host_quality_preset", "auto"))
+    }
+
+    private fun saveHostQualityPref(preset: StreamQualityPreset) {
+        getSharedPreferences("openuu_host_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putString("host_quality_preset", preset.prefValue)
             .apply()
     }
 

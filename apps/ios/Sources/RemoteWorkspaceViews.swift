@@ -973,6 +973,49 @@ private struct SessionControlSheet: View {
                         .frame(width: 8, height: 8)
                 }
 
+                // Stream Quality Selector (Auto / High / Balanced / Smooth / Low)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("画质与传输效率")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(OpenUUTheme.textPrimary)
+                        Spacer()
+                        let tel = viewModel.videoTelemetry
+                        if viewModel.selectedWindowID != 0 && tel.encodedWidth > 0 && tel.encodedHeight > 0 {
+                            Text(
+                                String(
+                                    format: "%@ · %dx%d · %dfps · %.1fMbps",
+                                    tel.codecName,
+                                    tel.encodedWidth,
+                                    tel.encodedHeight,
+                                    tel.fps,
+                                    tel.bitrateMbps
+                                )
+                            )
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(OpenUUTheme.liveDot)
+                        }
+                    }
+
+                    Picker("画质档位", selection: $viewModel.streamQualityPreset) {
+                        ForEach(StreamQualityPreset.allCases) { preset in
+                            Text(preset.shortLabel).tag(preset)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    Text(viewModel.streamQualityPreset.detailLabel)
+                        .font(.system(size: 11))
+                        .foregroundStyle(OpenUUTheme.textSecondary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
+                )
+
                 // Segmented Pickers: Touch Mode & Video Fit Mode
                 VStack(spacing: 10) {
                     Picker("操控模式", selection: $viewModel.touchMode) {

@@ -34,6 +34,9 @@ cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/OpenUU"
 if [ -f "$ROOT_DIR/apps/macos/Resources/AppIcon.icns" ]; then
   cp "$ROOT_DIR/apps/macos/Resources/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
 fi
+if [ -f "$ROOT_DIR/apps/macos/Resources/BrandMark.png" ]; then
+  cp "$ROOT_DIR/apps/macos/Resources/BrandMark.png" "$APP_DIR/Contents/Resources/BrandMark.png"
+fi
 
 cat > "$APP_DIR/Contents/Resources/zh-Hans.lproj/InfoPlist.strings" << 'EOF'
 "CFBundleDisplayName" = "OpenUU";

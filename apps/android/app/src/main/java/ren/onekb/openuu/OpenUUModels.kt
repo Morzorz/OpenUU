@@ -177,6 +177,71 @@ enum class VideoFitMode(val label: String) {
     FILL("铺满")
 }
 
+data class ResolvedStreamQuality(
+    val qualityMode: Int,
+    val maxLongEdge: Int,
+    val maxFps: Int,
+    val maxBitrateKbps: Int,
+    val preferHevc: Boolean
+)
+
+enum class StreamQualityPreset(
+    val prefValue: String,
+    val modeCode: Int,
+    val shortLabel: String,
+    val detailLabel: String,
+    val maxLongEdge: Int,
+    val maxFps: Int,
+    val maxBitrateKbps: Int,
+    val preferHevc: Boolean
+) {
+    AUTO("auto", 0, "自动", "智能降画质提速（随网络延迟自动调节）", 0, 0, 0, true),
+    HIGH("high", 1, "原画", "高清锐利（最高 2560P · 60帧）", 2560, 60, 8500, false),
+    BALANCED("balanced", 2, "均衡", "清晰均衡（1080P · 45帧）", 1920, 45, 3400, true),
+    SMOOTH("smooth", 3, "流畅", "降画质省流（720P · 30帧）", 1280, 30, 1500, true),
+    LOW("low", 4, "极速", "弱网超低码率（540P · 24帧）", 960, 24, 780, true);
+
+    fun resolveForLink(linkMode: String, rttMs: Int): ResolvedStreamQuality {
+        if (this != AUTO) {
+            return ResolvedStreamQuality(
+                qualityMode = modeCode,
+                maxLongEdge = maxLongEdge,
+                maxFps = maxFps,
+                maxBitrateKbps = maxBitrateKbps,
+                preferHevc = preferHevc
+            )
+        }
+        return when (linkMode) {
+            "lan" -> if (rttMs >= 60) {
+                ResolvedStreamQuality(0, 1600, 36, 2400, true)
+            } else {
+                ResolvedStreamQuality(0, 1920, 45, 4500, true)
+            }
+            "wan_direct", "p2p", "ipv6" -> when {
+                rttMs >= 125 -> ResolvedStreamQuality(0, 960, 24, 820, true)
+                rttMs >= 50 -> ResolvedStreamQuality(0, 1280, 30, 1450, true)
+                else -> ResolvedStreamQuality(0, 1600, 36, 2300, true)
+            }
+            "wan_relay", "relay" -> if (rttMs >= 95) {
+                ResolvedStreamQuality(0, 960, 24, 750, true)
+            } else {
+                ResolvedStreamQuality(0, 1280, 30, 1280, true)
+            }
+            else -> ResolvedStreamQuality(0, 1600, 36, 2400, true)
+        }
+    }
+
+    companion object {
+        fun fromPref(raw: String?): StreamQualityPreset {
+            return entries.firstOrNull { it.prefValue == raw } ?: AUTO
+        }
+
+        fun fromModeCode(code: Int): StreamQualityPreset {
+            return entries.firstOrNull { it.modeCode == code } ?: AUTO
+        }
+    }
+}
+
 sealed class ConnectionPhase {
     data object Idle : ConnectionPhase()
     data class Connecting(val detail: String = "正在连接...") : ConnectionPhase()
@@ -489,6 +554,8 @@ data class VideoTelemetry(
     val bitrateMbps: Double = 0.0,
     val width: Int = 0,
     val height: Int = 0,
+    val actualWidth: Int = 0,
+    val actualHeight: Int = 0,
     val decodedFrames: Long = 0L
 )
 
@@ -507,6 +574,14 @@ sealed class ControlEvent {
     data class StopSession(val windowId: Int) : ControlEvent()
     data class RequestKeyframe(val windowId: Int) : ControlEvent()
     data class AudioControl(val audioEnabled: Boolean, val muteHost: Boolean) : ControlEvent()
+    data class StreamQuality(
+        val qualityMode: Int,
+        val maxLongEdge: Int,
+        val maxFps: Int,
+        val maxBitrateKbps: Int,
+        val preferHevc: Boolean
+    ) : ControlEvent()
+    data class CongestionHint(val windowId: Int) : ControlEvent()
     data class ResizeWindow(val windowId: Int, val width: Float, val height: Float) : ControlEvent()
     data class Mouse(
         val windowId: Int,
@@ -590,6 +665,16 @@ sealed class ControlEvent {
                     "audio_control" -> AudioControl(
                         audioEnabled = obj.optBoolean("audio_enabled", true),
                         muteHost = obj.optBoolean("mute_host", false)
+                    )
+                    "stream_quality" -> StreamQuality(
+                        qualityMode = obj.optInt("quality_mode", 0),
+                        maxLongEdge = obj.optInt("max_long_edge", 0),
+                        maxFps = obj.optInt("max_fps", 0),
+                        maxBitrateKbps = obj.optInt("max_bitrate_kbps", 0),
+                        preferHevc = obj.optBoolean("prefer_hevc", false)
+                    )
+                    "congestion_hint" -> CongestionHint(
+                        windowId = obj.optLong("window_id", 0L).toInt()
                     )
                     "resize_window" -> ResizeWindow(
                         windowId = obj.optLong("window_id", 0L).toInt(),
@@ -688,6 +773,7 @@ data class LocalHostUiState(
     val coordStatus: String = "未开启被控",
     val connectedClientName: String = "",
     val linkBadge: String = "",
+    val qualityBadge: String = "自动",
     val isStreamingScreen: Boolean = false,
     val openWindowCount: Int = 0,
     val encodedFrames: Long = 0L,

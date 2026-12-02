@@ -224,6 +224,7 @@ fun RemoteWorkspaceView(
     val muteHostAudio by viewModel.muteHostAudio.collectAsState()
     val touchMode by viewModel.touchMode.collectAsState()
     val videoFitMode by viewModel.videoFitMode.collectAsState()
+    val streamQualityPreset by viewModel.streamQualityPreset.collectAsState()
     val manualFullscreen by viewModel.manualFullscreen.collectAsState()
     val cursorPos by viewModel.cursorPos.collectAsState()
     val cursorKind by viewModel.cursorKind.collectAsState()
@@ -656,6 +657,8 @@ fun RemoteWorkspaceView(
         SessionControlSheet(
             hostName = hostName,
             linkBadge = linkBadge,
+            streamQualityPreset = streamQualityPreset,
+            videoTelemetry = videoTelemetry,
             videoFitMode = videoFitMode,
             zoom = zoom,
             pinLandscapeTabBar = pinLandscapeTabBar,
@@ -666,6 +669,10 @@ fun RemoteWorkspaceView(
             manualFullscreen = manualFullscreen,
             hasActiveWindow = selectedWindowId != 0,
             onDismiss = { showSessionSheet = false },
+            onSelectQuality = { preset ->
+                viewModel.setStreamQualityPreset(preset)
+                showGestureToast("画质已切换为「${preset.shortLabel}」")
+            },
             onToggleFitMode = {
                 viewModel.toggleVideoFitMode()
                 if (zoom <= 1.01f) pan = Offset.Zero
@@ -949,6 +956,8 @@ private fun WindowTabStrip(
 private fun SessionControlSheet(
     hostName: String,
     linkBadge: String,
+    streamQualityPreset: StreamQualityPreset,
+    videoTelemetry: VideoTelemetry,
     videoFitMode: VideoFitMode,
     zoom: Float,
     pinLandscapeTabBar: Boolean,
@@ -959,6 +968,7 @@ private fun SessionControlSheet(
     manualFullscreen: Boolean,
     hasActiveWindow: Boolean,
     onDismiss: () -> Unit,
+    onSelectQuality: (StreamQualityPreset) -> Unit,
     onToggleFitMode: () -> Unit,
     onZoomOut: () -> Unit,
     onZoomReset: () -> Unit,
@@ -1003,6 +1013,84 @@ private fun SessionControlSheet(
                     }
                 }
                 Box(Modifier.size(8.dp).clip(CircleShape).background(WsOnline))
+            }
+
+            // Stream Quality Selector (Auto / High / Balanced / Smooth / Low)
+            Surface(
+                color = WsElevatedBg,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(0.5.dp, WsBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("画质与传输效率", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = WsTextPrimary)
+                        val liveW = if (videoTelemetry.actualWidth > 0) videoTelemetry.actualWidth else videoTelemetry.width
+                        val liveH = if (videoTelemetry.actualHeight > 0) videoTelemetry.actualHeight else videoTelemetry.height
+                        if (hasActiveWindow && liveW > 0 && liveH > 0) {
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "%s · %dx%d · %dfps · %.1fMbps",
+                                    videoTelemetry.codec,
+                                    liveW,
+                                    liveH,
+                                    videoTelemetry.fps,
+                                    videoTelemetry.bitrateMbps
+                                ),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.5.sp,
+                                color = WsOnline
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(WsBarBg)
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        StreamQualityPreset.entries.forEach { preset ->
+                            val selected = streamQualityPreset == preset
+                            Surface(
+                                onClick = { onSelectQuality(preset) },
+                                color = if (selected) WsKeycapBg else Color.Transparent,
+                                shape = RoundedCornerShape(6.dp),
+                                border = if (selected) BorderStroke(0.5.dp, WsPopoverBorder) else null,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = preset.shortLabel,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) WsTextPrimary else WsTextMuted,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = streamQualityPreset.detailLabel,
+                        fontSize = 11.sp,
+                        color = WsTextMuted
+                    )
+                }
             }
 
             // Fit/Fill + Zoom row
@@ -2256,8 +2344,10 @@ private fun DebugTelemetryHud(
         modifier = modifier
     ) {
         Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val dispW = if (telemetry.actualWidth > 0) telemetry.actualWidth else telemetry.width
+            val dispH = if (telemetry.actualHeight > 0) telemetry.actualHeight else telemetry.height
             Text(
-                text = "${telemetry.codec}  ${telemetry.width}×${telemetry.height}  ${telemetry.fps} FPS",
+                text = "${telemetry.codec}  ${dispW}×${dispH}  ${telemetry.fps} FPS",
                 color = WsOnline,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,

@@ -149,12 +149,12 @@ private struct WorkspaceBodyView: View {
             Spacer().frame(height: 34)
 
             HStack(spacing: 10) {
-                Image(nsImage: IconCompositor.brandSquircleIcon)
+                Image(nsImage: IconCompositor.brandMarkIcon)
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
                     .frame(width: 36, height: 36)
-                    .shadow(color: .black.opacity(0.22), radius: 3, y: 1)
+                    .shadow(color: .black.opacity(0.18), radius: 3, y: 1)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 5) {
                         Text("OpenUU")
