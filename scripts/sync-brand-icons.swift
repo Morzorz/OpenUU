@@ -26,10 +26,6 @@ let srcBrandMark = loadCGImage(at: srcBrandMarkURL)
 print("Loaded AppIcon.png:   \(srcAppIcon.width)x\(srcAppIcon.height)")
 print("Loaded BrandMark.png: \(srcBrandMark.width)x\(srcBrandMark.height)")
 
-let bgR: CGFloat = 10.0 / 255.0   // #0A0F1D
-let bgG: CGFloat = 15.0 / 255.0
-let bgB: CGFloat = 29.0 / 255.0
-
 func cropImage(_ image: CGImage, insetMin: CGFloat, insetMax: CGFloat) -> CGImage {
     let scaleX = CGFloat(image.width) / 1024.0
     let scaleY = CGFloat(image.height) / 1024.0
@@ -128,33 +124,36 @@ func renderOpaqueRGB(size: Int, draw: (CGContext, CGRect) -> Void) -> CGImage {
     return out
 }
 
-func drawDarkPlateBackdrop(in ctx: CGContext, rect: CGRect) {
+func drawWhitePlateBackdrop(in ctx: CGContext, rect: CGRect) {
     let cs = CGColorSpaceCreateDeviceRGB()
     let center = CGPoint(x: rect.midX, y: rect.midY)
-    let radius = max(rect.width, rect.height) * 0.62
 
-    let bgCols = [
-        CGColor(colorSpace: cs, components: [22.0/255.0, 34.0/255.0, 54.0/255.0, 1.0])!,
-        CGColor(colorSpace: cs, components: [12.0/255.0, 19.0/255.0, 34.0/255.0, 1.0])!,
-        CGColor(colorSpace: cs, components: [bgR, bgG, bgB, 1.0])!,
+    let plateCols = [
+        CGColor(colorSpace: cs, components: [1.0, 1.0, 1.0, 1.0])!,
+        CGColor(colorSpace: cs, components: [250.0/255.0, 252.0/255.0, 255.0/255.0, 1.0])!,
+        CGColor(colorSpace: cs, components: [240.0/255.0, 245.0/255.0, 251.0/255.0, 1.0])!,
     ] as CFArray
-    if let bgGrad = CGGradient(colorsSpace: cs, colors: bgCols, locations: [0.0, 0.62, 1.0]) {
-        ctx.drawRadialGradient(bgGrad, startCenter: center, startRadius: 0, endCenter: center, endRadius: radius, options: [.drawsAfterEndLocation])
+    if let plateGrad = CGGradient(colorsSpace: cs, colors: plateCols, locations: [0.0, 0.65, 1.0]) {
+        ctx.drawLinearGradient(
+            plateGrad,
+            start: CGPoint(x: center.x, y: rect.maxY),
+            end: CGPoint(x: center.x, y: rect.minY),
+            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+        )
     }
 
     let glowCols = [
-        CGColor(colorSpace: cs, components: [56.0/255.0, 200.0/255.0, 220.0/255.0, 0.22])!,
-        CGColor(colorSpace: cs, components: [45.0/255.0, 120.0/255.0, 220.0/255.0, 0.08])!,
-        CGColor(colorSpace: cs, components: [bgR, bgG, bgB, 0.0])!,
+        CGColor(colorSpace: cs, components: [56.0/255.0, 189.0/255.0, 248.0/255.0, 0.08])!,
+        CGColor(colorSpace: cs, components: [56.0/255.0, 189.0/255.0, 248.0/255.0, 0.0])!,
     ] as CFArray
-    if let glowGrad = CGGradient(colorsSpace: cs, colors: glowCols, locations: [0.0, 0.55, 1.0]) {
+    if let glowGrad = CGGradient(colorsSpace: cs, colors: glowCols, locations: [0.0, 1.0]) {
         ctx.drawRadialGradient(
             glowGrad,
-            startCenter: CGPoint(x: rect.midX - rect.width * 0.02, y: rect.midY + rect.height * 0.02),
-            startRadius: rect.width * 0.02,
+            startCenter: center,
+            startRadius: 0,
             endCenter: center,
-            endRadius: rect.width * 0.44,
-            options: [.drawsAfterEndLocation]
+            endRadius: max(rect.width, rect.height) * 0.46,
+            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
         )
     }
 }
@@ -170,6 +169,8 @@ func runProcess(_ executable: String, _ arguments: [String]) -> Int32 {
 
 // Cropped 824x824 squircle body from AppIcon.png (matches macOS IconCompositor.swift)
 let squircleCrop = cropImage(srcAppIcon, insetMin: 100, insetMax: 924)
+// Slightly looser crop (92..932) for standalone launcher icons so soft outer shadow stays intact on white surfaces
+let shadowedSquircleCrop = cropImage(srcAppIcon, insetMin: 92, insetMax: 932)
 
 // =========================================================================
 // 1. macOS AppIcon.icns (multi-resolution from AppIcon.png)
@@ -227,23 +228,30 @@ let androidBgXML = """
     android:viewportWidth="108"
     android:viewportHeight="108">
     <path
-        android:fillColor="#FF0A0F1D"
+        android:fillColor="#FFFFFFFF"
         android:pathData="M0,0h108v108h-108z" />
 </vector>
 """
 let androidBgURL = androidResDir.appendingPathComponent("drawable/ic_launcher_background.xml")
 try? fm.createDirectory(at: androidBgURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 try androidBgXML.write(to: androidBgURL, atomically: true, encoding: .utf8)
-print("  -> Updated \(androidBgURL.path) (#0A0F1D)")
+print("  -> Updated \(androidBgURL.path) (#FFFFFFFF)")
 
 // 2a. Adaptive launcher foreground (432x432 xxxhdpi):
-// Transparent BrandMark centered at 284x284 (~65.7% of 432 canvas, maximally bold inside 66% / 285px safe zone)
+// Pure chameleon BrandMark centered at 276x276 inside 66% (285px) safe zone with subtle depth shadow
 let adaptiveSize = 432
-let artBox: CGFloat = 284
+let artBox: CGFloat = 276
 let artOffset = (CGFloat(adaptiveSize) - artBox) / 2.0
 let adaptiveFg = renderRGBA(size: adaptiveSize) { ctx, rect in
     ctx.clear(rect)
-    ctx.draw(srcBrandMark, in: CGRect(x: artOffset, y: artOffset, width: artBox, height: artBox))
+    ctx.saveGState()
+    ctx.setShadow(
+        offset: CGSize(width: 0, height: -3),
+        blur: 8,
+        color: CGColor(colorSpace: CGColorSpaceCreateDeviceRGB(), components: [12.0/255.0, 58.0/255.0, 108.0/255.0, 0.18])
+    )
+    ctx.draw(srcBrandMark, in: CGRect(x: artOffset + 1.5, y: artOffset, width: artBox, height: artBox))
+    ctx.restoreGState()
 }
 savePNG(adaptiveFg, to: androidResDir.appendingPathComponent("drawable-xxxhdpi/ic_launcher_foreground.png"))
 
@@ -259,25 +267,37 @@ let mipmapSpecs: [(String, Int)] = [
 for (folder, px) in mipmapSpecs {
     let legacyIcon = renderRGBA(size: px) { ctx, rect in
         ctx.clear(rect)
-        ctx.draw(squircleCrop, in: rect)
+        ctx.draw(shadowedSquircleCrop, in: rect)
     }
     savePNG(legacyIcon, to: androidResDir.appendingPathComponent("\(folder)/ic_launcher.png"))
 
     let roundIcon = renderRGBA(size: px) { ctx, rect in
         ctx.clear(rect)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let insetRect = rect.insetBy(dx: 1.0, dy: 1.0)
         ctx.saveGState()
-        ctx.addEllipse(in: rect)
+        ctx.addEllipse(in: insetRect)
         ctx.clip()
-        drawDarkPlateBackdrop(in: ctx, rect: rect)
-        let box = rect.width * 0.84
+        drawWhitePlateBackdrop(in: ctx, rect: insetRect)
+        let box = insetRect.width * 0.80
         let inset = (rect.width - box) / 2.0
-        ctx.draw(srcBrandMark, in: CGRect(x: inset, y: inset, width: box, height: box))
+        ctx.saveGState()
+        ctx.setShadow(
+            offset: CGSize(width: 0, height: -max(1.0, rect.height * 0.012)),
+            blur: max(2.0, rect.height * 0.03),
+            color: CGColor(colorSpace: cs, components: [12.0/255.0, 58.0/255.0, 108.0/255.0, 0.18])
+        )
+        ctx.draw(srcBrandMark, in: CGRect(x: inset + rect.width * 0.005, y: inset, width: box, height: box))
+        ctx.restoreGState()
+        ctx.setStrokeColor(CGColor(colorSpace: cs, components: [15.0/255.0, 23.0/255.0, 42.0/255.0, 0.10])!)
+        ctx.setLineWidth(max(1.0, rect.width * 0.012))
+        ctx.strokeEllipse(in: insetRect.insetBy(dx: 0.5, dy: 0.5))
         ctx.restoreGState()
     }
     savePNG(roundIcon, to: androidResDir.appendingPathComponent("\(folder)/ic_launcher_round.png"))
 }
 
-// 2c. In-app Android brand icon (256x256 transparent BrandMark, no outer dark squircle)
+// 2c. In-app Android brand icon (256x256 transparent pure chameleon BrandMark)
 let androidBrandIcon = renderRGBA(size: 256) { ctx, rect in
     ctx.clear(rect)
     ctx.draw(srcBrandMark, in: rect)
@@ -290,23 +310,23 @@ savePNG(androidBrandIcon, to: androidResDir.appendingPathComponent("drawable-nod
 print("\n[iOS] Syncing brand & app icons...")
 let iosAssetsDir = rootDir.appendingPathComponent("apps/ios/Resources/Assets.xcassets")
 
-// 3a. iOS AppIcon (1024x1024 opaque full-bleed dark navy + enlarged BrandMark, zero bevel bleed)
+// 3a. iOS AppIcon (1024x1024 opaque full-bleed porcelain white + pure chameleon BrandMark)
 let iosAppIcon = renderOpaqueRGB(size: 1024) { ctx, rect in
-    drawDarkPlateBackdrop(in: ctx, rect: rect)
-    let box: CGFloat = 888 // ~86% visible artwork fill after BrandMark's 1.5% padding
+    drawWhitePlateBackdrop(in: ctx, rect: rect)
+    let box: CGFloat = 860
     let offset = (1024.0 - box) / 2.0
     ctx.saveGState()
     ctx.setShadow(
-        offset: CGSize(width: 0, height: -10),
-        blur: 28,
-        color: CGColor(colorSpace: CGColorSpaceCreateDeviceRGB(), components: [0, 0, 0, 0.55])
+        offset: CGSize(width: 0, height: -9),
+        blur: 22,
+        color: CGColor(colorSpace: CGColorSpaceCreateDeviceRGB(), components: [12.0/255.0, 58.0/255.0, 108.0/255.0, 0.20])
     )
-    ctx.draw(srcBrandMark, in: CGRect(x: offset, y: offset, width: box, height: box))
+    ctx.draw(srcBrandMark, in: CGRect(x: offset + 4.0, y: offset, width: box, height: box))
     ctx.restoreGState()
 }
 savePNG(iosAppIcon, to: iosAssetsDir.appendingPathComponent("AppIcon.appiconset/AppIcon.png"))
 
-// 3b. iOS in-app BrandIcon.imageset (256x256 transparent BrandMark, no outer dark squircle)
+// 3b. iOS in-app BrandIcon.imageset (256x256 transparent pure chameleon BrandMark)
 let iosBrandDir = iosAssetsDir.appendingPathComponent("BrandIcon.imageset")
 try? fm.createDirectory(at: iosBrandDir, withIntermediateDirectories: true)
 
@@ -338,7 +358,7 @@ try brandContentsJSON.write(
 print("  -> Wrote \(iosBrandDir.appendingPathComponent("Contents.json").path)")
 
 // =========================================================================
-// 4. WINDOWS ASSETS (AppIcon.png squircle for badge + transparent BrandMark AppIcon.ico)
+// 4. WINDOWS ASSETS (White squircle AppIcon.png + multi-size white squircle AppIcon.ico)
 // =========================================================================
 print("\n[Windows] Syncing brand & desktop icons...")
 let winResDir = rootDir.appendingPathComponent("apps/windows/OpenUUApp/Resources")
@@ -354,7 +374,7 @@ var icoPayloads: [Data] = []
 for sz in icoSizes {
     let img = renderRGBA(size: sz) { ctx, rect in
         ctx.clear(rect)
-        ctx.draw(srcBrandMark, in: rect)
+        ctx.draw(squircleCrop, in: rect)
     }
     icoPayloads.append(pngData(from: img))
 }
@@ -390,7 +410,7 @@ for bytes in icoPayloads {
 }
 let winIcoURL = winResDir.appendingPathComponent("AppIcon.ico")
 try icoData.write(to: winIcoURL)
-print("  -> Wrote \(winIcoURL.path) (\(icoData.count) bytes, transparent BrandMark)")
+print("  -> Wrote \(winIcoURL.path) (\(icoData.count) bytes, white squircle + chameleon)")
 
 // =========================================================================
 // 5. WEB ASSETS (deploy/cloudflare-worker/public)
@@ -399,20 +419,20 @@ print("\n[Web] Syncing website favicon, transparent logo, and app-icon...")
 let webPublicDir = rootDir.appendingPathComponent("deploy/cloudflare-worker/public")
 let webAssetsDir = webPublicDir.appendingPathComponent("assets")
 
-// 5a. favicon.png (64x64 transparent BrandMark)
+// 5a. favicon.png (64x64 transparent pure chameleon BrandMark)
 let favicon = renderRGBA(size: 64) { ctx, rect in
     ctx.clear(rect)
     ctx.draw(srcBrandMark, in: rect)
 }
 savePNG(favicon, to: webPublicDir.appendingPathComponent("favicon.png"))
 
-// 5b. logo-192.png (apple-touch-icon -> opaque dark plate matching iOS AppIcon)
+// 5b. logo-192.png (apple-touch-icon -> opaque porcelain-white plate matching iOS AppIcon)
 let appleTouchIcon = renderOpaqueRGB(size: 192) { ctx, rect in
     ctx.draw(iosAppIcon, in: rect)
 }
 savePNG(appleTouchIcon, to: webAssetsDir.appendingPathComponent("logo-192.png"))
 
-// 5c. logo.webp (192x192 transparent BrandMark) & app-icon.webp (192x192 enlarged squircle for Dock demo)
+// 5c. logo.webp (192x192 transparent BrandMark) & app-icon.webp (192x192 white squircle for Dock demo)
 let cwebpPath = "/opt/homebrew/bin/cwebp"
 if fm.isExecutableFile(atPath: cwebpPath) {
     let tmpDir = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -436,7 +456,7 @@ if fm.isExecutableFile(atPath: cwebpPath) {
         print("  -> Wrote \(logoWebpURL.path) (192x192 transparent BrandMark)")
     }
     if runProcess(cwebpPath, ["-quiet", "-lossless", tmpAppPNG.path, "-o", appIconWebpURL.path]) == 0 {
-        print("  -> Wrote \(appIconWebpURL.path) (192x192 enlarged AppIcon squircle)")
+        print("  -> Wrote \(appIconWebpURL.path) (192x192 white AppIcon squircle)")
     }
     try? fm.removeItem(at: tmpMarkPNG)
     try? fm.removeItem(at: tmpAppPNG)

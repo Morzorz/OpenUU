@@ -57,11 +57,11 @@ try {
     [System.IO.File]::WriteAllBytes($outPngPath, $png256)
     Write-Host "  -> Wrote $outPngPath ($($png256.Length) bytes)"
 
-    # 2. Build multi-resolution Windows .ico (16..256) from transparent BrandMark.png
+    # 2. Build multi-resolution Windows .ico (16..256) from cropped white-squircle AppIcon.png
     $sizes = @(16, 24, 32, 48, 64, 128, 256)
     $payloads = New-Object 'System.Collections.Generic.List[byte[]]'
     foreach ($sz in $sizes) {
-        $payloads.Add((New-ResizedPngBytes $markBmp $markRect $sz))
+        $payloads.Add((New-ResizedPngBytes $srcBmp $srcRect $sz))
     }
 
     $icoStream = New-Object System.IO.MemoryStream

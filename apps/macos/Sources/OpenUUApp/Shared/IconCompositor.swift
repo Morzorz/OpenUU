@@ -89,7 +89,7 @@ enum IconCompositor {
         brandAssets?.squircle ?? rawAppIcon ?? NSApp.applicationIconImage
     }
 
-    /// Transparent-background Brand Mark (chameleon + window frame without outer dark squircle)
+    /// Transparent-background Brand Mark (pure chameleon mark without outer squircle)
     /// for in-app headers, sidebars, and update sheets.
     @MainActor
     static let brandMarkIcon: NSImage = {
