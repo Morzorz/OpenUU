@@ -40,9 +40,11 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DesktopMac
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tune
@@ -246,6 +248,11 @@ private fun RemoteNotificationCard(
     }
 }
 
+private enum class HomeRoleTab(val label: String) {
+    CONTROLLER("控制端"),
+    HOST("被控端")
+}
+
 @Composable
 private fun HostsHomeScreen(
     viewModel: OpenUUViewModel,
@@ -258,9 +265,11 @@ private fun HostsHomeScreen(
     val identity by viewModel.identity.collectAsState()
     val deviceBook by viewModel.deviceBook.collectAsState()
     val probeResults by viewModel.probeResults.collectAsState()
+    val hostState by viewModel.localHostState.collectAsState()
     val releaseInfo by viewModel.updater.releaseInfo.collectAsState()
     val showUpdateDialog by viewModel.updater.showUpdateDialog.collectAsState()
 
+    var activeRoleTab by remember { mutableStateOf(HomeRoleTab.CONTROLLER) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var editingEntry by remember { mutableStateOf<DeviceBookEntry?>(null) }
     var showEditDialog by remember { mutableStateOf(false) }
@@ -278,6 +287,7 @@ private fun HostsHomeScreen(
             showEditDialog -> showEditDialog = false
             showSettingsSheet -> showSettingsSheet = false
             connectionPhase is ConnectionPhase.Connecting -> viewModel.disconnect()
+            activeRoleTab != HomeRoleTab.CONTROLLER -> activeRoleTab = HomeRoleTab.CONTROLLER
             else -> {
                 val now = System.currentTimeMillis()
                 if (now - lastRootBackPressMs <= 2000L) {
@@ -311,12 +321,17 @@ private fun HostsHomeScreen(
         )
     }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
-            .imePadding(),
+            .imePadding()
+    ) {
+    LazyColumn(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -419,8 +434,8 @@ private fun HostsHomeScreen(
             }
         }
 
-        // 2. Active Session / Connecting / Error Banner
-        if (connectionPhase !is ConnectionPhase.Idle) {
+        // 2. Active Session / Connecting / Error Banner (Controller tab)
+        if (activeRoleTab == HomeRoleTab.CONTROLLER && connectionPhase !is ConnectionPhase.Idle) {
             item {
                 SessionStatusBanner(
                     phase = connectionPhase,
@@ -432,14 +447,15 @@ private fun HostsHomeScreen(
             }
         }
 
-        // 2b. Local Controlled Host Card (Android as Host)
-        item {
-            LocalAndroidHostCard(
-                viewModel = viewModel,
-                onRequestStartHost = onRequestStartHost
-            )
-        }
-
+        if (activeRoleTab == HomeRoleTab.HOST) {
+            // Host tab: Local Controlled Host Card (Android as Host)
+            item {
+                LocalAndroidHostCard(
+                    viewModel = viewModel,
+                    onRequestStartHost = onRequestStartHost
+                )
+            }
+        } else {
         // 3. Available Hosts Unified Grouped List
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -736,6 +752,70 @@ private fun HostsHomeScreen(
                 }
             }
         }
+        }
+    }
+
+    // Bottom Role Tab Bar (控制端 / 被控端)
+    Surface(
+        color = SurfaceCard,
+        border = BorderStroke(0.5.dp, BorderHairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            HomeRoleTab.entries.forEach { tab ->
+                val selected = activeRoleTab == tab
+                val showLiveDot = tab == HomeRoleTab.HOST && hostState.isRunning
+                Surface(
+                    onClick = { activeRoleTab = tab },
+                    color = if (selected) SurfaceElevated else Color.Transparent,
+                    shape = RoundedCornerShape(10.dp),
+                    border = if (selected) BorderStroke(0.5.dp, BorderHairline) else null,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (tab == HomeRoleTab.CONTROLLER) {
+                                Icons.Rounded.DesktopMac
+                            } else {
+                                Icons.Rounded.PhoneAndroid
+                            },
+                            contentDescription = tab.label,
+                            tint = if (selected) TextPrimary else TextMuted,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = tab.label,
+                            fontSize = 13.5.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) TextPrimary else TextMuted
+                        )
+                        if (showLiveDot) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(StatusOnline)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
     }
 
     pinPromptHost?.let { host ->

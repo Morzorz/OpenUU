@@ -2230,7 +2230,7 @@ unsafe fn openuu_connect_smart_inner(
         // ====================================================================
         // Dial via Iroh (Cascading: IPv6 Direct -> IPv4 STUN P2P -> HK Relay -> n0 Fallback)
         // ====================================================================
-        let Some(ep_addr) = target_ep_addr else {
+        let Some(mut ep_addr) = target_ep_addr else {
             emit_step("connect failed: unable to build target EndpointAddr");
             return;
         };
@@ -2259,8 +2259,15 @@ unsafe fn openuu_connect_smart_inner(
         };
 
         let dial_timeout = Duration::from_secs(22);
+        // If reusing a cached warm endpoint (which may have gone stale across Wi-Fi/5G switch
+        // or mobile background suspension), fail over sooner so automatic fresh-endpoint retry stays fast.
+        let first_dial_timeout = if has_warm_ep {
+            Duration::from_secs(14)
+        } else {
+            dial_timeout
+        };
         let mut connect_res = match tokio::time::timeout(
-            dial_timeout,
+            first_dial_timeout,
             connect_via_iroh_with_progress(&client_ep, &cur_id, ep_addr.clone(), &pin_owned, |step| {
                 emit_step(step);
             }),
@@ -2269,13 +2276,14 @@ unsafe fn openuu_connect_smart_inner(
         {
             Ok(res) => res,
             Err(_) => Err(crate::error::OpenUUError::Wan(
-                "连接超时（22s）：双方中继或直连 UDP 不可达".into(),
+                "连接超时：双方中继或直连 UDP 不可达".into(),
             )),
         };
 
-        // On non-auth WAN errors: invalidate cached client endpoint (handles Wi-Fi/VPN changes)
-        // and, if the user pasted a possibly stale `openuu://` ticket while coord_url is configured,
-        // try refreshing the Host's latest live ticket by 256-bit EndpointId and retry once!
+        // On non-auth WAN errors: invalidate cached client endpoint (handles Wi-Fi/5G/VPN changes
+        // and mobile Doze/background socket suspension), optionally refresh a stale `openuu://` ticket,
+        // and retry once on a freshly bound `iroh::Endpoint` when the first attempt used a warm endpoint
+        // or a fresher ticket was discovered.
         if let Err(ref first_err) = connect_res {
             if !matches!(first_err, crate::error::OpenUUError::PairingRejected(_)) {
                 if let Ok(mut slot) = iroh_client_slot.lock() {
@@ -2286,6 +2294,11 @@ unsafe fn openuu_connect_smart_inner(
                     }
                 }
 
+                if !is_current() {
+                    return;
+                }
+
+                let mut refreshed_ticket = false;
                 if raw_target.starts_with(TICKET_PREFIX)
                     && !cur_id.wan_config.coord_url.trim().is_empty()
                 {
@@ -2305,38 +2318,50 @@ unsafe fn openuu_connect_smart_inner(
                                         if let Ok(fresh_addr) =
                                             fresh_ticket.to_endpoint_addr(&extra_relays)
                                         {
-                                            emit_step("已获取最新在线地址，正在初始化第 2 次穿透重连...");
-                                            if let Ok(fresh_ep) = ensure_client_iroh_endpoint(
-                                                &identity_arc,
-                                                &iroh_client_slot,
-                                                &iroh_client_init_lock,
-                                            )
-                                            .await
-                                            {
-                                                resolved_ticket = Some(fresh_ticket);
-                                                connect_res = match tokio::time::timeout(
-                                                    dial_timeout,
-                                                    connect_via_iroh_with_progress(
-                                                        &fresh_ep,
-                                                        &cur_id,
-                                                        fresh_addr,
-                                                        &pin_owned,
-                                                        |step| emit_step(step),
-                                                    ),
-                                                )
-                                                .await
-                                                {
-                                                    Ok(res) => res,
-                                                    Err(_) => Err(crate::error::OpenUUError::Wan(
-                                                        "重试连接超时（22s）：请检查双方网络/代理或自建中继连通性".into(),
-                                                    )),
-                                                };
-                                            }
+                                            resolved_ticket = Some(fresh_ticket);
+                                            ep_addr = fresh_addr;
+                                            refreshed_ticket = true;
                                         }
                                     }
                                 }
                             }
                         }
+                    }
+                }
+
+                if refreshed_ticket || has_warm_ep {
+                    if !is_current() {
+                        return;
+                    }
+                    if refreshed_ticket {
+                        emit_step("已获取最新在线地址，正在初始化第 2 次穿透重连...");
+                    } else {
+                        emit_step("检测到本机网络通道可能已失效，正在重建打洞组件并自动重试...");
+                    }
+                    if let Ok(fresh_ep) = ensure_client_iroh_endpoint(
+                        &identity_arc,
+                        &iroh_client_slot,
+                        &iroh_client_init_lock,
+                    )
+                    .await
+                    {
+                        connect_res = match tokio::time::timeout(
+                            dial_timeout,
+                            connect_via_iroh_with_progress(
+                                &fresh_ep,
+                                &cur_id,
+                                ep_addr.clone(),
+                                &pin_owned,
+                                |step| emit_step(step),
+                            ),
+                        )
+                        .await
+                        {
+                            Ok(res) => res,
+                            Err(_) => Err(crate::error::OpenUUError::Wan(
+                                "重试连接超时（22s）：请检查双方网络/代理或自建中继连通性".into(),
+                            )),
+                        };
                     }
                 }
 
@@ -2549,6 +2574,57 @@ pub unsafe extern "C" fn openuu_disconnect(rt: *mut OpenUURuntime) {
     }
 }
 
+/// Notify the runtime that the OS default network interface changed (e.g. Wi-Fi <-> 5G or VPN toggle).
+/// - Idle cached client `iroh::Endpoint` is invalidated and closed so the next connect binds fresh sockets.
+/// - Active client/host `iroh::Endpoint`s are notified via `network_change()` to re-probe interfaces & relays.
+#[no_mangle]
+pub unsafe extern "C" fn openuu_notify_network_change(rt: *mut OpenUURuntime) {
+    if rt.is_null() {
+        return;
+    }
+    let rt = &*rt;
+    let has_active_session = rt
+        .active_session
+        .lock()
+        .ok()
+        .map(|g| g.is_some())
+        .unwrap_or(false);
+
+    if has_active_session {
+        if let Some(ep) = rt
+            .iroh_client_endpoint
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+        {
+            if !ep.is_closed() {
+                rt.tokio_rt.spawn(async move {
+                    ep.network_change().await;
+                });
+            }
+        }
+    } else if let Ok(mut slot) = rt.iroh_client_endpoint.lock() {
+        if let Some(stale) = slot.take() {
+            rt.tokio_rt.spawn(async move {
+                stale.close().await;
+            });
+        }
+    }
+
+    if let Some(host_ep) = rt
+        .iroh_host_endpoint
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+    {
+        if !host_ep.is_closed() {
+            rt.tokio_rt.spawn(async move {
+                host_ep.network_change().await;
+            });
+        }
+    }
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn openuu_stop_host(rt: *mut OpenUURuntime) {
     if rt.is_null() {
@@ -2625,7 +2701,7 @@ pub unsafe extern "C" fn openuu_send_video_frame(
     if rc == 1 {
         let now_ms = now_epoch_ms();
         let prev_ms = rt.last_congestion_emit_ms.load(Ordering::Relaxed);
-        if now_ms.saturating_sub(prev_ms) >= 350
+        if now_ms.saturating_sub(prev_ms) >= 1500
             && rt
                 .last_congestion_emit_ms
                 .compare_exchange(prev_ms, now_ms, Ordering::AcqRel, Ordering::Relaxed)

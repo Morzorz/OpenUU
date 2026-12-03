@@ -125,8 +125,12 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
                         targetMaxPx = 2560.0
                     }
                 case .wanRelay:
-                    if linkRTTMs >= 130 || congestionLevel >= 1 {
+                    // Sweet spot for desktop text clarity + 5G relay stability:
+                    // 1080p (1920px) normally, 1600px on congestion/high RTT, 1280px only on severe congestion.
+                    if linkRTTMs >= 300 && congestionLevel >= 2 {
                         targetMaxPx = 1280.0
+                    } else if linkRTTMs >= 180 || congestionLevel >= 1 {
+                        targetMaxPx = 1600.0
                     } else {
                         targetMaxPx = 1920.0
                     }
@@ -181,7 +185,15 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
             let cap = (linkRTTMs >= 95 || congestionLevel >= 1) ? 30 : 45
             tierCap = max(20, min(cap, baseFPS))
         case .wanRelay:
-            tierCap = min(30, max(20, baseFPS))
+            let cap: Int
+            if linkRTTMs >= 250 || congestionLevel >= 2 {
+                cap = 18
+            } else if linkRTTMs >= 160 || congestionLevel >= 1 {
+                cap = 20
+            } else {
+                cap = 24
+            }
+            tierCap = min(cap, max(15, baseFPS))
         }
 
         switch clientQuality.mode {
@@ -247,11 +259,12 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
         self.expectedCaptureHeight = encH
         try activateEncoder(width: Int32(encW), height: Int32(encH), fps: fps)
 
+        let effFPS = effectiveTargetFPS(baseFPS: fps)
         let useBGRA = isFloatingPopover && !isNativeMenuPopover
         let config = SCStreamConfiguration()
         config.width = encW
         config.height = encH
-        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
+        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(effFPS))
         // For custom floating popovers (`0 < windowLayer < 100`, e.g. WeChat emoji picker), use BGRA so we can
         // auto-trim transparent custom shadow margins! For native menus (`>= 100`) and normal windows, use `420f`.
         config.pixelFormat = useBGRA
@@ -372,10 +385,11 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
         self.expectedCaptureHeight = encH
         try activateEncoder(width: Int32(encW), height: Int32(encH), fps: fps)
 
+        let effFPS = effectiveTargetFPS(baseFPS: fps)
         let config = SCStreamConfiguration()
         config.width = encW
         config.height = encH
-        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(fps))
+        config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(effFPS))
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
         Self.applyCanonicalSRGBStreamConfig(config, isBGRA: false)
         config.showsCursor = false
@@ -591,16 +605,18 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
             let base45 = min(6_500_000, max(2_400_000, Int(Double(pixels) * 2.1)))
             bps = max(1_800_000, Int(Double(base45) * fpsFactor))
         case .wanRelay:
-            let base30 = min(3_000_000, max(1_100_000, Int(Double(pixels) * 1.35)))
-            bps = max(1_000_000, min(3_000_000, base30))
+            let base30 = min(2_600_000, max(1_200_000, Int(Double(pixels) * 1.35)))
+            bps = max(1_200_000, min(2_600_000, base30))
         }
 
         switch clientQuality.mode {
         case .auto:
-            if linkRTTMs >= 140 {
+            if networkTier == .wanRelay && linkRTTMs >= 250 {
                 bps = min(bps, 1_300_000)
-            } else if linkRTTMs >= 65 && networkTier != .lan {
-                bps = min(bps, 2_200_000)
+            } else if linkRTTMs >= 160 {
+                bps = min(bps, 1_800_000)
+            } else if networkTier == .wanRelay {
+                bps = min(bps, 2_400_000)
             }
         case .high:
             bps = min(bps, 10_000_000)
@@ -616,9 +632,9 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
         }
 
         if congestionLevel == 1 {
-            bps = Int(Double(bps) * 0.72)
+            bps = Int(Double(bps) * 0.78)
         } else if congestionLevel >= 2 {
-            bps = Int(Double(bps) * 0.52)
+            bps = Int(Double(bps) * 0.58)
         }
 
         if clientQuality.maxBitrateKbps > 0 {

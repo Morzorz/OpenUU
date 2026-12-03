@@ -68,6 +68,9 @@ object OpenUUNativeBridge {
     external fun nativeDisconnect(handle: Long)
 
     @JvmStatic
+    external fun nativeNotifyNetworkChange(handle: Long)
+
+    @JvmStatic
     external fun nativeGetIdentityJson(handle: Long): String
 
     @JvmStatic

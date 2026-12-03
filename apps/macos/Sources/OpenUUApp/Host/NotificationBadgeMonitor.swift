@@ -22,6 +22,8 @@ final class NotificationBadgeMonitor: @unchecked Sendable {
     private var lastBadgeByBundle: [String: String] = [:]
     private var lastBannerTimeByBundle: [String: CFAbsoluteTime] = [:]
     private var recentBannerFingerprints: [String: CFAbsoluteTime] = [:]
+    private var activeBannerFingerprints: Set<String> = []
+    private var hasCompletedInitialBannerScan = false
 
     func setEnabled(_ enabled: Bool) {
         queue.async { [weak self] in
@@ -57,6 +59,8 @@ final class NotificationBadgeMonitor: @unchecked Sendable {
             self.isRunning = true
             self.lastBadgeByBundle.removeAll()
             self.recentBannerFingerprints.removeAll()
+            self.activeBannerFingerprints.removeAll()
+            self.hasCompletedInitialBannerScan = false
 
             let bTimer = DispatchSource.makeTimerSource(queue: self.queue)
             bTimer.schedule(deadline: .now() + .milliseconds(500), repeating: .seconds(2))
@@ -86,6 +90,8 @@ final class NotificationBadgeMonitor: @unchecked Sendable {
             self.bannerTimer = nil
             self.lastBadgeByBundle.removeAll()
             self.recentBannerFingerprints.removeAll()
+            self.activeBannerFingerprints.removeAll()
+            self.hasCompletedInitialBannerScan = false
         }
     }
 
@@ -172,16 +178,26 @@ final class NotificationBadgeMonitor: @unchecked Sendable {
         }
 
         let now = CFAbsoluteTimeGetCurrent()
-        // Expire old dedup fingerprints (> 20s)
-        recentBannerFingerprints = recentBannerFingerprints.filter { now - $0.value < 20.0 }
-
         let axNC = AXUIElementCreateApplication(ncApp.processIdentifier)
-        guard let windows = axAttr(axNC, kAXWindowsAttribute) as? [AXUIElement], !windows.isEmpty else {
-            return
-        }
+        let windows = (axAttr(axNC, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+
+        var currentlyVisibleFingerprints: Set<String> = []
+        let isInitialScan = !hasCompletedInitialBannerScan
+        hasCompletedInitialBannerScan = true
 
         for win in windows {
             let subrole = (axAttr(win, kAXSubroleAttribute) as? String) ?? ""
+            // Skip full-height Notification Center sidebar/drawer windows; only inspect transient banners/alerts.
+            if subrole == "AXNotificationCenter" {
+                continue
+            }
+            if let sizeVal = axAttr(win, kAXSizeAttribute), CFGetTypeID(sizeVal) == AXValueGetTypeID() {
+                var sz = CGSize.zero
+                if AXValueGetValue(sizeVal as! AXValue, .cgSize, &sz), sz.height > 500 {
+                    continue
+                }
+            }
+
             let winDesc = (axAttr(win, kAXDescriptionAttribute) as? String) ?? ""
             // Collect visible text nodes inside the notification banner window
             var texts: [String] = []
@@ -202,12 +218,26 @@ final class NotificationBadgeMonitor: @unchecked Sendable {
             guard !title.isEmpty || !body.isEmpty else { continue }
 
             let fingerprint = "\(matched.bundleID)|\(title)|\(subtitle)|\(body)"
-            if recentBannerFingerprints[fingerprint] != nil {
+            currentlyVisibleFingerprints.insert(fingerprint)
+
+            // Edge-triggered deduplication:
+            // - On initial scan, seed already-present stale banners without forwarding them.
+            // - While a banner remains visible on screen (e.g. persistent Alert style), keep renewing
+            //   its timestamp so it never expires and re-fires.
+            if isInitialScan || activeBannerFingerprints.contains(fingerprint) || recentBannerFingerprints[fingerprint] != nil {
+                recentBannerFingerprints[fingerprint] = now
                 continue
             }
+
             recentBannerFingerprints[fingerprint] = now
             lastBannerTimeByBundle[matched.bundleID] = now
             onNotification?(matched.bundleID, title, subtitle, body)
+        }
+
+        activeBannerFingerprints = currentlyVisibleFingerprints
+        // Expire fingerprints ONLY after the banner is no longer visible AND 30s have elapsed.
+        recentBannerFingerprints = recentBannerFingerprints.filter { key, ts in
+            currentlyVisibleFingerprints.contains(key) || (now - ts < 30.0)
         }
     }
 
@@ -242,11 +272,9 @@ final class NotificationBadgeMonitor: @unchecked Sendable {
     }
 
     private func parseBannerFields(appName: String, texts: [String], fallbackDesc: String) -> (title: String, subtitle: String, body: String) {
-        // Filter out standalone time stamps like "现在" / "now" or duplicate app name
-        let filtered = texts.filter { t in
-            let lower = t.lowercased()
-            return lower != "now" && t != "现在" && t != "刚刚"
-        }
+        // Filter out dynamic relative timestamps ("now", "1分钟前", "5m ago", "10:38", etc.)
+        // so ticking time labels do not alter the dedup fingerprint and re-trigger alerts.
+        let filtered = texts.filter { !isTimestampText($0) }
         if filtered.count >= 3 {
             let firstIsApp = filtered[0].caseInsensitiveCompare(appName) == .orderedSame
             if firstIsApp {
@@ -260,6 +288,28 @@ final class NotificationBadgeMonitor: @unchecked Sendable {
         }
         let cleaned = fallbackDesc.trimmingCharacters(in: .whitespacesAndNewlines)
         return (appName, "", cleaned)
+    }
+
+    private func isTimestampText(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        let lower = trimmed.lowercased()
+        if lower == "now" || trimmed == "现在" || trimmed == "刚刚" || trimmed == "昨天" || lower == "yesterday" {
+            return true
+        }
+        // Relative Chinese timestamps: "1分钟前", "12 分钟前", "2小时前", "3天前", "5秒前"
+        if trimmed.range(of: #"^\d+\s*(秒|分钟|小时|天|周|个月)前$"#, options: .regularExpression) != nil {
+            return true
+        }
+        // Relative English timestamps: "1m ago", "5m", "2h ago", "2h", "1d ago"
+        if lower.range(of: #"^\d+\s*(s|sec|secs|m|min|mins|h|hr|hrs|d|w)(\s+ago)?$"#, options: .regularExpression) != nil {
+            return true
+        }
+        // Clock timestamps: "10:38", "上午10:38", "下午 3:05", "10:38 AM"
+        if lower.range(of: #"^(上午|下午|凌晨|中午|晚上)?\s*\d{1,2}:\d{2}(\s*(am|pm))?$"#, options: .regularExpression) != nil {
+            return true
+        }
+        return false
     }
 
     private func deduplicateOrdered(_ items: [String]) -> [String] {

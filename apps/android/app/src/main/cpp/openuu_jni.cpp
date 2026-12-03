@@ -467,6 +467,17 @@ Java_ren_onekb_openuu_OpenUUNativeBridge_nativeDisconnect(
     openuu_disconnect(entry->rt);
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_ren_onekb_openuu_OpenUUNativeBridge_nativeNotifyNetworkChange(
+    JNIEnv * /*env*/,
+    jclass /*clazz*/,
+    jlong handle
+) {
+    auto entry = lookup_entry(static_cast<uint64_t>(handle));
+    if (!entry || !entry->rt) return;
+    openuu_notify_network_change(entry->rt);
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_ren_onekb_openuu_OpenUUNativeBridge_nativeGetIdentityJson(
     JNIEnv *env,

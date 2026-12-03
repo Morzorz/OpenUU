@@ -106,6 +106,10 @@ int32_t openuu_connect_smart(
     void *user_ctx
 );
 
+/// Notify the runtime that the OS network changed (e.g. Wi-Fi <-> Cellular / VPN switch)
+/// so idle cached client iroh endpoints are invalidated and active endpoints re-probe.
+void openuu_notify_network_change(OpenUURuntime *rt);
+
 /// Returns JSON snapshot of local identity, 9-digit device code, live `openuu://` ticket, WAN config, and trusted peers.
 /// Caller must free with `openuu_free_string`.
 char *openuu_get_identity_json(OpenUURuntime *rt);

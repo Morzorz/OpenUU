@@ -218,14 +218,14 @@ enum class StreamQualityPreset(
                 ResolvedStreamQuality(0, 1920, 45, 4500, true)
             }
             "wan_direct", "p2p", "ipv6" -> when {
-                rttMs >= 125 -> ResolvedStreamQuality(0, 960, 24, 820, true)
-                rttMs >= 50 -> ResolvedStreamQuality(0, 1280, 30, 1450, true)
-                else -> ResolvedStreamQuality(0, 1600, 36, 2300, true)
+                rttMs >= 160 -> ResolvedStreamQuality(0, 1600, 24, 1800, true)
+                rttMs >= 60 -> ResolvedStreamQuality(0, 1920, 30, 3000, true)
+                else -> ResolvedStreamQuality(0, 1920, 40, 4000, true)
             }
-            "wan_relay", "relay" -> if (rttMs >= 95) {
-                ResolvedStreamQuality(0, 960, 24, 750, true)
-            } else {
-                ResolvedStreamQuality(0, 1280, 30, 1280, true)
+            "wan_relay", "relay" -> when {
+                rttMs >= 260 -> ResolvedStreamQuality(0, 1280, 18, 1100, true)
+                rttMs >= 160 -> ResolvedStreamQuality(0, 1600, 20, 1650, true)
+                else -> ResolvedStreamQuality(0, 1920, 24, 2400, true)
             }
             else -> ResolvedStreamQuality(0, 1600, 36, 2400, true)
         }

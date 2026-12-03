@@ -78,6 +78,8 @@ class VideoDecoderSurface(
     private var firstFrameNotified: Boolean = false
     private var firstFrameBumpCount: Int = 0
     private var lastQueuedPtsUs: Long = 0L
+    private var lastRenderedPtsUs: Long = 0L
+    private var tailDrainAttempts: Int = 0
 
     // Live telemetry
     private var totalDecodedFrames: Long = 0L
@@ -125,6 +127,50 @@ class VideoDecoderSurface(
         }
     }
 
+    private val tailDrainRunnable = object : Runnable {
+        override fun run() {
+            if (released.get()) return
+            val activeCodec = codec ?: return
+            if (surface?.isValid != true) return
+            if (lastRenderedPtsUs >= lastQueuedPtsUs) {
+                tailDrainAttempts = 0
+                return
+            }
+            try {
+                drainOutputLocked(activeCodec, configuredCodecType, configuredWidth, configuredHeight, waitOnEmptyQueue = true)
+            } catch (e: Throwable) {
+                Log.w(TAG, "Tail output drain error", e)
+                return
+            }
+            if (lastRenderedPtsUs < lastQueuedPtsUs && tailDrainAttempts < 4) {
+                tailDrainAttempts++
+                val delayMs = when (tailDrainAttempts) {
+                    1 -> 6L
+                    2 -> 14L
+                    3 -> 28L
+                    else -> 50L
+                }
+                handler.postDelayed(this, delayMs)
+            } else {
+                tailDrainAttempts = 0
+            }
+        }
+    }
+
+    private fun cancelTailDrain() {
+        handler.removeCallbacks(tailDrainRunnable)
+        tailDrainAttempts = 0
+    }
+
+    private fun scheduleTailDrainIfNeeded() {
+        if (lastRenderedPtsUs >= lastQueuedPtsUs || codec == null || surface?.isValid != true) return
+        val hasMorePending = synchronized(pendingLock) { pendingPackets.isNotEmpty() }
+        if (hasMorePending) return
+        handler.removeCallbacks(tailDrainRunnable)
+        tailDrainAttempts = 0
+        handler.postDelayed(tailDrainRunnable, 5L)
+    }
+
     private fun cancelFirstFrameFlush() {
         handler.removeCallbacks(firstFrameFlushRunnable)
         firstFrameBumpCount = 0
@@ -143,6 +189,7 @@ class VideoDecoderSurface(
             if (newSurface == null) {
                 surface = null
                 cancelFirstFrameFlush()
+                cancelTailDrain()
                 stopAndReleaseCodec()
                 return@post
             }
@@ -152,7 +199,9 @@ class VideoDecoderSurface(
             surface = newSurface
             firstFrameNotified = false
             totalDecodedFrames = 0L
+            lastRenderedPtsUs = 0L
             cancelFirstFrameFlush()
+            cancelTailDrain()
             stopAndReleaseCodec()
             waitingForKeyframe = true
 
@@ -199,6 +248,7 @@ class VideoDecoderSurface(
         }
         handler.post {
             cancelFirstFrameFlush()
+            cancelTailDrain()
             stopAndReleaseCodec()
             cachedVps = null
             cachedSps = null
@@ -213,6 +263,7 @@ class VideoDecoderSurface(
             firstFrameNotified = false
             totalDecodedFrames = 0L
             lastQueuedPtsUs = 0L
+            lastRenderedPtsUs = 0L
             statsWindowStartMs = 0L
             statsFramesInWindow = 0
             statsBytesInWindow = 0L
@@ -261,6 +312,7 @@ class VideoDecoderSurface(
         }
         handler.post {
             cancelFirstFrameFlush()
+            cancelTailDrain()
             surface = null
             cachedGop.clear()
             stopAndReleaseCodec()
@@ -445,12 +497,16 @@ class VideoDecoderSurface(
         statsBytesInWindow += data.size
 
         try {
+            cancelTailDrain()
             queueRawSliceLocked(activeCodec, data, timestampUs, isIdr)
-            drainOutputLocked(activeCodec, codecType, safeW, safeH)
+            val queueEmpty = synchronized(pendingLock) { pendingPackets.isEmpty() }
+            drainOutputLocked(activeCodec, codecType, safeW, safeH, waitOnEmptyQueue = queueEmpty)
             scheduleFirstFrameFlushIfNeeded()
+            scheduleTailDrainIfNeeded()
         } catch (e: Throwable) {
             Log.e(TAG, "MediaCodec decode error, resetting decoder", e)
             cancelFirstFrameFlush()
+            cancelTailDrain()
             stopAndReleaseCodec()
             waitingForKeyframe = true
             onRequestKeyframe()
@@ -461,12 +517,14 @@ class VideoDecoderSurface(
         activeCodec: MediaCodec,
         codecType: Int,
         width: Int,
-        height: Int
+        height: Int,
+        waitOnEmptyQueue: Boolean = false
     ) {
         val info = MediaCodec.BufferInfo()
         var timeoutUs = when {
             totalDecodedFrames == 0L -> 8_000L
             totalDecodedFrames < 5L -> 3_000L
+            waitOnEmptyQueue -> 2_500L
             else -> 0L
         }
         while (true) {
@@ -478,6 +536,9 @@ class VideoDecoderSurface(
                     val render = isVideoFrame && surface?.isValid == true
                     activeCodec.releaseOutputBuffer(outIdx, render)
                     if (render) {
+                        if (info.presentationTimeUs > lastRenderedPtsUs) {
+                            lastRenderedPtsUs = info.presentationTimeUs
+                        }
                         totalDecodedFrames++
                         statsFramesInWindow++
                         if (!firstFrameNotified) {
@@ -642,11 +703,14 @@ class VideoDecoderSurface(
         }
 
         val preferredName = findPreferredDecoderName(mime, width, height)
+        // Prefer <=1920 initial MediaFormat hint for non-popover streams so hardware decoders don't
+        // pre-allocate giant 5K (16MB+/frame) buffer pools when nominal 2x Retina dimensions are 5120x2880;
+        // the decoder dynamically sizes buffers to the actual SPS resolution on INFO_OUTPUT_FORMAT_CHANGED.
         val sizeTries = buildList {
-            add(width to height)
             if (!isPopover && maxOf(width, height) > 1920) {
                 add(clampDimensionsToLongEdge(width, height, 1920))
             }
+            add(width to height)
         }.distinct()
 
         fun instantiateDecoder(byName: String?): MediaCodec {
@@ -691,6 +755,7 @@ class VideoDecoderSurface(
         configuredHeight = height
         waitingForKeyframe = true
         lastQueuedPtsUs = 0L
+        lastRenderedPtsUs = 0L
         Log.i(TAG, "Configured $mime decoder ${width}x${height} (${started.name}) popover=$isPopover")
         return true
     }

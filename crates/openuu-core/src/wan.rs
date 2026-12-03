@@ -823,9 +823,11 @@ pub async fn bind_iroh_endpoint_with_port(
         .initial_rtt(Duration::from_millis(40))
         .keep_alive_interval(Duration::from_secs(4))
         .max_idle_timeout(Some(idle_timeout))
-        .stream_receive_window(VarInt::from_u32(8 * 1024 * 1024))
-        .receive_window(VarInt::from_u32(16 * 1024 * 1024))
-        .send_window(16 * 1024 * 1024)
+        // Keep WAN/Relay QUIC send/receive windows bounded (~1 MB per stream) so slow relays
+        // cannot accumulate 16 MB (60s+) of stale video frames while healthy relays can burst 1080p/2K IDRs.
+        .stream_receive_window(VarInt::from_u32(1024 * 1024))
+        .receive_window(VarInt::from_u32(3 * 1024 * 1024))
+        .send_window(1024 * 1024)
         .build();
 
     let custom_relays = parse_custom_relay_urls(&identity.wan_config.relay_url);

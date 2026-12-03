@@ -364,7 +364,8 @@ pub struct PeerSession {
     control_in_tx: mpsc::Sender<Bytes>,
     video_in_tx: mpsc::Sender<Bytes>,
     audio_in_tx: mpsc::Sender<Bytes>,
-    dropped_pframe_windows: std::sync::Mutex<std::collections::HashSet<u32>>,
+    dropped_pframe_windows: Arc<std::sync::Mutex<std::collections::HashSet<u32>>>,
+    reset_on_next_idr_windows: Arc<std::sync::Mutex<std::collections::HashSet<u32>>>,
     idr_inflight: std::sync::atomic::AtomicBool,
 }
 
@@ -445,6 +446,9 @@ impl PeerSession {
                 Err(_) => {
                     if let Ok(mut set) = self.dropped_pframe_windows.lock() {
                         set.insert(win_id);
+                    }
+                    if let Ok(mut rst) = self.reset_on_next_idr_windows.lock() {
+                        rst.insert(win_id);
                     }
                     1
                 }
@@ -1074,8 +1078,10 @@ fn spawn_session_loops(
     let (vid_out_tx, vid_out_rx) = mpsc::channel::<VideoFrame>(48);
     let (aud_out_tx, aud_out_rx) = mpsc::channel::<AudioFrame>(96);
     let (ctrl_in_tx, mut ctrl_in_rx) = mpsc::channel::<Bytes>(512);
-    let (vid_in_tx, mut vid_in_rx) = mpsc::channel::<Bytes>(24);
+    let (vid_in_tx, mut vid_in_rx) = mpsc::channel::<Bytes>(12);
     let (aud_in_tx, mut aud_in_rx) = mpsc::channel::<Bytes>(96);
+    let dropped_pframe_windows = Arc::new(std::sync::Mutex::new(std::collections::HashSet::<u32>::new()));
+    let reset_on_next_idr_windows = Arc::new(std::sync::Mutex::new(std::collections::HashSet::<u32>::new()));
 
     // Control stream writer (strict FIFO order, zero mutex contention across Tokio threads)
     tokio::spawn(async move {
@@ -1087,8 +1093,10 @@ fn spawn_session_loops(
     });
 
     // Video stream writer: dedicated QUIC unidirectional stream per window_id (eliminating cross-window
-    // Head-of-Line blocking) + GOP stream reset on keyframe-jump congestion shedding.
+    // Head-of-Line blocking) + GOP stream reset on keyframe-jump congestion shedding & stall timeouts.
     let backend_video_tx = backend.clone();
+    let dropped_pframe_writer = Arc::clone(&dropped_pframe_windows);
+    let reset_idr_writer = Arc::clone(&reset_on_next_idr_windows);
     tokio::spawn(async move {
         let mut video_streams: std::collections::HashMap<u32, BackendSendStream> =
             std::collections::HashMap::new();
@@ -1107,6 +1115,7 @@ fn spawn_session_loops(
                 if frame_bytes.len() < 7 {
                     continue;
                 }
+                let is_idr = (frame_bytes[1] & 0x01) != 0;
                 let win_id = u32::from_be_bytes([
                     frame_bytes[3],
                     frame_bytes[4],
@@ -1121,6 +1130,16 @@ fn spawn_session_loops(
                     if superseded_by_idr {
                         reset_windows.insert(win_id);
                         continue;
+                    }
+                }
+                if is_idr {
+                    let should_reset = reset_idr_writer
+                        .lock()
+                        .ok()
+                        .map(|mut set| set.remove(&win_id))
+                        .unwrap_or(false);
+                    if should_reset {
+                        reset_windows.insert(win_id);
                     }
                 }
                 if reset_windows.remove(&win_id) {
@@ -1140,8 +1159,29 @@ fn spawn_session_loops(
                     }
                 }
                 if let Some(s) = video_streams.get_mut(&win_id) {
-                    if s.write_all(frame_bytes).await.is_err() {
-                        video_streams.remove(&win_id);
+                    let write_timeout = if is_idr {
+                        Duration::from_millis(4000)
+                    } else {
+                        Duration::from_millis(2500)
+                    };
+                    match tokio::time::timeout(write_timeout, s.write_all(frame_bytes)).await {
+                        Ok(Ok(())) => {}
+                        Ok(Err(_)) => {
+                            video_streams.remove(&win_id);
+                        }
+                        Err(_) => {
+                            // Stream stalled under severe WAN/relay congestion: reset clogged stream
+                            // and drop subsequent P-frames until a fresh IDR arrives on a clean stream.
+                            if let Some(mut clogged) = video_streams.remove(&win_id) {
+                                clogged.reset_zero();
+                            }
+                            if let Ok(mut set) = dropped_pframe_writer.lock() {
+                                set.insert(win_id);
+                            }
+                            if let Ok(mut rst) = reset_idr_writer.lock() {
+                                rst.insert(win_id);
+                            }
+                        }
                     }
                 }
             }
@@ -1254,7 +1294,8 @@ fn spawn_session_loops(
         control_in_tx: ctrl_in_tx,
         video_in_tx: vid_in_tx,
         audio_in_tx: aud_in_tx,
-        dropped_pframe_windows: std::sync::Mutex::new(std::collections::HashSet::new()),
+        dropped_pframe_windows,
+        reset_on_next_idr_windows,
         idr_inflight: std::sync::atomic::AtomicBool::new(false),
     });
 

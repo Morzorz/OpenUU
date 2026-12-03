@@ -5,6 +5,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -70,6 +72,10 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     }.getOrNull()
     private var multicastLock: WifiManager.MulticastLock? = null
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile
+    private var lastObservedNetworkHandle: Long = -1L
     private var nsdManager: NsdManager? = null
     private var nsdDiscoveryListener: NsdManager.DiscoveryListener? = null
     private val nsdResolveQueue = Channel<NsdServiceInfo>(Channel.UNLIMITED)
@@ -531,12 +537,49 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
             }
 
             OpenUUNativeBridge.nativeStartDiscovery(runtimeHandle)
+            registerNetworkChangeMonitor()
             ensureInitialHostPin()
             refreshIdentityAndDeviceBook()
             appendLog("OpenUU Core 已就绪 ($deviceName)")
         } catch (e: Throwable) {
             Log.e(TAG, "Failed to init native runtime", e)
             appendLog("初始化内核异常: ${e.message}")
+        }
+    }
+
+    private fun registerNetworkChangeMonitor() {
+        runCatching {
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            connectivityManager = cm
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    val netHandle = network.networkHandle
+                    val prev = lastObservedNetworkHandle
+                    lastObservedNetworkHandle = netHandle
+                    if (prev != -1L && prev != netHandle) {
+                        val rt = runtimeHandle
+                        if (rt != 0L) {
+                            Log.i(TAG, "Default network changed ($prev -> $netHandle), notifying native runtime")
+                            OpenUUNativeBridge.nativeNotifyNetworkChange(rt)
+                        }
+                    }
+                }
+
+                override fun onLost(network: Network) {
+                    if (lastObservedNetworkHandle == network.networkHandle) {
+                        lastObservedNetworkHandle = 0L
+                        val rt = runtimeHandle
+                        if (rt != 0L) {
+                            Log.i(TAG, "Default network lost (${network.networkHandle}), notifying native runtime")
+                            OpenUUNativeBridge.nativeNotifyNetworkChange(rt)
+                        }
+                    }
+                }
+            }
+            networkCallback = callback
+            cm.registerDefaultNetworkCallback(callback)
+        }.onFailure {
+            Log.w(TAG, "Failed to register default network callback", it)
         }
     }
 
@@ -1949,6 +1992,10 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         super.onCleared()
         runCatching {
             clipboardManager?.removePrimaryClipChangedListener(clipboardListener)
+        }
+        runCatching {
+            networkCallback?.let { connectivityManager?.unregisterNetworkCallback(it) }
+            networkCallback = null
         }
         runCatching {
             nsdDiscoveryListener?.let { nsdManager?.stopServiceDiscovery(it) }
