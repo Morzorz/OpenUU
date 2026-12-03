@@ -881,19 +881,18 @@ pub async fn bind_iroh_endpoint_with_port(
                 b
             }
         } else if !custom_relays.is_empty() {
-            // Client mixed mode: attach Bearer token & CF QAD bypass ONLY to custom relay(s), then merge public n0 relay pool
+            // Client custom-relay-first mode: anchor strictly on configured custom relay(s)
+            // (e.g. 29ms Singapore openuu-relay.1kb.ren) instead of merging overseas n0 relays
+            // (which cause DNS failures on China Mobile 5G and cause iroh to pick US-West as home relay!).
             let cfgs: Vec<RelayConfig> = custom_relays
                 .iter()
                 .cloned()
                 .map(|u| build_relay_config(u, None, relay_token))
                 .collect();
             let relay_map = RelayMap::from_iter(cfgs);
-            relay_map.extend(&RelayMode::Default.relay_map());
-            let mut b = Endpoint::builder(presets::N0).relay_mode(RelayMode::Custom(relay_map));
-            if !identity.wan_config.coord_url.trim().is_empty() {
-                b = b.clear_address_lookup();
-            }
-            b
+            Endpoint::builder(presets::Minimal)
+                .clear_address_lookup()
+                .relay_mode(RelayMode::Custom(relay_map))
         } else {
             Endpoint::builder(presets::N0)
         };

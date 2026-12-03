@@ -1873,7 +1873,22 @@ unsafe fn openuu_connect_smart_inner(
         // - 9-Digit Code via Self-hosted HK `openuu-coord`
         // - Cached `TrustedPeer` + Custom HK Relay + Public `n0` Pkarr Fallback
         // - Direct `host:port` / IPv6 / DDNS fallback
+        // Concurrently pre-warm the client `iroh::Endpoint` while Coord HTTP is in flight
+        // so cold-start STUN + socket binding overlaps with signaling (~0.5–1.5s faster).
         // ====================================================================
+        let has_warm_ep = iroh_client_slot
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|ep| !ep.is_closed()))
+            .unwrap_or(false);
+        if !has_warm_ep {
+            let id_prewarm = Arc::clone(&identity_arc);
+            let slot_prewarm = Arc::clone(&iroh_client_slot);
+            let lock_prewarm = Arc::clone(&iroh_client_init_lock);
+            tokio::spawn(async move {
+                let _ = ensure_client_iroh_endpoint(&id_prewarm, &slot_prewarm, &lock_prewarm).await;
+            });
+        }
         let extra_relays = parse_custom_relay_urls(&cur_id.wan_config.relay_url);
         let mut resolved_ticket: Option<OpenUUTicket> = None;
         let mut target_ep_addr: Option<EndpointAddr> = None;
@@ -2154,13 +2169,25 @@ unsafe fn openuu_connect_smart_inner(
         }
 
         // ====================================================================
-        // LAYER 1.5: Same-Subnet Unicast LAN Fast-Path (`ticket.lan_quic_port`)
-        // Bypasses WAN/Relay in <2ms on corporate/campus Wi-Fi where mDNS multicast is blocked!
+        // Happy-Eyeballs Concurrent Multi-Path Race:
+        // Races Same-Subnet Unicast LAN QUIC + Public Direct QUIC (IPv6 / Port-Forward)
+        // + Iroh (concurrent UDP hole-punching + Relay) in parallel!
+        // - Same-subnet LAN gets a 180ms head-start so true LAN wins cleanly in ~5ms
+        //   while mismatched private subnets (e.g. 192.168.1.x at two different sites)
+        //   only add 180ms instead of a 900ms serial stall.
+        // - Public Direct QUIC races concurrently from t=0ms instead of waiting 22s for Iroh timeout.
         // ====================================================================
-        if let Some(ref t) = resolved_ticket {
-            if t.lan_quic_port > 0 {
+        let Some(mut ep_addr) = target_ep_addr else {
+            emit_step("connect failed: unable to build target EndpointAddr");
+            return;
+        };
+
+        let same_subnet_lan_sa: Option<(SocketAddr, Option<String>)> = resolved_ticket
+            .as_ref()
+            .filter(|t| t.lan_quic_port > 0)
+            .and_then(|t| {
                 let my_lan_v4s = local_private_ipv4s();
-                let same_subnet_ip = t.direct_addrs.iter().find_map(|sa| match sa.ip() {
+                let lan_v4 = t.direct_addrs.iter().find_map(|sa| match sa.ip() {
                     std::net::IpAddr::V4(v4)
                         if my_lan_v4s
                             .iter()
@@ -2169,116 +2196,292 @@ unsafe fn openuu_connect_smart_inner(
                         Some(v4)
                     }
                     _ => None,
-                });
-                if let Some(lan_v4) = same_subnet_ip {
-                    let lan_sa = SocketAddr::new(std::net::IpAddr::V4(lan_v4), t.lan_quic_port);
-                    emit_step(&format!(
-                        "检测到同网段内网地址 {lan_v4}，正在尝试内网单播极速直连..."
-                    ));
-                    let expected_fp = cur_id
-                        .trusted_peers
-                        .get(&t.device_id)
-                        .map(|tp| tp.cert_fingerprint.clone())
-                        .filter(|s| !s.is_empty())
-                        .or_else(|| {
-                            Some(t.cert_fingerprint.clone()).filter(|s| !s.is_empty())
-                        });
-                    if let Ok(Ok((session, channels, ack, cert_fp, verified_pk))) =
-                        tokio::time::timeout(
-                            Duration::from_millis(900),
-                            connect_to_host_pinned(&cur_id, lan_sa, &pin_owned, expected_fp),
-                        )
-                        .await
-                    {
-                        if !is_current() {
-                            session.close();
-                            return;
-                        }
-                        let ticket_str = t.encode().unwrap_or_default();
-                        if let Ok(mut guard) = identity_arc.lock() {
-                            let _ = guard.trust_peer(TrustedPeer {
-                                device_id: ack.device_id.clone(),
-                                device_name: ack.device_name.clone(),
-                                cert_fingerprint: cert_fp.unwrap_or_else(|| t.cert_fingerprint.clone()),
-                                endpoint_id: verified_pk.unwrap_or_else(|| t.endpoint_id.clone()),
-                                device_code: saved_code,
-                                last_relay_url: t.relay_urls.first().cloned().unwrap_or_default(),
-                                last_ticket: ticket_str,
-                                last_connected_ms: now_epoch_ms(),
-                            });
-                        }
-                        let conn_msg = format!("connected to host: {} (局域网直连)", ack.device_name);
-                        attach_session_callbacks(
-                            session,
-                            channels,
-                            active_session,
-                            audio_cb,
-                            on_control,
-                            on_video,
-                            on_status,
-                            ctx,
-                            &conn_msg,
-                            "disconnected from host",
-                        );
-                        return;
+                })?;
+                let expected_fp = cur_id
+                    .trusted_peers
+                    .get(&t.device_id)
+                    .map(|tp| tp.cert_fingerprint.clone())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| Some(t.cert_fingerprint.clone()).filter(|s| !s.is_empty()));
+                Some((
+                    SocketAddr::new(std::net::IpAddr::V4(lan_v4), t.lan_quic_port),
+                    expected_fp,
+                ))
+            });
+
+        let public_direct_candidates: Vec<(SocketAddr, String)> = resolved_ticket
+            .as_ref()
+            .filter(|t| t.lan_quic_port > 0)
+            .map(|t| {
+                let pinned_fp = cur_id
+                    .trusted_peers
+                    .get(&t.device_id)
+                    .map(|tp| tp.cert_fingerprint.clone())
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| Some(t.cert_fingerprint.clone()).filter(|s| !s.is_empty()));
+                let Some(fp) = pinned_fp else {
+                    return Vec::new();
+                };
+                let mut tried_ips: Vec<std::net::IpAddr> = Vec::new();
+                let mut out = Vec::new();
+                for sa in &t.direct_addrs {
+                    let ip = sa.ip();
+                    if is_lan_or_private_ip(ip) || tried_ips.contains(&ip) {
+                        continue;
                     }
-                    emit_step("内网单播未响应，正在切换跨网 P2P 打洞通道...");
+                    tried_ips.push(ip);
+                    out.push((SocketAddr::new(ip, t.lan_quic_port), fp.clone()));
+                    if out.len() >= 2 {
+                        break;
+                    }
                 }
-            }
+                out
+            })
+            .unwrap_or_default();
+
+        enum RaceOutcome {
+            DirectWin {
+                is_lan: bool,
+                session: Arc<PeerSession>,
+                channels: IncomingChannels,
+                ack: pb::HelloAck,
+                cert_fp: Option<String>,
+                verified_pk: Option<String>,
+            },
+            IrohDone(
+                crate::error::Result<(
+                    Arc<PeerSession>,
+                    IncomingChannels,
+                    pb::HelloAck,
+                    String,
+                )>,
+            ),
+            DirectFailed(crate::error::OpenUUError),
         }
-
-        // ====================================================================
-        // Dial via Iroh (Cascading: IPv6 Direct -> IPv4 STUN P2P -> HK Relay -> n0 Fallback)
-        // ====================================================================
-        let Some(mut ep_addr) = target_ep_addr else {
-            emit_step("connect failed: unable to build target EndpointAddr");
-            return;
-        };
-
-        let has_warm_ep = iroh_client_slot
-            .lock()
-            .ok()
-            .and_then(|g| g.as_ref().map(|ep| !ep.is_closed()))
-            .unwrap_or(false);
-        if !has_warm_ep {
-            emit_step("正在初始化本机打洞组件并探测本地 NAT 公网映射...");
-        }
-
-        let client_ep = match ensure_client_iroh_endpoint(
-            &identity_arc,
-            &iroh_client_slot,
-            &iroh_client_init_lock,
-        )
-        .await
-        {
-            Ok(ep) => ep,
-            Err(e) => {
-                emit_step(&format!("connect failed: {e}"));
-                return;
-            }
-        };
 
         let dial_timeout = Duration::from_secs(22);
-        // If reusing a cached warm endpoint (which may have gone stale across Wi-Fi/5G switch
-        // or mobile background suspension), fail over sooner so automatic fresh-endpoint retry stays fast.
         let first_dial_timeout = if has_warm_ep {
             Duration::from_secs(14)
         } else {
             dial_timeout
         };
-        let mut connect_res = match tokio::time::timeout(
-            first_dial_timeout,
-            connect_via_iroh_with_progress(&client_ep, &cur_id, ep_addr.clone(), &pin_owned, |step| {
-                emit_step(step);
-            }),
-        )
-        .await
+
+        let mut race_set: tokio::task::JoinSet<RaceOutcome> = tokio::task::JoinSet::new();
+
+        if let Some((lan_sa, expected_fp)) = same_subnet_lan_sa.clone() {
+            emit_step(&format!(
+                "检测到同网段内网地址 {}，正在并发竞速内网直连与跨网穿透...",
+                lan_sa.ip()
+            ));
+            let id_lan = cur_id.clone();
+            let pin_lan = pin_owned.clone();
+            race_set.spawn(async move {
+                match tokio::time::timeout(
+                    Duration::from_millis(1200),
+                    connect_to_host_pinned(&id_lan, lan_sa, &pin_lan, expected_fp),
+                )
+                .await
+                {
+                    Ok(Ok((session, channels, ack, cert_fp, verified_pk))) => {
+                        RaceOutcome::DirectWin {
+                            is_lan: true,
+                            session,
+                            channels,
+                            ack,
+                            cert_fp,
+                            verified_pk,
+                        }
+                    }
+                    Ok(Err(e)) => RaceOutcome::DirectFailed(e),
+                    Err(_) => RaceOutcome::DirectFailed(crate::error::OpenUUError::Wan(
+                        "lan direct timeout".into(),
+                    )),
+                }
+            });
+        }
+
+        for (direct_sa, fp) in public_direct_candidates {
+            let id_dir = cur_id.clone();
+            let pin_dir = pin_owned.clone();
+            race_set.spawn(async move {
+                match tokio::time::timeout(
+                    Duration::from_millis(2500),
+                    connect_to_host_pinned(&id_dir, direct_sa, &pin_dir, Some(fp)),
+                )
+                .await
+                {
+                    Ok(Ok((session, channels, ack, cert_fp, verified_pk))) => {
+                        RaceOutcome::DirectWin {
+                            is_lan: false,
+                            session,
+                            channels,
+                            ack,
+                            cert_fp,
+                            verified_pk,
+                        }
+                    }
+                    Ok(Err(e)) => RaceOutcome::DirectFailed(e),
+                    Err(_) => RaceOutcome::DirectFailed(crate::error::OpenUUError::Wan(
+                        "public direct timeout".into(),
+                    )),
+                }
+            });
+        }
+
+        // Launch Iroh (concurrent P2P hole-punching + Relay) in the same JoinSet
         {
-            Ok(res) => res,
-            Err(_) => Err(crate::error::OpenUUError::Wan(
+            let has_lan_headstart = same_subnet_lan_sa.is_some();
+            let id_arc_iroh = Arc::clone(&identity_arc);
+            let slot_iroh = Arc::clone(&iroh_client_slot);
+            let lock_iroh = Arc::clone(&iroh_client_init_lock);
+            let cur_id_iroh = cur_id.clone();
+            let ep_addr_iroh = ep_addr.clone();
+            let pin_iroh = pin_owned.clone();
+            let attempt_seq_iroh = Arc::clone(&attempt_seq);
+            race_set.spawn(async move {
+                if has_lan_headstart {
+                    // Brief 180ms head-start so true same-LAN unicast wins cleanly without
+                    // needlessly racing a relay session, while avoiding a 900ms serial stall.
+                    tokio::time::sleep(Duration::from_millis(180)).await;
+                }
+                let emit_iroh = |msg: &str| {
+                    if attempt_seq_iroh.load(Ordering::SeqCst) == attempt_id {
+                        emit_status(on_status, ctx, msg);
+                    }
+                };
+                if !has_warm_ep {
+                    let still_cold = slot_iroh
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.as_ref().map(|ep| !ep.is_closed()))
+                        .unwrap_or(false);
+                    if !still_cold {
+                        emit_iroh("正在初始化本机打洞组件并探测本地 NAT 公网映射...");
+                    }
+                }
+                let client_ep =
+                    match ensure_client_iroh_endpoint(&id_arc_iroh, &slot_iroh, &lock_iroh).await {
+                        Ok(ep) => ep,
+                        Err(e) => return RaceOutcome::IrohDone(Err(e)),
+                    };
+                let res = match tokio::time::timeout(
+                    first_dial_timeout,
+                    connect_via_iroh_with_progress(
+                        &client_ep,
+                        &cur_id_iroh,
+                        ep_addr_iroh,
+                        &pin_iroh,
+                        |step| emit_iroh(step),
+                    ),
+                )
+                .await
+                {
+                    Ok(r) => r,
+                    Err(_) => Err(crate::error::OpenUUError::Wan(
+                        "连接超时：双方中继或直连 UDP 不可达".into(),
+                    )),
+                };
+                RaceOutcome::IrohDone(res)
+            });
+        }
+
+        let mut connect_res: Option<
+            crate::error::Result<(
+                Arc<PeerSession>,
+                IncomingChannels,
+                pb::HelloAck,
+                String,
+            )>,
+        > = None;
+
+        while let Some(joined) = race_set.join_next().await {
+            let Ok(outcome) = joined else { continue };
+            match outcome {
+                RaceOutcome::DirectWin {
+                    is_lan,
+                    session,
+                    channels,
+                    ack,
+                    cert_fp,
+                    verified_pk,
+                } => {
+                    race_set.abort_all();
+                    if !is_current() {
+                        session.close();
+                        return;
+                    }
+                    let link = session.link_telemetry();
+                    if let Some(ref t) = resolved_ticket {
+                        let ticket_str = t.encode().unwrap_or_default();
+                        if let Ok(mut guard) = identity_arc.lock() {
+                            let _ = guard.trust_peer(TrustedPeer {
+                                device_id: ack.device_id.clone(),
+                                device_name: ack.device_name.clone(),
+                                cert_fingerprint: cert_fp
+                                    .unwrap_or_else(|| t.cert_fingerprint.clone()),
+                                endpoint_id: verified_pk
+                                    .unwrap_or_else(|| t.endpoint_id.clone()),
+                                device_code: saved_code,
+                                last_relay_url: t
+                                    .relay_urls
+                                    .first()
+                                    .cloned()
+                                    .unwrap_or_default(),
+                                last_ticket: ticket_str,
+                                last_connected_ms: now_epoch_ms(),
+                            });
+                        }
+                    }
+                    let conn_msg = if is_lan {
+                        format!("connected to host: {} (局域网直连)", ack.device_name)
+                    } else {
+                        format!(
+                            "connected to host: {} (P2P 直连 {}ms)",
+                            ack.device_name, link.rtt_ms
+                        )
+                    };
+                    attach_session_callbacks(
+                        session,
+                        channels,
+                        active_session,
+                        audio_cb,
+                        on_control,
+                        on_video,
+                        on_status,
+                        ctx,
+                        &conn_msg,
+                        "disconnected from host",
+                    );
+                    return;
+                }
+                RaceOutcome::IrohDone(Ok(win)) => {
+                    race_set.abort_all();
+                    connect_res = Some(Ok(win));
+                    break;
+                }
+                RaceOutcome::IrohDone(Err(e)) => {
+                    let is_auth_err = matches!(e, crate::error::OpenUUError::PairingRejected(_));
+                    connect_res = Some(Err(e));
+                    if is_auth_err {
+                        race_set.abort_all();
+                        break;
+                    }
+                }
+                RaceOutcome::DirectFailed(e) => {
+                    if matches!(e, crate::error::OpenUUError::PairingRejected(_)) {
+                        race_set.abort_all();
+                        connect_res = Some(Err(e));
+                        break;
+                    }
+                }
+            }
+        }
+
+        let mut connect_res = connect_res.unwrap_or_else(|| {
+            Err(crate::error::OpenUUError::Wan(
                 "连接超时：双方中继或直连 UDP 不可达".into(),
-            )),
-        };
+            ))
+        });
 
         // On non-auth WAN errors: invalidate cached client endpoint (handles Wi-Fi/5G/VPN changes
         // and mobile Doze/background socket suspension), optionally refresh a stale `openuu://` ticket,
@@ -2362,92 +2565,6 @@ unsafe fn openuu_connect_smart_inner(
                                 "重试连接超时（22s）：请检查双方网络/代理或自建中继连通性".into(),
                             )),
                         };
-                    }
-                }
-
-                // Final Direct QUIC Rescue (`ticket.lan_quic_port` over Global IPv6 / Port-Forwarded IPv4):
-                // Rescues connectivity even during a 100% Relay outage when Host's dual-stack port is reachable!
-                if connect_res.is_err() {
-                    if let Some(ref t) = resolved_ticket {
-                        let pinned_fp = cur_id
-                            .trusted_peers
-                            .get(&t.device_id)
-                            .map(|tp| tp.cert_fingerprint.clone())
-                            .filter(|s| !s.is_empty())
-                            .or_else(|| {
-                                Some(t.cert_fingerprint.clone()).filter(|s| !s.is_empty())
-                            });
-                        if t.lan_quic_port > 0 && pinned_fp.is_some() {
-                            let mut tried_ips: Vec<std::net::IpAddr> = Vec::new();
-                            for sa in &t.direct_addrs {
-                                let ip = sa.ip();
-                                if is_lan_or_private_ip(ip) || tried_ips.contains(&ip) {
-                                    continue;
-                                }
-                                tried_ips.push(ip);
-                                if tried_ips.len() > 2 {
-                                    break;
-                                }
-                                let direct_sa = SocketAddr::new(ip, t.lan_quic_port);
-                                emit_step(&format!(
-                                    "中继暂不可达，正在尝试公网直连地址 {direct_sa} 兜底穿透..."
-                                ));
-                                if let Ok(Ok((session, channels, ack, cert_fp, verified_pk))) =
-                                    tokio::time::timeout(
-                                        Duration::from_millis(2500),
-                                        connect_to_host_pinned(
-                                            &cur_id,
-                                            direct_sa,
-                                            &pin_owned,
-                                            pinned_fp.clone(),
-                                        ),
-                                    )
-                                    .await
-                                {
-                                    if !is_current() {
-                                        session.close();
-                                        return;
-                                    }
-                                    let link = session.link_telemetry();
-                                    let ticket_str = t.encode().unwrap_or_default();
-                                    if let Ok(mut guard) = identity_arc.lock() {
-                                        let _ = guard.trust_peer(TrustedPeer {
-                                            device_id: ack.device_id.clone(),
-                                            device_name: ack.device_name.clone(),
-                                            cert_fingerprint: cert_fp
-                                                .unwrap_or_else(|| t.cert_fingerprint.clone()),
-                                            endpoint_id: verified_pk
-                                                .unwrap_or_else(|| t.endpoint_id.clone()),
-                                            device_code: saved_code,
-                                            last_relay_url: t
-                                                .relay_urls
-                                                .first()
-                                                .cloned()
-                                                .unwrap_or_default(),
-                                            last_ticket: ticket_str,
-                                            last_connected_ms: now_epoch_ms(),
-                                        });
-                                    }
-                                    let conn_msg = format!(
-                                        "connected to host: {} (P2P 直连 {}ms)",
-                                        ack.device_name, link.rtt_ms
-                                    );
-                                    attach_session_callbacks(
-                                        session,
-                                        channels,
-                                        active_session,
-                                        audio_cb,
-                                        on_control,
-                                        on_video,
-                                        on_status,
-                                        ctx,
-                                        &conn_msg,
-                                        "disconnected from host",
-                                    );
-                                    return;
-                                }
-                            }
-                        }
                     }
                 }
             }
