@@ -21,7 +21,7 @@ final class RemoteProxyNSWindow: NSWindow {
 @MainActor
 final class ProxyWindowController: NSWindowController, NSWindowDelegate {
     let renderer: VideoDisplayRenderer
-    private let bridge: OpenUUBridge
+    private let bridge: any ProxyInputSink
     private let interactiveView: ProxyInteractiveView
     private var currentWindowID: UInt32 = 0
     private var hasAutoSized = false
@@ -47,7 +47,7 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
     private var settleAspectTask: Task<Void, Never>?
 
     init(
-        bridge: OpenUUBridge,
+        bridge: any ProxyInputSink,
         renderer: VideoDisplayRenderer = VideoDisplayRenderer(),
         title: String = "OpenUU Remote App",
         origin: NSPoint = NSPoint(x: 200, y: 200),
@@ -69,6 +69,7 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
+        window.hidesOnDeactivate = false
         window.isMovableByWindowBackground = false
         window.acceptsMouseMovedEvents = true
         window.standardWindowButton(.closeButton)?.isHidden = true
@@ -176,6 +177,7 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
         self.isOverlayPreview = isOverlayPreview
         interactiveView.isFloatingPopover = isFloating
         guard let win = window else { return }
+        win.hidesOnDeactivate = isFloating
         if isFloating {
             // Secondary hover preview popovers (e.g. WeChat sticker hover preview above the emoji picker)
             // sit at `.popUpMenu` level (above `.floating`) and ignore local mouse events so hovering inside
@@ -251,6 +253,7 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
 
         let recentlyResizedByUser = isLiveResizing || (CFAbsoluteTimeGetCurrent() - lastUserResizeEndedAt < 0.7)
         if (!hasAutoSized || (sizeChanged && !recentlyResizedByUser)), let win = window {
+            let wasFirstAutoSize = !hasAutoSized
             hasAutoSized = true
             var targetW = logicalW
             var targetH = logicalH
@@ -283,9 +286,17 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
             }
             isApplyingProgrammaticFrame = false
             if isOverlayPreview {
-                win.orderFront(nil)
-            } else {
+                if NSApp.isActive {
+                    win.orderFront(nil)
+                }
+            } else if wasFirstAutoSize && !isFloatingPopover {
                 MainPanelCoordinator.shared.markRemoteWindowFocusRequested()
+                NSApp.activate(ignoringOtherApps: true)
+                win.makeKeyAndOrderFront(nil)
+                if win.firstResponder !== interactiveView {
+                    win.makeFirstResponder(interactiveView)
+                }
+            } else if NSApp.isActive {
                 win.makeKeyAndOrderFront(nil)
                 if win.firstResponder !== interactiveView {
                     win.makeFirstResponder(interactiveView)
@@ -318,7 +329,7 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
 
 @MainActor
 final class ProxyInteractiveView: NSView, @preconcurrency NSTextInputClient, NSDraggingSource {
-    private let bridge: OpenUUBridge
+    private let bridge: any ProxyInputSink
     private let renderer: VideoDisplayRenderer
     private let onDebugLog: ((String) -> Void)?
     var onBeforePasteShortcut: (() -> Void)?
@@ -358,7 +369,7 @@ final class ProxyInteractiveView: NSView, @preconcurrency NSTextInputClient, NSD
     private var isLocalLeftMouseDown = false
     private var didStartLocalDragOut = false
 
-    init(bridge: OpenUUBridge, renderer: VideoDisplayRenderer, onDebugLog: ((String) -> Void)? = nil) {
+    init(bridge: any ProxyInputSink, renderer: VideoDisplayRenderer, onDebugLog: ((String) -> Void)? = nil) {
         self.bridge = bridge
         self.renderer = renderer
         self.onDebugLog = onDebugLog

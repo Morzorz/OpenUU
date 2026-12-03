@@ -30,7 +30,7 @@ final class RemotePeerSession: ObservableObject, Identifiable {
     let id: String
     let sessionIndex: Int
     let bridge: OpenUUBridge
-    let fastVideoRouter = FastVideoRouter()
+    let dockProxyManager: DockProxyManager
     let audioPlayer = AudioStreamPlayer()
 
     @Published var alias: String
@@ -46,9 +46,7 @@ final class RemotePeerSession: ObservableObject, Identifiable {
     @Published var isAudioMuted: Bool = false {
         didSet {
             audioPlayer.setMuted(isAudioMuted)
-            for ctrl in proxyWindows.values {
-                ctrl.setAudioMuted(isAudioMuted)
-            }
+            broadcastToSessionProxies(ParentToProxyControl(kind: .setAudioMuted, boolValue: isAudioMuted))
             if phase.isConnected {
                 bridge.sendAudioControl(enabled: !isAudioMuted, muteHost: muteHostSpeakers)
             }
@@ -65,20 +63,25 @@ final class RemotePeerSession: ObservableObject, Identifiable {
     var autoOpenFullDesktopOnConnect: Bool = false
     var showDebugHUD: Bool = false {
         didSet {
-            for ctrl in proxyWindows.values {
-                ctrl.setDebugHUDVisible(showDebugHUD)
-            }
+            broadcastToSessionProxies(ParentToProxyControl(kind: .setDebugHUD, boolValue: showDebugHUD))
         }
     }
 
-    var proxyWindows: [UInt32: ProxyWindowController] = [:]
+    private var isWanMode: Bool = false
     var knownWindows: [UInt32: WindowTopologyItem] = [:]
     var locallyClosedWindows: Set<UInt32> = []
     var compositedIcons: [String: NSImage] = [:]
     var openedBundleIDs: Set<String> = []
     var windowToBundleID: [UInt32: String] = [:]
+    var windowToDockKey: [UInt32: String] = [:]
     private var primaryWindowByBundleID: [String: UInt32] = [:]
     private var lastOpenedBundleID: String?
+    private var lastOpenedAtByBundleID: [String: CFAbsoluteTime] = [:]
+    private var pendingActivationUntilByAppKey: [String: CFAbsoluteTime] = [:]
+    private var activeDragSourceAppKey: String?
+    private var earlyUnroutedVideo: [UInt32: [EncodedVideoPacket]] = [:]
+    private var earlyFallbackTasks: [UInt32: Task<Void, Never>] = [:]
+    private var nextCascadeSlot: Int = 0
 
     // Callbacks wired by AppState
     var onStateMutated: (() -> Void)?
@@ -88,11 +91,7 @@ final class RemotePeerSession: ObservableObject, Identifiable {
     var onRemoteClipboardFile: ((URL) -> Void)?
     var onBeforePasteShortcut: (() -> Void)?
     var onPresentNotification: ((_ session: RemotePeerSession, _ bundleID: String, _ appName: String, _ title: String, _ subtitle: String, _ body: String, _ icon: NSImage?) -> Void)?
-    var onEnsureDockIcon: ((_ dockKey: String, _ title: String, _ icon: NSImage) -> Void)?
-    var onUpdateDockIcon: ((_ dockKey: String, _ icon: NSImage) -> Void)?
-    var onUpdateDockTitle: ((_ dockKey: String, _ title: String) -> Void)?
     var onUpdateDockBadge: ((_ dockKey: String, _ badge: String) -> Void)?
-    var onRemoveDockIcon: ((_ dockKey: String) -> Void)?
 
     init(
         id: String,
@@ -100,6 +99,7 @@ final class RemotePeerSession: ObservableObject, Identifiable {
         alias: String,
         target: String,
         port: UInt16 = 39481,
+        dockProxyManager: DockProxyManager,
         wanConfig: WanConfigModel? = nil
     ) {
         self.id = id
@@ -107,6 +107,7 @@ final class RemotePeerSession: ObservableObject, Identifiable {
         self.alias = alias
         self.target = target
         self.port = port
+        self.dockProxyManager = dockProxyManager
         self.bridge = OpenUUBridge()
         if let wanConfig {
             self.bridge.setWanConfig(wanConfig)
@@ -116,6 +117,30 @@ final class RemotePeerSession: ObservableObject, Identifiable {
 
     func dockKey(for subKey: String) -> String {
         "\(id)::\(subKey)"
+    }
+
+    private var activeDockKeys: Set<String> {
+        var keys = Set(windowToDockKey.values)
+        for bid in openedBundleIDs {
+            keys.insert(dockKey(for: bid))
+        }
+        return keys
+    }
+
+    private func broadcastToSessionProxies(_ msg: ParentToProxyControl) {
+        for key in activeDockKeys {
+            dockProxyManager.ipcServer.sendControl(msg, to: key)
+        }
+    }
+
+    private func recomputeOpenWindowCount() {
+        let count = windowToDockKey.keys.filter { winID in
+            !locallyClosedWindows.contains(winID) && (knownWindows[winID]?.kind ?? 0) != 2
+        }.count
+        if openWindowCount != count {
+            openWindowCount = count
+            onStateMutated?()
+        }
     }
 
     private func setupBridgeCallbacks() {
@@ -167,14 +192,16 @@ final class RemotePeerSession: ObservableObject, Identifiable {
                     let modeRaw = evt.link_mode ?? "lan"
                     let rtt = evt.rtt_ms ?? 0
                     let tier = StreamNetworkTier(rawValue: modeRaw) ?? .lan
-                    self.fastVideoRouter.setWanJitterMode(tier != .lan)
+                    let wan = tier != .lan
+                    if self.isWanMode != wan {
+                        self.isWanMode = wan
+                        self.broadcastToSessionProxies(ParentToProxyControl(kind: .setWanJitterMode, boolValue: wan))
+                    }
                     self.linkBadge = rtt > 0 ? "\(tier.label) · \(rtt)ms" : tier.label
                     self.onStateMutated?()
                 case "cursor":
                     if let kind = evt.kind {
-                        for controller in self.proxyWindows.values {
-                            controller.applyCursor(kind: kind)
-                        }
+                        self.broadcastToSessionProxies(ParentToProxyControl(kind: .cursorUpdate, cursorKind: kind))
                     }
                 case "window_topology":
                     if let windows = evt.windows {
@@ -225,27 +252,34 @@ final class RemotePeerSession: ObservableObject, Identifiable {
                     let received = evt.received_bytes ?? 0
                     let total = evt.total_bytes ?? 0
                     let state = evt.transfer_state ?? 0
-                    if winID == 0xFFFF_FFFE, !blobID.isEmpty {
+                    if winID == 0xFFFF_FFFE, !blobID.isEmpty,
+                       let targetKey = self.activeDragSourceAppKey ?? self.windowToDockKey.values.first {
                         if state == 1 {
-                            let desc = DragOutTransferCoordinator.shared.registerTransferStarted(
-                                blobID: blobID,
-                                filename: name,
-                                totalBytes: total
+                            self.dockProxyManager.ipcServer.sendControl(
+                                ParentToProxyControl(
+                                    kind: .dragOutStarted,
+                                    blobID: blobID,
+                                    filename: name,
+                                    totalBytes: total
+                                ),
+                                to: targetKey
                             )
-                            for ctrl in self.proxyWindows.values {
-                                if ctrl.deliverDragOutItems([desc]) {
-                                    break
-                                }
-                            }
                         } else if state == 2 {
-                            DragOutTransferCoordinator.shared.updateTransferProgress(
-                                blobID: blobID,
-                                filename: name,
-                                receivedBytes: received,
-                                totalBytes: total
+                            self.dockProxyManager.ipcServer.sendControl(
+                                ParentToProxyControl(
+                                    kind: .dragOutProgress,
+                                    blobID: blobID,
+                                    filename: name,
+                                    receivedBytes: received,
+                                    totalBytes: total
+                                ),
+                                to: targetKey
                             )
                         } else if state == 3 {
-                            DragOutTransferCoordinator.shared.markTransferFailed(blobID: blobID)
+                            self.dockProxyManager.ipcServer.sendControl(
+                                ParentToProxyControl(kind: .dragOutFailed, blobID: blobID),
+                                to: targetKey
+                            )
                         }
                     }
                 case "file_drop":
@@ -255,28 +289,18 @@ final class RemotePeerSession: ObservableObject, Identifiable {
                         let blobID = evt.blob_id ?? ""
                         let total = evt.total_bytes ?? 0
                         if winID == 0xFFFF_FFFE {
-                            let effectiveID = blobID.isEmpty ? UUID().uuidString : blobID
-                            let wasClaimed = DragOutTransferCoordinator.shared.markTransferCompleted(
-                                blobID: effectiveID,
-                                inboxURL: url,
-                                totalBytes: total
-                            )
-                            if !wasClaimed {
-                                let desc = DragOutItemDescriptor(
-                                    blobID: effectiveID,
-                                    filename: url.lastPathComponent,
-                                    totalBytes: total
+                            if let targetKey = self.activeDragSourceAppKey ?? self.windowToDockKey.values.first {
+                                self.dockProxyManager.ipcServer.sendControl(
+                                    ParentToProxyControl(
+                                        kind: .dragOutCompleted,
+                                        blobID: blobID,
+                                        filePath: path,
+                                        totalBytes: total
+                                    ),
+                                    to: targetKey
                                 )
-                                var handedOff = false
-                                for ctrl in self.proxyWindows.values {
-                                    if ctrl.deliverDragOutItems([desc]) {
-                                        handedOff = true
-                                        break
-                                    }
-                                }
-                                if !handedOff {
-                                    DragOutTransferCoordinator.shared.abandonUnclaimedDragOut(blobID: effectiveID)
-                                }
+                            } else {
+                                try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
                             }
                         } else {
                             self.onRemoteClipboardFile?(url)
@@ -288,22 +312,15 @@ final class RemotePeerSession: ObservableObject, Identifiable {
             }
         }
 
-        let router = fastVideoRouter
+        let ipc = dockProxyManager.ipcServer
+        let sid = self.id
         bridge.onVideoFrame = { [weak self] packet in
-            let needsWindowSync = router.routeAndEnqueue(packet)
-            if needsWindowSync {
-                let winID = packet.windowID
-                let w = packet.width
-                let h = packet.height
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    if self.locallyClosedWindows.contains(winID) {
-                        return
-                    }
-                    let controller = self.ensureProxyWindow(for: winID)
-                    controller.syncRemoteFrameSize(windowID: winID, width: w, height: h)
-                    router.markWindowSynced(windowID: winID, width: w, height: h)
-                }
+            // Lock-only direct forwarding onto the child proxy's Unix socket (zero `@MainActor` hop at 60fps).
+            if ipc.forwardVideoPacketFast(sessionID: sid, packet: packet) {
+                return
+            }
+            Task { @MainActor [weak self] in
+                self?.handleUnroutedVideoPacket(packet)
             }
         }
 
@@ -312,6 +329,242 @@ final class RemotePeerSession: ObservableObject, Identifiable {
             player.enqueue(packet)
         }
     }
+
+    // MARK: - Child Proxy IPC Lifecycle & Input Forwarding
+
+    func handleProxyConnected(appKey: String) {
+        dockProxyManager.ipcServer.sendControl(
+            ParentToProxyControl(
+                kind: .syncInitialState,
+                boolValue: showDebugHUD,
+                secondBoolValue: isAudioMuted,
+                thirdBoolValue: isWanMode
+            ),
+            to: appKey
+        )
+        for (winID, boundKey) in windowToDockKey where boundKey == appKey && !locallyClosedWindows.contains(winID) {
+            if let item = knownWindows[winID] {
+                sendTopologySpec(for: item, to: appKey)
+            }
+        }
+        if let until = pendingActivationUntilByAppKey[appKey], CFAbsoluteTimeGetCurrent() <= until {
+            pendingActivationUntilByAppKey.removeValue(forKey: appKey)
+            if NSApp.isActive {
+                dockProxyManager.activateAndFocus(appKey: appKey)
+            }
+        }
+    }
+
+    func handleProxyControlMessage(appKey: String, msg: ProxyToParentControl) {
+        switch msg.kind {
+        case .mouse:
+            guard let winID = msg.windowID, let mType = msg.mouseType else { return }
+            if mType == 1 {
+                activeDragSourceAppKey = appKey
+            }
+            bridge.sendMouse(
+                windowID: winID,
+                x: msg.x ?? 0,
+                y: msg.y ?? 0,
+                type: mType,
+                button: msg.button ?? 0,
+                clickCount: msg.clickCount ?? 1,
+                modifiers: msg.modifiers ?? 0
+            )
+
+        case .scroll:
+            guard let winID = msg.windowID else { return }
+            bridge.sendScroll(
+                windowID: winID,
+                x: msg.x ?? 0,
+                y: msg.y ?? 0,
+                deltaX: msg.deltaX ?? 0,
+                deltaY: msg.deltaY ?? 0,
+                isContinuous: msg.isContinuous ?? true,
+                modifiers: msg.modifiers ?? 0
+            )
+
+        case .key:
+            guard let winID = msg.windowID, let keyCode = msg.keyCode else { return }
+            bridge.sendKey(
+                windowID: winID,
+                keyCode: keyCode,
+                isDown: msg.isDown ?? false,
+                isRepeat: msg.isRepeat ?? false,
+                modifiers: msg.modifiers ?? 0
+            )
+
+        case .textCommit:
+            guard let winID = msg.windowID, let text = msg.text, !text.isEmpty else { return }
+            bridge.sendTextCommit(windowID: winID, text: text)
+
+        case .resizeWindow:
+            guard let winID = msg.windowID, let w = msg.width, let h = msg.height else { return }
+            bridge.sendResizeWindow(windowID: winID, width: w, height: h)
+
+        case .fileDrop:
+            guard let winID = msg.windowID, let paths = msg.filePaths else { return }
+            let rx = msg.x ?? 0
+            let ry = msg.y ?? 0
+            for path in paths {
+                bridge.sendFileBlob(windowID: winID, x: rx, y: ry, fileURL: URL(fileURLWithPath: path))
+            }
+
+        case .beforePasteShortcut:
+            onBeforePasteShortcut?()
+
+        case .toggleAudioMute:
+            isAudioMuted.toggle()
+
+        case .cancelIncomingBlob:
+            if let blobID = msg.blobID, !blobID.isEmpty {
+                OpenUUBridge.cancelIncomingBlob(blobID: blobID)
+            }
+
+        case .debugLog:
+            if let text = msg.text, !text.isEmpty {
+                onStatusLog?("[\(alias)] \(text)")
+            }
+
+        case .windowClosedByUser:
+            guard let closedID = msg.windowID else { return }
+            handleWindowClosedByUser(closedID: closedID)
+
+        default:
+            break
+        }
+    }
+
+    private func handleWindowClosedByUser(closedID: UInt32) {
+        locallyClosedWindows.insert(closedID)
+        unbindWindow(closedID, sendCloseToChild: false)
+        dockProxyManager.removeDockIcon(for: dockKey(for: "win-\(closedID)"))
+
+        let childIDs = knownWindows.values
+            .filter { $0.parent_window_id == closedID }
+            .map(\.window_id)
+        for childID in childIDs {
+            locallyClosedWindows.insert(childID)
+            windowToBundleID.removeValue(forKey: childID)
+            unbindWindow(childID, sendCloseToChild: true)
+            dockProxyManager.removeDockIcon(for: dockKey(for: "win-\(childID)"))
+        }
+
+        bridge.stopRemoteSession(windowID: closedID)
+        if let bid = windowToBundleID.removeValue(forKey: closedID) {
+            if primaryWindowByBundleID[bid] == closedID {
+                primaryWindowByBundleID.removeValue(forKey: bid)
+            }
+            let bidStillHasOpenWindows = windowToBundleID.contains { (wid, mappedBid) in
+                mappedBid == bid && !locallyClosedWindows.contains(wid)
+            }
+            if !bidStillHasOpenWindows {
+                primaryWindowByBundleID.removeValue(forKey: bid)
+                openedBundleIDs.remove(bid)
+                dockProxyManager.removeDockIcon(for: dockKey(for: bid))
+            }
+        }
+        if closedID == MultiWindowCaptureManager.fullDesktopWindowID {
+            openedBundleIDs.remove(MultiWindowCaptureManager.fullDesktopBundleID)
+            dockProxyManager.removeDockIcon(for: dockKey(for: MultiWindowCaptureManager.fullDesktopBundleID))
+        }
+        recomputeOpenWindowCount()
+    }
+
+    private func handleUnroutedVideoPacket(_ packet: EncodedVideoPacket) {
+        let winID = packet.windowID
+        guard !locallyClosedWindows.contains(winID) else { return }
+
+        if let existingKey = windowToDockKey[winID] {
+            dockProxyManager.ipcServer.sendVideoPacket(packet, to: existingKey, sessionID: id)
+            return
+        }
+
+        if winID == MultiWindowCaptureManager.fullDesktopWindowID {
+            let desktopBid = MultiWindowCaptureManager.fullDesktopBundleID
+            let desktopKey = dockKey(for: desktopBid)
+            let desktopTitle = remoteApps.first(where: { $0.bundle_id == desktopBid })?.name ?? "整台桌面 (\(alias))"
+            let icon = compositedIcons[desktopBid] ?? IconCompositor.compositeWithOpenUUBadge(
+                NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: "整台桌面")
+            )
+            compositedIcons[desktopBid] = icon
+            openedBundleIDs.insert(desktopBid)
+            windowToBundleID[winID] = desktopBid
+            dockProxyManager.ensureDockIcon(for: desktopKey, title: desktopTitle, compositedIcon: icon)
+            bindWindow(winID, to: desktopKey)
+            dockProxyManager.ipcServer.sendVideoPacket(packet, to: desktopKey, sessionID: id)
+            recomputeOpenWindowCount()
+            return
+        }
+
+        // Hold early packets briefly (~0–150ms) until `window_topology` announces exact window kind/title/icon.
+        let isKeyframe = (packet.flags & 1) != 0
+        var list = earlyUnroutedVideo[winID] ?? []
+        if isKeyframe {
+            list.removeAll(keepingCapacity: true)
+        }
+        if list.count < 60 {
+            list.append(packet)
+        }
+        earlyUnroutedVideo[winID] = list
+
+        if earlyFallbackTasks[winID] == nil {
+            earlyFallbackTasks[winID] = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(160))
+                guard let self, !Task.isCancelled else { return }
+                self.earlyFallbackTasks.removeValue(forKey: winID)
+                guard !self.locallyClosedWindows.contains(winID),
+                      self.windowToDockKey[winID] == nil,
+                      let queued = self.earlyUnroutedVideo.removeValue(forKey: winID),
+                      !queued.isEmpty else {
+                    return
+                }
+                let fallbackBid = self.lastOpenedBundleID
+                    ?? self.openedBundleIDs.first
+                    ?? "remote"
+                let appKey = self.dockKey(for: fallbackBid)
+                let appTitle = self.remoteApps.first(where: { $0.bundle_id == fallbackBid })?.name ?? "远程窗口"
+                let icon = self.compositedIcons[fallbackBid] ?? IconCompositor.compositeWithOpenUUBadge(nil)
+                self.dockProxyManager.ensureDockIcon(for: appKey, title: appTitle, compositedIcon: icon)
+                self.windowToBundleID[winID] = fallbackBid
+                self.bindWindow(winID, to: appKey)
+                for pkt in queued {
+                    self.dockProxyManager.ipcServer.sendVideoPacket(pkt, to: appKey, sessionID: self.id)
+                }
+                self.recomputeOpenWindowCount()
+            }
+        }
+    }
+
+    private func bindWindow(_ windowID: UInt32, to appKey: String) {
+        if let prevKey = windowToDockKey[windowID], prevKey != appKey {
+            dockProxyManager.ipcServer.sendControl(
+                ParentToProxyControl(kind: .closeWindow, windowID: windowID),
+                to: prevKey
+            )
+            dockProxyManager.noteWindowUnbound(windowID: windowID, from: prevKey)
+        }
+        windowToDockKey[windowID] = appKey
+        dockProxyManager.noteWindowBound(windowID: windowID, to: appKey)
+        dockProxyManager.ipcServer.bindWindowRoute(sessionID: id, windowID: windowID, to: appKey)
+    }
+
+    private func unbindWindow(_ windowID: UInt32, sendCloseToChild: Bool) {
+        earlyFallbackTasks.removeValue(forKey: windowID)?.cancel()
+        earlyUnroutedVideo.removeValue(forKey: windowID)
+        dockProxyManager.ipcServer.unbindWindowRoute(sessionID: id, windowID: windowID)
+        if let appKey = windowToDockKey.removeValue(forKey: windowID) {
+            dockProxyManager.noteWindowUnbound(windowID: windowID, from: appKey)
+            if sendCloseToChild {
+                dockProxyManager.ipcServer.sendControl(
+                    ParentToProxyControl(kind: .closeWindow, windowID: windowID),
+                    to: appKey
+                )
+            }
+        }
+    }
+
+    // MARK: - Session Connection & App Launch API
 
     func connect(password: String, autoOpenDesktop: Bool = false) {
         autoOpenFullDesktopOnConnect = autoOpenDesktop
@@ -350,14 +603,28 @@ final class RemotePeerSession: ObservableObject, Identifiable {
 
     func openApp(_ app: RemoteAppSummary) {
         locallyClosedWindows.removeAll()
-        fastVideoRouter.unsuppressAll()
         openedBundleIDs.insert(app.bundle_id)
         lastOpenedBundleID = app.bundle_id
+        lastOpenedAtByBundleID[app.bundle_id] = CFAbsoluteTimeGetCurrent()
         let icon = compositedIcons[app.bundle_id] ?? IconCompositor.compositeWithOpenUUBadge(
             IconCompositor.decodeBase64PNG(app.icon_png_b64 ?? "")
         )
         compositedIcons[app.bundle_id] = icon
-        onEnsureDockIcon?(dockKey(for: app.bundle_id), app.name, icon)
+
+        let appKey = dockKey(for: app.bundle_id)
+        pendingActivationUntilByAppKey[appKey] = CFAbsoluteTimeGetCurrent() + 3.0
+        dockProxyManager.ensureDockIcon(for: appKey, title: app.name, compositedIcon: icon)
+        dockProxyManager.ipcServer.sendControl(
+            ParentToProxyControl(
+                kind: .syncInitialState,
+                boolValue: showDebugHUD,
+                stringValue: "clear_suppressed",
+                secondBoolValue: isAudioMuted,
+                thirdBoolValue: isWanMode
+            ),
+            to: appKey
+        )
+        dockProxyManager.activateAndFocus(appKey: appKey)
         bridge.startRemoteSession(bundleID: app.bundle_id, windowID: 0)
         onStatusLog?("[\(alias)] 正在打开远程应用: \(app.name)...")
     }
@@ -366,6 +633,10 @@ final class RemotePeerSession: ObservableObject, Identifiable {
         if let desktopApp = remoteApps.first(where: { $0.bundle_id == MultiWindowCaptureManager.fullDesktopBundleID }) {
             openApp(desktopApp)
         } else {
+            let icon = IconCompositor.compositeWithOpenUUBadge(
+                NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: "整台电脑桌面")
+            )
+            compositedIcons[MultiWindowCaptureManager.fullDesktopBundleID] = icon
             let fallback = RemoteAppSummary(
                 bundle_id: MultiWindowCaptureManager.fullDesktopBundleID,
                 name: "整台桌面 (\(alias))",
@@ -381,27 +652,35 @@ final class RemotePeerSession: ObservableObject, Identifiable {
         audioPlayer.stop()
         remoteApps = []
         linkBadge = ""
-        fastVideoRouter.setWanJitterMode(false)
-        for (_, ctrl) in proxyWindows {
-            ctrl.closeProgrammatically()
+        isWanMode = false
+        for task in earlyFallbackTasks.values {
+            task.cancel()
         }
-        proxyWindows.removeAll()
-        openWindowCount = 0
-        fastVideoRouter.clear()
-        for winID in knownWindows.keys {
-            onRemoveDockIcon?(dockKey(for: "win-\(winID)"))
+        earlyFallbackTasks.removeAll()
+        earlyUnroutedVideo.removeAll()
+        dockProxyManager.ipcServer.unbindAllRoutes(forSession: id)
+
+        let allKeysToClose = activeDockKeys.union(
+            knownWindows.keys.map { dockKey(for: "win-\($0)") }
+        )
+        for key in allKeysToClose {
+            dockProxyManager.removeDockIcon(for: key)
         }
-        for bid in openedBundleIDs {
-            onRemoveDockIcon?(dockKey(for: bid))
-        }
+
+        windowToDockKey.removeAll()
         knownWindows.removeAll()
         windowToBundleID.removeAll()
         primaryWindowByBundleID.removeAll()
         openedBundleIDs.removeAll()
         lastOpenedBundleID = nil
+        lastOpenedAtByBundleID.removeAll()
+        pendingActivationUntilByAppKey.removeAll()
+        activeDragSourceAppKey = nil
+        nextCascadeSlot = 0
+        openWindowCount = 0
     }
 
-    // MARK: - Window Topology & Proxy Window Management (Scoped to this Remote Host)
+    // MARK: - Window Topology & Per-App Proxy Routing
 
     private func displayWindowTitle(_ rawTitle: String) -> String {
         let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -489,26 +768,57 @@ final class RemotePeerSession: ObservableObject, Identifiable {
         }
     }
 
+    private func sendTopologySpec(for item: WindowTopologyItem, to appKey: String) {
+        let myArea = item.width * item.height
+        let isOverlayPreview = (item.kind == 2) && knownWindows.values.contains { other in
+            other.window_id != item.window_id &&
+            other.kind == 2 &&
+            other.parent_window_id == item.parent_window_id &&
+            (other.width * other.height) > myArea + 100
+        }
+        let hostOffset = Float((sessionIndex % 5) * 48)
+        let winOffset = Float((nextCascadeSlot % 8) * 32)
+        let spec = ParentToProxyWindowSpec(
+            windowID: item.window_id,
+            title: displayWindowTitle(item.title),
+            kind: item.kind,
+            parentWindowID: item.parent_window_id,
+            relX: item.rel_x,
+            relY: item.rel_y,
+            width: item.width,
+            height: item.height,
+            isOverlayPreview: isOverlayPreview,
+            suggestedOriginX: 180 + hostOffset + winOffset,
+            suggestedOriginY: 220 - winOffset
+        )
+        dockProxyManager.ipcServer.sendControl(
+            ParentToProxyControl(kind: .windowTopologyItem, windowSpec: spec),
+            to: appKey
+        )
+    }
+
     private func reconcileRemoteWindows(_ remoteWindows: [WindowTopologyItem]) {
         let activeIDs = Set(remoteWindows.map(\.window_id))
-        let removedClosed = locallyClosedWindows.subtracting(activeIDs)
-        for winID in removedClosed {
-            fastVideoRouter.unsuppress(windowID: winID)
-        }
         locallyClosedWindows = locallyClosedWindows.intersection(activeIDs)
 
-        for (winID, _) in knownWindows where !activeIDs.contains(winID) {
+        let trackedIDs = Set(knownWindows.keys).union(windowToDockKey.keys)
+        for winID in trackedIDs where !activeIDs.contains(winID) {
             knownWindows.removeValue(forKey: winID)
-            onRemoveDockIcon?(dockKey(for: "win-\(winID)"))
-            if let bid = windowToBundleID.removeValue(forKey: winID),
-               !windowToBundleID.values.contains(bid) {
-                primaryWindowByBundleID.removeValue(forKey: bid)
-                openedBundleIDs.remove(bid)
-                onRemoveDockIcon?(dockKey(for: bid))
+            unbindWindow(winID, sendCloseToChild: true)
+            dockProxyManager.removeDockIcon(for: dockKey(for: "win-\(winID)"))
+            if let bid = windowToBundleID.removeValue(forKey: winID) {
+                if primaryWindowByBundleID[bid] == winID {
+                    primaryWindowByBundleID.removeValue(forKey: bid)
+                }
+                if !windowToBundleID.values.contains(bid) {
+                    primaryWindowByBundleID.removeValue(forKey: bid)
+                    openedBundleIDs.remove(bid)
+                    dockProxyManager.removeDockIcon(for: dockKey(for: bid))
+                }
             }
         }
 
-        // Bind primary windows first so child/secondary windows can inherit parent_window_id's bundle ID.
+        // Bind primary windows first so child/secondary windows inherit `parent_window_id`'s bundle ID.
         for item in remoteWindows where item.kind == 0 {
             bindBundleID(for: item)
         }
@@ -516,9 +826,6 @@ final class RemotePeerSession: ObservableObject, Identifiable {
             bindBundleID(for: item)
         }
 
-        // Elect one effective primary window per bundle so the bundle-level Dock icon (`dockKey(for: bid)`)
-        // and per-window Dock icons (`dockKey(for: "win-...")`) never duplicate the same window — even if an
-        // older remote Host sends all remaining windows of an app with `kind == 1`.
         let prevPrimaryByBundle = primaryWindowByBundleID
         let normalByBundle = Dictionary(grouping: remoteWindows.filter { $0.kind == 0 || $0.kind == 1 }) { item in
             windowToBundleID[item.window_id] ?? ""
@@ -529,304 +836,241 @@ final class RemotePeerSession: ObservableObject, Identifiable {
             }
         }
         for (bid, normals) in normalByBundle where !bid.isEmpty && bid != MultiWindowCaptureManager.fullDesktopBundleID {
-            if let explicitPrimary = normals.first(where: { $0.kind == 0 }) {
+            let bundleAppKey = dockKey(for: bid)
+            // Keep an already-hosted bundle primary sticky so a live window never hops between proxy processes!
+            if let sticky = normals.first(where: { windowToDockKey[$0.window_id] == bundleAppKey }) {
+                primaryWindowByBundleID[bid] = sticky.window_id
+                continue
+            }
+            let unhostedNormals = normals.filter { windowToDockKey[$0.window_id] == nil }
+            if let explicitPrimary = unhostedNormals.first(where: { $0.kind == 0 }) {
                 primaryWindowByBundleID[bid] = explicitPrimary.window_id
-            } else if let curID = primaryWindowByBundleID[bid],
-                      let curItem = normals.first(where: { $0.window_id == curID }) {
-                let curHasCustomIcon = !(curItem.icon_png_b64 ?? "").isEmpty
-                let hasStandardMainWindow = normals.contains { ($0.icon_png_b64 ?? "").isEmpty }
-                if curHasCustomIcon && hasStandardMainWindow,
-                   let promoted = pickPreferredClientPrimaryWindow(candidates: normals, bundleID: bid) {
-                    primaryWindowByBundleID[bid] = promoted.window_id
-                }
-            } else if let elected = pickPreferredClientPrimaryWindow(candidates: normals, bundleID: bid) {
+            } else if let elected = pickPreferredClientPrimaryWindow(candidates: unhostedNormals, bundleID: bid) {
                 primaryWindowByBundleID[bid] = elected.window_id
             }
         }
 
-        for item in remoteWindows {
+        // First pass: normal windows (`kind == 0 || kind == 1` and full desktop)
+        var newlyAnnouncedNormalIDs: [UInt32] = []
+        for item in remoteWindows where item.kind != 2 {
             let prevItem = knownWindows[item.window_id]
+            let wasPreviouslyKnown = prevItem != nil
             knownWindows[item.window_id] = item
+
+            guard !locallyClosedWindows.contains(item.window_id) else { continue }
+
             let dockTitle = displayWindowTitle(item.title)
             let bid = windowToBundleID[item.window_id]
-            let isNormal = item.kind == 0 || item.kind == 1
-            let isEffectivePrimary: Bool
-            if let bid, bid != MultiWindowCaptureManager.fullDesktopBundleID, isNormal {
-                isEffectivePrimary = primaryWindowByBundleID[bid] == item.window_id
-            } else {
-                isEffectivePrimary = item.kind == 0
+
+            if item.window_id == MultiWindowCaptureManager.fullDesktopWindowID {
+                let desktopBid = MultiWindowCaptureManager.fullDesktopBundleID
+                let key = dockKey(for: desktopBid)
+                let icon = compositedIcons[desktopBid] ?? resolveCompositedIcon(for: item)
+                openedBundleIDs.insert(desktopBid)
+                dockProxyManager.ensureDockIcon(for: key, title: dockTitle, compositedIcon: icon)
+                if windowToDockKey[item.window_id] == nil {
+                    nextCascadeSlot += 1
+                }
+                bindWindow(item.window_id, to: key)
+                sendTopologySpec(for: item, to: key)
+                flushEarlyVideoIfAny(for: item.window_id, to: key)
+                continue
             }
 
-            if isEffectivePrimary {
-                // Ensure no secondary `win-<id>` Dock proxy coexists with the bundle-level Dock icon.
-                onRemoveDockIcon?(dockKey(for: "win-\(item.window_id)"))
-                if let bid, bid != MultiWindowCaptureManager.fullDesktopBundleID {
-                    let key = dockKey(for: bid)
-                    let prevPrimaryID = prevPrimaryByBundle[bid]
-                    openedBundleIDs.insert(bid)
-                    if let b64 = item.icon_png_b64, !b64.isEmpty {
-                        let icon = resolveCompositedIcon(for: item)
-                        onEnsureDockIcon?(key, dockTitle, icon)
-                        if b64 != prevItem?.icon_png_b64 || prevPrimaryID != item.window_id {
-                            onUpdateDockIcon?(key, icon)
-                        }
-                        // Helper/Mini-Program running as the sole primary window: keep its Dock title synced too.
-                        if !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            onUpdateDockTitle?(key, dockTitle)
-                        }
-                    } else if bid.localizedCaseInsensitiveContains("AppEx") {
-                        let icon = resolveCompositedIcon(for: item)
-                        onEnsureDockIcon?(key, dockTitle, icon)
-                        if !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            onUpdateDockTitle?(key, dockTitle)
-                        }
-                    } else {
-                        let appSummary = remoteApps.first(where: { $0.bundle_id == bid })
-                        let canonicalTitle = (appSummary?.name.isEmpty == false) ? appSummary!.name : dockTitle
-                        let canonicalIcon = compositedIcons[bid] ?? resolveCompositedIcon(for: item)
-                        onEnsureDockIcon?(key, canonicalTitle, canonicalIcon)
-                        if !(prevItem?.icon_png_b64 ?? "").isEmpty || (prevPrimaryID != nil && prevPrimaryID != item.window_id) {
-                            onUpdateDockIcon?(key, canonicalIcon)
-                        }
+            let targetKey: String
+            if let stickyKey = windowToDockKey[item.window_id] {
+                targetKey = stickyKey
+            } else if let bid, primaryWindowByBundleID[bid] == item.window_id {
+                targetKey = dockKey(for: bid)
+            } else {
+                targetKey = dockKey(for: "win-\(item.window_id)")
+            }
+
+            if let bid, targetKey == dockKey(for: bid) {
+                dockProxyManager.removeDockIcon(for: dockKey(for: "win-\(item.window_id)"))
+                let prevPrimaryID = prevPrimaryByBundle[bid]
+                openedBundleIDs.insert(bid)
+                if let b64 = item.icon_png_b64, !b64.isEmpty {
+                    let icon = resolveCompositedIcon(for: item)
+                    dockProxyManager.ensureDockIcon(for: targetKey, title: dockTitle, compositedIcon: icon)
+                    if b64 != prevItem?.icon_png_b64 || prevPrimaryID != item.window_id {
+                        dockProxyManager.updateIcon(icon, for: targetKey)
+                    }
+                    if !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        dockProxyManager.updateTitle(dockTitle, for: targetKey)
+                    }
+                } else if bid.localizedCaseInsensitiveContains("AppEx") {
+                    let icon = resolveCompositedIcon(for: item)
+                    dockProxyManager.ensureDockIcon(for: targetKey, title: dockTitle, compositedIcon: icon)
+                    if !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        dockProxyManager.updateTitle(dockTitle, for: targetKey)
+                    }
+                } else {
+                    let appSummary = remoteApps.first(where: { $0.bundle_id == bid })
+                    let canonicalTitle = (appSummary?.name.isEmpty == false) ? appSummary!.name : dockTitle
+                    let canonicalIcon = compositedIcons[bid] ?? resolveCompositedIcon(for: item)
+                    dockProxyManager.ensureDockIcon(for: targetKey, title: canonicalTitle, compositedIcon: canonicalIcon)
+                    if !(prevItem?.icon_png_b64 ?? "").isEmpty || (prevPrimaryID != nil && prevPrimaryID != item.window_id) {
+                        dockProxyManager.updateIcon(canonicalIcon, for: targetKey)
                     }
                 }
-            } else if item.kind == 1 {
+            } else {
                 let icon = resolveCompositedIcon(for: item)
-                let key = dockKey(for: "win-\(item.window_id)")
-                onEnsureDockIcon?(key, dockTitle, icon)
+                dockProxyManager.ensureDockIcon(for: targetKey, title: dockTitle, compositedIcon: icon)
                 if let b64 = item.icon_png_b64, !b64.isEmpty, b64 != prevItem?.icon_png_b64 {
-                    onUpdateDockIcon?(key, icon)
+                    dockProxyManager.updateIcon(icon, for: targetKey)
                 }
                 if prevItem != nil && item.title != prevItem?.title && !item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    onUpdateDockTitle?(key, dockTitle)
+                    dockProxyManager.updateTitle(dockTitle, for: targetKey)
                 }
             }
-        }
-        for item in remoteWindows {
-            if let ctrl = proxyWindows[item.window_id] {
-                applyTopologyToProxyWindow(item, controller: ctrl)
-            } else if (item.kind == 0 || item.kind == 1), !locallyClosedWindows.contains(item.window_id) {
-                // Proactively request an IDR keyframe for newly announced normal windows (e.g. WeChat Image Viewer
-                // showing a static photo or newly spawned browser window) if no video packet materializes promptly.
-                let pendingID = item.window_id
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(160))
-                    guard let self, self.phase.isConnected,
-                          self.knownWindows[pendingID] != nil,
-                          !self.locallyClosedWindows.contains(pendingID),
-                          self.proxyWindows[pendingID] == nil else { return }
-                    self.bridge.requestKeyframe(windowID: pendingID)
-                    try? await Task.sleep(for: .milliseconds(420))
-                    guard self.phase.isConnected,
-                          self.knownWindows[pendingID] != nil,
-                          !self.locallyClosedWindows.contains(pendingID),
-                          self.proxyWindows[pendingID] == nil else { return }
-                    self.bridge.requestKeyframe(windowID: pendingID)
-                }
+
+            if windowToDockKey[item.window_id] == nil {
+                nextCascadeSlot += 1
+            }
+            bindWindow(item.window_id, to: targetKey)
+            sendTopologySpec(for: item, to: targetKey)
+            flushEarlyVideoIfAny(for: item.window_id, to: targetKey)
+
+            if !wasPreviouslyKnown {
+                newlyAnnouncedNormalIDs.append(item.window_id)
             }
         }
-        for (winID, ctrl) in proxyWindows where !activeIDs.contains(winID) {
-            proxyWindows.removeValue(forKey: winID)
-            fastVideoRouter.unregister(windowID: winID)
-            onRemoveDockIcon?(dockKey(for: "win-\(winID)"))
-            if let bid = windowToBundleID.removeValue(forKey: winID) {
+
+        // Second pass: floating popovers (`kind == 2`) route into the EXACT same proxy process as their parent window!
+        for item in remoteWindows where item.kind == 2 {
+            knownWindows[item.window_id] = item
+            guard !locallyClosedWindows.contains(item.window_id) else { continue }
+
+            let parentKey: String? = {
+                if item.parent_window_id != 0, let pk = windowToDockKey[item.parent_window_id] {
+                    return pk
+                }
+                if let bid = windowToBundleID[item.window_id] {
+                    let bundleKey = dockKey(for: bid)
+                    if windowToDockKey.values.contains(bundleKey) {
+                        return bundleKey
+                    }
+                    if let anyWinForBid = windowToBundleID.first(where: { $0.value == bid && windowToDockKey[$0.key] != nil })?.key {
+                        return windowToDockKey[anyWinForBid]
+                    }
+                }
+                return windowToDockKey.values.first
+            }()
+
+            if let targetKey = parentKey {
+                bindWindow(item.window_id, to: targetKey)
+                sendTopologySpec(for: item, to: targetKey)
+                flushEarlyVideoIfAny(for: item.window_id, to: targetKey)
+            }
+        }
+
+        // Proactively request IDR keyframes for newly announced normal windows (e.g. static photo viewer) if needed.
+        for pendingID in newlyAnnouncedNormalIDs {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(160))
+                guard let self, self.phase.isConnected,
+                      self.knownWindows[pendingID] != nil,
+                      !self.locallyClosedWindows.contains(pendingID),
+                      !self.dockProxyManager.ipcServer.hasSeenVideo(sessionID: self.id, windowID: pendingID) else { return }
+                self.bridge.requestKeyframe(windowID: pendingID)
+                try? await Task.sleep(for: .milliseconds(420))
+                guard self.phase.isConnected,
+                      self.knownWindows[pendingID] != nil,
+                      !self.locallyClosedWindows.contains(pendingID),
+                      !self.dockProxyManager.ipcServer.hasSeenVideo(sessionID: self.id, windowID: pendingID) else { return }
+                self.bridge.requestKeyframe(windowID: pendingID)
+            }
+        }
+
+        // Clean up any bundle-level Dock icon whose primary window closed while only a sticky secondary `win-<id>` remained
+        // (unless the user just clicked `openApp` within the last 3.5 seconds and Host is still launching it).
+        let now = CFAbsoluteTimeGetCurrent()
+        for bid in Array(openedBundleIDs) {
+            let bundleKey = dockKey(for: bid)
+            let hasBoundWindow = windowToDockKey.values.contains(bundleKey)
+            let recentlyOpened = (now - (lastOpenedAtByBundleID[bid] ?? 0)) < 3.5
+            if !hasBoundWindow && !recentlyOpened {
+                dockProxyManager.removeDockIcon(for: bundleKey)
                 if !windowToBundleID.values.contains(bid) {
-                    primaryWindowByBundleID.removeValue(forKey: bid)
                     openedBundleIDs.remove(bid)
-                    onRemoveDockIcon?(dockKey(for: bid))
                 }
             }
-            ctrl.closeProgrammatically()
         }
+
         if remoteWindows.isEmpty {
-            for bid in openedBundleIDs {
-                onRemoveDockIcon?(dockKey(for: bid))
+            for bid in Array(openedBundleIDs) where (now - (lastOpenedAtByBundleID[bid] ?? 0)) >= 3.5 {
+                dockProxyManager.removeDockIcon(for: dockKey(for: bid))
+                openedBundleIDs.remove(bid)
             }
             primaryWindowByBundleID.removeAll()
-            openedBundleIDs.removeAll()
         }
-        openWindowCount = proxyWindows.count
+
+        recomputeOpenWindowCount()
     }
 
-    private func ensureProxyWindow(for windowID: UInt32) -> ProxyWindowController {
-        if let existing = proxyWindows[windowID] {
-            return existing
+    private func flushEarlyVideoIfAny(for windowID: UInt32, to appKey: String) {
+        earlyFallbackTasks.removeValue(forKey: windowID)?.cancel()
+        guard let queued = earlyUnroutedVideo.removeValue(forKey: windowID), !queued.isEmpty else {
+            return
         }
-        let info = knownWindows[windowID]
-        let hostOffset = CGFloat((sessionIndex % 5) * 48)
-        let winOffset = CGFloat(proxyWindows.count * 32)
-        var initialOrigin = NSPoint(x: 180 + hostOffset + winOffset, y: 220 - winOffset)
-
-        if let info, info.parent_window_id != 0,
-           let parentWin = proxyWindows[info.parent_window_id]?.window {
-            let parentTopY = parentWin.frame.maxY
-            let x = parentWin.frame.minX + CGFloat(info.rel_x)
-            let y = parentTopY - CGFloat(info.rel_y) - CGFloat(info.height)
-            initialOrigin = NSPoint(x: x, y: y)
-        }
-
-        let title = displayWindowTitle(info?.title ?? "")
-        let controller = ProxyWindowController(
-            bridge: bridge,
-            renderer: fastVideoRouter.renderer(for: windowID),
-            title: title,
-            origin: initialOrigin,
-            onDebugLog: { [weak self] msg in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.onStatusLog?("[\(self.alias)] \(msg)")
-                }
-            }
-        )
-        controller.setDebugHUDVisible(showDebugHUD)
-        controller.setAudioMuted(isAudioMuted)
-        controller.onToggleAudioMute = { [weak self] in
-            guard let self else { return }
-            self.isAudioMuted.toggle()
-        }
-        controller.onWindowMovedByUser = { [weak self] in
-            self?.refreshFloatingPopoversPlacement()
-        }
-        controller.onBeforePasteShortcut = { [weak self] in
-            self?.onBeforePasteShortcut?()
-        }
-        controller.onWindowClosedByUser = { [weak self] closedID in
-            guard let self else { return }
-            self.locallyClosedWindows.insert(closedID)
-            self.proxyWindows.removeValue(forKey: closedID)
-            self.fastVideoRouter.suppress(windowID: closedID)
-            self.onRemoveDockIcon?(self.dockKey(for: "win-\(closedID)"))
-
-            let childIDs = self.knownWindows.values
-                .filter { $0.parent_window_id == closedID }
-                .map(\.window_id)
-            for childID in childIDs {
-                self.locallyClosedWindows.insert(childID)
-                self.fastVideoRouter.suppress(windowID: childID)
-                self.windowToBundleID.removeValue(forKey: childID)
-                self.onRemoveDockIcon?(self.dockKey(for: "win-\(childID)"))
-                if let childCtrl = self.proxyWindows.removeValue(forKey: childID) {
-                    childCtrl.closeProgrammatically()
-                }
-            }
-
-            self.bridge.stopRemoteSession(windowID: closedID)
-            if let bid = self.windowToBundleID.removeValue(forKey: closedID) {
-                if self.primaryWindowByBundleID[bid] == closedID {
-                    self.primaryWindowByBundleID.removeValue(forKey: bid)
-                }
-                if !self.windowToBundleID.values.contains(bid) {
-                    self.primaryWindowByBundleID.removeValue(forKey: bid)
-                    self.openedBundleIDs.remove(bid)
-                    self.onRemoveDockIcon?(self.dockKey(for: bid))
-                }
-            }
-            if closedID == MultiWindowCaptureManager.fullDesktopWindowID {
-                self.openedBundleIDs.remove(MultiWindowCaptureManager.fullDesktopBundleID)
-                self.onRemoveDockIcon?(self.dockKey(for: MultiWindowCaptureManager.fullDesktopBundleID))
-            }
-            self.openWindowCount = self.proxyWindows.count
-        }
-        proxyWindows[windowID] = controller
-        openWindowCount = proxyWindows.count
-        if let info {
-            applyTopologyToProxyWindow(info, controller: controller)
-        }
-        return controller
-    }
-
-    private func applyTopologyToProxyWindow(_ item: WindowTopologyItem, controller: ProxyWindowController) {
-        controller.updateWindowTitle(displayWindowTitle(item.title))
-        let isFloatingPopover = item.kind == 2
-        let myArea = item.width * item.height
-        let isOverlayPreview = isFloatingPopover && knownWindows.values.contains(where: { other in
-            other.window_id != item.window_id &&
-            other.kind == 2 &&
-            other.parent_window_id == item.parent_window_id &&
-            (other.width * other.height) > myArea + 100
-        })
-        controller.configureFloatingPopover(isFloating: isFloatingPopover, isOverlayPreview: isOverlayPreview)
-        if isFloatingPopover, item.parent_window_id != 0,
-           let parentCtrl = proxyWindows[item.parent_window_id],
-           let parentWin = parentCtrl.window {
-            let parentRemote = parentCtrl.remoteLogicalSize
-            let scaleX = parentRemote.width > 10 ? (parentWin.frame.width / parentRemote.width) : 1.0
-            let scaleY = parentRemote.height > 10 ? (parentWin.frame.height / parentRemote.height) : 1.0
-            controller.updatePopoverPlacement(
-                parentFrame: parentWin.frame,
-                relX: CGFloat(item.rel_x) * scaleX,
-                relY: CGFloat(item.rel_y) * scaleY,
-                fallbackSize: CGSize(width: CGFloat(item.width), height: CGFloat(item.height))
-            )
-        }
-    }
-
-    private func refreshFloatingPopoversPlacement() {
-        for (winID, ctrl) in proxyWindows {
-            if let item = knownWindows[winID], item.kind == 2 {
-                applyTopologyToProxyWindow(item, controller: ctrl)
-            }
+        for pkt in queued {
+            dockProxyManager.ipcServer.sendVideoPacket(pkt, to: appKey, sessionID: id)
         }
     }
 
     func focusWindows(subKey: String) {
-        NSApp.activate(ignoringOtherApps: true)
         if subKey.hasPrefix("win-"),
-           let winID = UInt32(subKey.dropFirst(4)),
-           let ctrl = proxyWindows[winID] {
-            ctrl.window?.makeKeyAndOrderFront(nil)
+           let winID = UInt32(subKey.dropFirst(4)) {
+            let key = windowToDockKey[winID] ?? dockKey(for: subKey)
+            dockProxyManager.activateAndFocus(appKey: key, windowID: winID)
             return
         }
-        if let primaryID = primaryWindowByBundleID[subKey],
-           let primaryCtrl = proxyWindows[primaryID] {
-            primaryCtrl.window?.makeKeyAndOrderFront(nil)
+
+        let bundleKey = dockKey(for: subKey)
+        if windowToDockKey.values.contains(bundleKey) {
+            dockProxyManager.activateAndFocus(appKey: bundleKey, windowID: primaryWindowByBundleID[subKey])
             return
         }
-        var matched = false
-        for (winID, ctrl) in proxyWindows {
-            let winTitle = knownWindows[winID]?.title ?? ""
-            let appName = remoteApps.first(where: { $0.bundle_id == subKey })?.name ?? ""
-            if windowToBundleID[winID] == subKey || (!appName.isEmpty && winTitle.hasPrefix(appName)) {
-                windowToBundleID[winID] = subKey
-                ctrl.window?.makeKeyAndOrderFront(nil)
-                matched = true
+
+        // Fallback: focus any secondary window belonging to this bundle ID
+        for (winID, bid) in windowToBundleID where bid == subKey && !locallyClosedWindows.contains(winID) {
+            if let key = windowToDockKey[winID] {
+                dockProxyManager.activateAndFocus(appKey: key, windowID: winID)
+                return
             }
         }
-        if !matched {
-            for ctrl in proxyWindows.values {
-                ctrl.window?.makeKeyAndOrderFront(nil)
-            }
+
+        if let app = remoteApps.first(where: { $0.bundle_id == subKey }) {
+            openApp(app)
         }
     }
 
     func closeWindows(subKey: String) {
         if subKey.hasPrefix("win-"),
            let winID = UInt32(subKey.dropFirst(4)) {
-            onRemoveDockIcon?(dockKey(for: subKey))
+            dockProxyManager.removeDockIcon(for: dockKey(for: subKey))
             locallyClosedWindows.insert(winID)
-            fastVideoRouter.suppress(windowID: winID)
-            if let ctrl = proxyWindows.removeValue(forKey: winID) {
-                bridge.sendKey(windowID: winID, keyCode: 13, isDown: true, isRepeat: false, modifiers: 8 | 256)
-                bridge.sendKey(windowID: winID, keyCode: 13, isDown: false, isRepeat: false, modifiers: 8 | 256)
-                ctrl.closeProgrammatically()
-            }
-            openWindowCount = proxyWindows.count
+            unbindWindow(winID, sendCloseToChild: true)
+            bridge.sendKey(windowID: winID, keyCode: 13, isDown: true, isRepeat: false, modifiers: 8 | 256)
+            bridge.sendKey(windowID: winID, keyCode: 13, isDown: false, isRepeat: false, modifiers: 8 | 256)
+            recomputeOpenWindowCount()
             return
         }
+
         openedBundleIDs.remove(subKey)
         primaryWindowByBundleID.removeValue(forKey: subKey)
+        dockProxyManager.removeDockIcon(for: dockKey(for: subKey))
         let appName = remoteApps.first(where: { $0.bundle_id == subKey })?.name ?? ""
-        for (winID, ctrl) in proxyWindows {
+        for (winID, _) in Array(windowToDockKey) {
             let winTitle = knownWindows[winID]?.title ?? ""
             if windowToBundleID[winID] == subKey || (!appName.isEmpty && winTitle.hasPrefix(appName)) {
-                proxyWindows.removeValue(forKey: winID)
-                fastVideoRouter.unregister(windowID: winID)
+                unbindWindow(winID, sendCloseToChild: true)
                 windowToBundleID.removeValue(forKey: winID)
-                onRemoveDockIcon?(dockKey(for: "win-\(winID)"))
+                dockProxyManager.removeDockIcon(for: dockKey(for: "win-\(winID)"))
                 bridge.stopRemoteSession(windowID: winID)
-                ctrl.closeProgrammatically()
             }
         }
-        openWindowCount = proxyWindows.count
+        recomputeOpenWindowCount()
     }
 }

@@ -600,12 +600,26 @@ final class AppState: ObservableObject {
             }
         }
 
-        // Route Dock proxy click / close to the exact RemotePeerSession (`"<sessionID>::<subKey>"`)
+        // Route Dock proxy click / close / IPC events to the exact RemotePeerSession (`"<sessionID>::<subKey>"`)
         dockProxyManager.onFocusAppRequested = { [weak self] dockKey in
             self?.handleDockOrNotificationFocus(compositeKey: dockKey)
         }
         dockProxyManager.onCloseAppRequested = { [weak self] dockKey in
             self?.handleDockClose(compositeKey: dockKey)
+        }
+        dockProxyManager.onProxyConnected = { [weak self] dockKey in
+            guard let self else { return }
+            let parts = dockKey.components(separatedBy: "::")
+            if let sid = parts.first, let sess = self.sessions[sid] {
+                sess.handleProxyConnected(appKey: dockKey)
+            }
+        }
+        dockProxyManager.onProxyControlMessage = { [weak self] dockKey, msg in
+            guard let self else { return }
+            let parts = dockKey.components(separatedBy: "::")
+            if let sid = parts.first, let sess = self.sessions[sid] {
+                sess.handleProxyControlMessage(appKey: dockKey, msg: msg)
+            }
         }
     }
 
@@ -754,6 +768,7 @@ final class AppState: ObservableObject {
             alias: device.alias,
             target: device.target,
             port: device.port,
+            dockProxyManager: dockProxyManager,
             wanConfig: currentWanConfigModel()
         )
         sess.showDebugHUD = showDebugHUD
@@ -806,21 +821,9 @@ final class AppState: ObservableObject {
                 icon: icon
             )
         }
-        sess.onEnsureDockIcon = { [weak self] key, title, icon in
-            self?.dockProxyManager.ensureDockIcon(for: key, title: title, compositedIcon: icon)
-        }
-        sess.onUpdateDockIcon = { [weak self] key, icon in
-            self?.dockProxyManager.updateIcon(icon, for: key)
-        }
-        sess.onUpdateDockTitle = { [weak self] key, title in
-            self?.dockProxyManager.updateTitle(title, for: key)
-        }
         sess.onUpdateDockBadge = { [weak self] key, badge in
             guard let self, self.notificationSyncEnabled else { return }
             self.dockProxyManager.updateBadge(badge, for: key)
-        }
-        sess.onRemoveDockIcon = { [weak self] key in
-            self?.dockProxyManager.removeDockIcon(for: key)
         }
 
         sessions[device.id] = sess
@@ -1510,7 +1513,19 @@ final class MainPanelCoordinator {
         if wasRemoteWindowFocusRecentlyRequested() || isUserClickingRemoteProxyWindow() {
             return
         }
-        showMainPanel()
+        // Respect macOS native Cmd+Tab window restoration: if any OpenUU window (remote proxy
+        // or main panel) is already visible, let macOS surface the most recently used one.
+        // Clicking the OpenUU Dock icon still explicitly opens/surfaces the main panel via
+        // `applicationShouldHandleReopen`.
+        let hasVisibleWindow = NSApp.windows.contains { win in
+            win.isVisible && !win.isMiniaturized && (
+                (win is RemoteProxyNSWindow) ||
+                win.identifier == Self.mainPanelWindowIdentifier
+            )
+        }
+        if !hasVisibleWindow {
+            showMainPanel()
+        }
     }
 
     func showMainPanel() {

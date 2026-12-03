@@ -167,11 +167,20 @@ final class DragOutTransferCoordinator {
     private var records: [String: TransferRecord] = [:]
     private var orderedHUDIDs: [String] = []
     private var promiseDelegates: [String: DragOutPromiseDelegate] = [:]
+    var onCancelIncomingBlob: ((String) -> Void)?
     private lazy var hudController = DragTransferHUDController { [weak self] blobID in
         self?.cancelTransfer(blobID: blobID)
     }
 
     private init() {}
+
+    private func invokeCancelIncomingBlob(_ blobID: String) {
+        if let custom = onCancelIncomingBlob {
+            custom(blobID)
+        } else {
+            OpenUUBridge.cancelIncomingBlob(blobID: blobID)
+        }
+    }
 
     // MARK: - Incoming Stream Lifecycle (called from RemotePeerSession)
 
@@ -379,7 +388,7 @@ final class DragOutTransferCoordinator {
         guard let rec = records[blobID], !rec.isClaimedByDragOut else { return }
         if rec.phase == .transferring {
             // Abort large in-flight stream so an internal click/drag never wastes bandwidth.
-            OpenUUBridge.cancelIncomingBlob(blobID: blobID)
+            invokeCancelIncomingBlob(blobID)
         } else if let url = rec.inboxCompletedURL {
             try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
         }
@@ -460,7 +469,7 @@ final class DragOutTransferCoordinator {
     }
 
     func cancelTransfer(blobID: String) {
-        OpenUUBridge.cancelIncomingBlob(blobID: blobID)
+        invokeCancelIncomingBlob(blobID)
         promiseDelegates[blobID]?.setCancelledOrFailed()
         guard var rec = records[blobID] else { return }
         rec.hudRevealTask?.cancel()

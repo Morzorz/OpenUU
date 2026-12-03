@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 
 extension Notification.Name {
@@ -8,8 +9,10 @@ extension Notification.Name {
     static let openuuUpdateIcon = Notification.Name("ren.onekb.openuu.dock.updateIcon")
 }
 
-/// Manages per-remote-app / per-remote-window Dock proxy processes so each opened remote window gets its own
-/// native icon AND original window title in the macOS Dock (via lightweight symlink `.app` wrappers in Caches).
+/// Manages per-remote-app / per-remote-window macOS `.app` proxy processes (`OpenUUProxy`).
+/// Each remote app runs as its own native `.regular` macOS application process that directly hosts its own
+/// `RemoteProxyNSWindow`(s), giving every remote app (e.g. `微信`, `飞书`) genuine first-class macOS behavior in
+/// `Cmd+Tab` (true MRU ordering!), the Dock, Mission Control, Stage Manager, and the Menu Bar.
 @MainActor
 final class DockProxyManager {
     private struct ProxyEntry {
@@ -20,7 +23,9 @@ final class DockProxyManager {
         let generation: UInt64
     }
 
+    let ipcServer = DockProxyIPCServer()
     private var entries: [String: ProxyEntry] = [:]
+    private var activeWindowsByAppKey: [String: Set<UInt32>] = [:]
     private var latestBadges: [String: String] = [:]
     private var latestIcons: [String: NSImage] = [:]
     private var pendingTitleTasks: [String: Task<Void, Never>] = [:]
@@ -29,6 +34,8 @@ final class DockProxyManager {
 
     var onFocusAppRequested: ((String) -> Void)?
     var onCloseAppRequested: ((String) -> Void)?
+    var onProxyConnected: ((String) -> Void)?
+    var onProxyControlMessage: ((String, ProxyToParentControl) -> Void)?
 
     init() {
         let caches = FileManager.default.homeDirectoryForCurrentUser
@@ -37,6 +44,39 @@ final class DockProxyManager {
         // Clean up any stale wrapper bundles left behind by previous app runs
         try? FileManager.default.removeItem(at: caches)
         try? FileManager.default.createDirectory(at: caches, withIntermediateDirectories: true)
+
+        ipcServer.onChildConnected = { [weak self] appKey, _ in
+            Task { @MainActor [weak self] in
+                self?.onProxyConnected?(appKey)
+            }
+        }
+
+        ipcServer.onControlMessage = { [weak self] appKey, msg in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch msg.kind {
+                case .reopenRequested:
+                    self.onFocusAppRequested?(appKey)
+                case .openMainPanel:
+                    MainPanelCoordinator.shared.showMainPanel()
+                case .willTerminate:
+                    let gen = msg.generation
+                    if let gen, let current = self.entries[appKey], current.generation != gen {
+                        return
+                    }
+                    guard let removed = self.entries.removeValue(forKey: appKey) else {
+                        return
+                    }
+                    self.activeWindowsByAppKey.removeValue(forKey: appKey)
+                    self.ipcServer.removeAppChannel(for: appKey)
+                    try? FileManager.default.removeItem(at: removed.slotDir)
+                    self.pendingTitleTasks.removeValue(forKey: appKey)?.cancel()
+                    self.onCloseAppRequested?(appKey)
+                default:
+                    self.onProxyControlMessage?(appKey, msg)
+                }
+            }
+        }
 
         let dnc = DistributedNotificationCenter.default()
         dnc.addObserver(forName: .openuuFocusApp, object: nil, queue: .main) { [weak self] note in
@@ -50,20 +90,23 @@ final class DockProxyManager {
             let gen = (note.userInfo?["generation"] as? NSNumber)?.uint64Value
             Task { @MainActor in
                 guard let self else { return }
-                // Ignore termination notices from older proxy generations replaced during a live title update.
                 if let gen, let current = self.entries[key], current.generation != gen {
                     return
                 }
-                if let removed = self.entries.removeValue(forKey: key) {
-                    try? FileManager.default.removeItem(at: removed.slotDir)
+                guard let removed = self.entries.removeValue(forKey: key) else {
+                    return
                 }
+                self.activeWindowsByAppKey.removeValue(forKey: key)
+                self.ipcServer.removeAppChannel(for: key)
+                try? FileManager.default.removeItem(at: removed.slotDir)
                 self.pendingTitleTasks.removeValue(forKey: key)?.cancel()
                 self.onCloseAppRequested?(key)
             }
         }
     }
 
-    func ensureDockIcon(for appKey: String, title: String, compositedIcon: NSImage) {
+    @discardableResult
+    func ensureDockIcon(for appKey: String, title: String, compositedIcon: NSImage) -> Bool {
         let cleanTitle = Self.sanitizedDockTitle(title)
         latestIcons[appKey] = compositedIcon
 
@@ -71,19 +114,43 @@ final class DockProxyManager {
             if existing.title != cleanTitle {
                 updateTitle(cleanTitle, for: appKey)
             }
-            return
+            return true
         }
 
-        launchProxy(for: appKey, title: cleanTitle, icon: compositedIcon)
+        return launchProxy(for: appKey, title: cleanTitle, icon: compositedIcon)
+    }
+
+    func noteWindowBound(windowID: UInt32, to appKey: String) {
+        activeWindowsByAppKey[appKey, default: []].insert(windowID)
+    }
+
+    func noteWindowUnbound(windowID: UInt32, from appKey: String) {
+        activeWindowsByAppKey[appKey]?.remove(windowID)
+    }
+
+    /// Cooperatively transfers macOS foreground activation from `OpenUU` to the target remote app's proxy process
+    /// and instructs it to surface its window(s).
+    func activateAndFocus(appKey: String, windowID: UInt32? = nil) {
+        let pid = entries[appKey]?.process.processIdentifier ?? ipcServer.childPID(for: appKey) ?? 0
+        if pid > 0, let runningApp = NSRunningApplication(processIdentifier: pid) {
+            if #available(macOS 14.0, *) {
+                NSApp.yieldActivation(to: runningApp)
+                _ = runningApp.activate(options: [.activateAllWindows])
+            } else {
+                _ = runningApp.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+            }
+        }
+        ipcServer.sendControl(
+            ParentToProxyControl(kind: .focusWindows, windowID: windowID),
+            to: appKey
+        )
     }
 
     func updateBadge(_ badgeText: String, for appKey: String) {
         latestBadges[appKey] = badgeText
-        DistributedNotificationCenter.default().postNotificationName(
-            .openuuUpdateBadge,
-            object: appKey,
-            userInfo: ["badge": badgeText],
-            deliverImmediately: true
+        ipcServer.sendControl(
+            ParentToProxyControl(kind: .updateBadge, stringValue: badgeText),
+            to: appKey
         )
     }
 
@@ -101,11 +168,9 @@ final class DockProxyManager {
         existing.iconPath = newIconURL.path
         entries[appKey] = existing
 
-        DistributedNotificationCenter.default().postNotificationName(
-            .openuuUpdateIcon,
-            object: appKey,
-            userInfo: ["iconPath": newIconURL.path],
-            deliverImmediately: true
+        ipcServer.sendControl(
+            ParentToProxyControl(kind: .updateIcon, stringValue: newIconURL.path),
+            to: appKey
         )
 
         if oldIconPath != newIconURL.path {
@@ -116,21 +181,25 @@ final class DockProxyManager {
         }
     }
 
-    /// Seamlessly updates the Dock icon's hover title by swapping to a freshly named lightweight `.app` wrapper
-    /// while preserving the latest composited icon and unread badge.
+    /// Updates the Dock wrapper bundle's display name if no live window is hosted inside it yet.
+    /// Once a proxy process owns active `RemoteProxyNSWindow` windows, window titles update seamlessly via IPC
+    /// (`windowTopologyItem`) without ever restarting the live window-hosting process.
     func updateTitle(_ newTitle: String, for appKey: String) {
         let cleanTitle = Self.sanitizedDockTitle(newTitle)
         guard let existing = entries[appKey], existing.process.isRunning else { return }
         guard existing.title != cleanTitle else { return }
+        if !(activeWindowsByAppKey[appKey]?.isEmpty ?? true) {
+            return
+        }
 
         pendingTitleTasks[appKey]?.cancel()
         pendingTitleTasks[appKey] = Task { @MainActor [weak self] in
-            // Short debounce so rapid window title transitions during app/Mini-Program loading swap only once.
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled, let self else { return }
             self.pendingTitleTasks.removeValue(forKey: appKey)
             guard let oldEntry = self.entries[appKey], oldEntry.process.isRunning else { return }
             guard oldEntry.title != cleanTitle else { return }
+            guard self.activeWindowsByAppKey[appKey]?.isEmpty ?? true else { return }
 
             let icon = self.latestIcons[appKey]
                 ?? NSImage(contentsOfFile: oldEntry.iconPath)
@@ -149,14 +218,16 @@ final class DockProxyManager {
     func removeDockIcon(for appKey: String) {
         pendingTitleTasks.removeValue(forKey: appKey)?.cancel()
         latestIcons.removeValue(forKey: appKey)
+        activeWindowsByAppKey.removeValue(forKey: appKey)
         if let entry = entries.removeValue(forKey: appKey) {
+            ipcServer.sendControl(ParentToProxyControl(kind: .terminate), to: appKey)
+            ipcServer.removeAppChannel(for: appKey)
             if entry.process.isRunning {
-                if NSApp.windows.contains(where: { ($0 is RemoteProxyNSWindow) && $0.isVisible }) {
-                    MainPanelCoordinator.shared.markRemoteWindowFocusRequested()
-                }
                 entry.process.terminate()
             }
             try? FileManager.default.removeItem(at: entry.slotDir)
+        } else {
+            ipcServer.removeAppChannel(for: appKey)
         }
     }
 
@@ -165,7 +236,9 @@ final class DockProxyManager {
             task.cancel()
         }
         pendingTitleTasks.removeAll()
-        for entry in entries.values {
+        activeWindowsByAppKey.removeAll()
+        for (appKey, entry) in entries {
+            ipcServer.sendControl(ParentToProxyControl(kind: .terminate), to: appKey)
             if entry.process.isRunning {
                 entry.process.terminate()
             }
@@ -173,6 +246,7 @@ final class DockProxyManager {
         entries.removeAll()
         latestBadges.removeAll()
         latestIcons.removeAll()
+        ipcServer.stop()
         try? FileManager.default.removeItem(at: cacheRoot)
     }
 
@@ -226,13 +300,18 @@ final class DockProxyManager {
             "--parent-pid", "\(ProcessInfo.processInfo.processIdentifier)",
             "--badge", latestBadges[appKey] ?? "",
             "--generation", "\(gen)",
+            "--ipc-socket", ipcServer.socketPath,
         ]
         proc.terminationHandler = { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
                 if let current = self.entries[appKey], current.generation == gen {
                     self.entries.removeValue(forKey: appKey)
+                    self.activeWindowsByAppKey.removeValue(forKey: appKey)
+                    self.ipcServer.removeAppChannel(for: appKey)
                     try? FileManager.default.removeItem(at: slotDir)
+                    // If the user force-quit or terminated the proxy app externally, stop Host streaming too.
+                    self.onCloseAppRequested?(appKey)
                 }
             }
         }
@@ -322,7 +401,8 @@ final class DockProxyManager {
     }
 }
 
-/// Lightweight AppKit entry point executed when OpenUU is launched with `--dock-proxy`.
+// MARK: - Child App Entry Point (`--dock-proxy`) Hosting Native Coherence Windows
+
 @MainActor
 final class DockProxyRunner: NSObject, NSApplicationDelegate {
     private let appKey: String
@@ -331,16 +411,38 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
     private let parentPID: pid_t
     private let initialBadge: String
     private let generation: UInt64
+    private let ipcClient: DockProxyIPCClient
+    private let inputSink: IPCProxyInputSink
+    private let fastVideoRouter = FastVideoRouter()
+
+    private var proxyWindows: [UInt32: ProxyWindowController] = [:]
+    private var knownWindows: [UInt32: ParentToProxyWindowSpec] = [:]
+    private var locallyClosedWindows: Set<UInt32> = []
+    private var showDebugHUD = false
+    private var isAudioMuted = false
+    private var isTerminatingProgrammatically = false
     private var parentWatchTimer: Timer?
     private var hasLaunched = false
 
-    init(appKey: String, title: String, iconPath: String, parentPID: pid_t, initialBadge: String, generation: UInt64) {
+    init(
+        appKey: String,
+        title: String,
+        iconPath: String,
+        parentPID: pid_t,
+        initialBadge: String,
+        generation: UInt64,
+        socketPath: String
+    ) {
         self.appKey = appKey
         self.title = title
         self.iconPath = iconPath
         self.parentPID = parentPID
         self.initialBadge = initialBadge
         self.generation = generation
+        let client = DockProxyIPCClient(socketPath: socketPath, appKey: appKey, generation: generation)
+        self.ipcClient = client
+        self.inputSink = IPCProxyInputSink(client: client)
+        super.init()
     }
 
     static func runIfRequested() -> Bool {
@@ -358,6 +460,7 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
         let parentPID = pid_t(argValue("--parent-pid") ?? "0") ?? 0
         let initialBadge = argValue("--badge") ?? ""
         let generation = UInt64(argValue("--generation") ?? "0") ?? 0
+        let socketPath = argValue("--ipc-socket") ?? ""
 
         let app = NSApplication.shared
         let runner = DockProxyRunner(
@@ -366,7 +469,8 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
             iconPath: iconPath,
             parentPID: parentPID,
             initialBadge: initialBadge,
-            generation: generation
+            generation: generation,
+            socketPath: socketPath
         )
         app.delegate = runner
         app.setActivationPolicy(.regular)
@@ -378,6 +482,8 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        setupMainMenu()
+
         if let img = NSImage(contentsOfFile: iconPath) {
             NSApp.applicationIconImage = img
         }
@@ -387,37 +493,54 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
         }
         hasLaunched = true
 
-        DistributedNotificationCenter.default().addObserver(
-            forName: .openuuUpdateBadge,
-            object: appKey,
-            queue: .main
-        ) { note in
-            let badge = (note.userInfo?["badge"] as? String) ?? ""
-            Task { @MainActor in
-                NSApp.dockTile.badgeLabel = badge.isEmpty ? nil : badge
-                NSApp.dockTile.display()
-            }
+        DragOutTransferCoordinator.shared.onCancelIncomingBlob = { [weak self] blobID in
+            self?.ipcClient.sendControl(
+                ProxyToParentControl(kind: .cancelIncomingBlob, blobID: blobID)
+            )
         }
-        DistributedNotificationCenter.default().addObserver(
-            forName: .openuuUpdateIcon,
-            object: appKey,
-            queue: .main
-        ) { note in
-            let path = (note.userInfo?["iconPath"] as? String) ?? ""
-            Task { @MainActor in
-                if let img = NSImage(contentsOfFile: path) {
-                    NSApp.applicationIconImage = img
-                    NSApp.dockTile.display()
+
+        let router = fastVideoRouter
+        ipcClient.onVideoPacket = { [weak self] packet in
+            let needsWindowSync = router.routeAndEnqueue(packet)
+            if needsWindowSync {
+                let winID = packet.windowID
+                let w = packet.width
+                let h = packet.height
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if self.locallyClosedWindows.contains(winID) {
+                        return
+                    }
+                    let ctrl = self.ensureProxyWindow(for: winID)
+                    ctrl.syncRemoteFrameSize(windowID: winID, width: w, height: h)
+                    router.markWindowSynced(windowID: winID, width: w, height: h)
                 }
             }
         }
+
+        ipcClient.onControlMessage = { [weak self] msg in
+            Task { @MainActor [weak self] in
+                self?.handleParentControl(msg)
+            }
+        }
+
+        ipcClient.onDisconnected = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isTerminatingProgrammatically = true
+                NSApp.terminate(nil)
+            }
+        }
+
+        ipcClient.start()
 
         // Auto-exit if parent OpenUU process terminates
         if parentPID > 0 {
             parentWatchTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
                 guard let self else { return }
                 if kill(self.parentPID, 0) != 0 {
-                    Task { @MainActor in
+                    Task { @MainActor [weak self] in
+                        self?.isTerminatingProgrammatically = true
                         NSApp.terminate(nil)
                     }
                 }
@@ -425,34 +548,411 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func setupMainMenu() {
+        let mainMenu = NSMenu()
+
+        // Application Menu (`微信` / remote app name)
+        let appMenuItem = NSMenuItem()
+        mainMenu.addItem(appMenuItem)
+        let appMenu = NSMenu(title: title)
+
+        let openMainItem = NSMenuItem(
+            title: "打开 OpenUU 主面板",
+            action: #selector(handleOpenMainPanel),
+            keyEquivalent: "0"
+        )
+        openMainItem.keyEquivalentModifierMask = [.command]
+        openMainItem.target = self
+        appMenu.addItem(openMainItem)
+
+        appMenu.addItem(NSMenuItem.separator())
+
+        let hideItem = NSMenuItem(
+            title: "隐藏 \(title)",
+            action: #selector(NSApplication.hide(_:)),
+            keyEquivalent: "h"
+        )
+        appMenu.addItem(hideItem)
+
+        let hideOthersItem = NSMenuItem(
+            title: "隐藏其他",
+            action: #selector(NSApplication.hideOtherApplications(_:)),
+            keyEquivalent: "h"
+        )
+        hideOthersItem.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(hideOthersItem)
+
+        let showAllItem = NSMenuItem(
+            title: "全部显示",
+            action: #selector(NSApplication.unhideAllApplications(_:)),
+            keyEquivalent: ""
+        )
+        appMenu.addItem(showAllItem)
+
+        appMenu.addItem(NSMenuItem.separator())
+
+        let quitItem = NSMenuItem(
+            title: "退出远程 \(title)",
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
+        appMenu.addItem(quitItem)
+        appMenuItem.submenu = appMenu
+
+        // Window Menu (intentionally omits `⌘W` so `ProxyInteractiveView` forwards `⌘W` to remote window!)
+        let windowMenuItem = NSMenuItem()
+        mainMenu.addItem(windowMenuItem)
+        let windowMenu = NSMenu(title: "窗口")
+
+        let minimizeItem = NSMenuItem(
+            title: "最小化",
+            action: #selector(NSWindow.performMiniaturize(_:)),
+            keyEquivalent: "m"
+        )
+        windowMenu.addItem(minimizeItem)
+
+        let zoomItem = NSMenuItem(
+            title: "缩放",
+            action: #selector(NSWindow.performZoom(_:)),
+            keyEquivalent: ""
+        )
+        windowMenu.addItem(zoomItem)
+        windowMenuItem.submenu = windowMenu
+
+        NSApp.mainMenu = mainMenu
+        NSApp.windowsMenu = windowMenu
+    }
+
+    @objc private func handleOpenMainPanel() {
+        if #available(macOS 14.0, *), parentPID > 0,
+           let parentApp = NSRunningApplication(processIdentifier: parentPID) {
+            NSApp.yieldActivation(to: parentApp)
+        }
+        ipcClient.sendControl(ProxyToParentControl(kind: .openMainPanel))
+    }
+
+    // MARK: - Parent -> Child Control Dispatch
+
+    private func handleParentControl(_ msg: ParentToProxyControl) {
+        switch msg.kind {
+        case .syncInitialState:
+            if let hud = msg.boolValue {
+                showDebugHUD = hud
+                for ctrl in proxyWindows.values {
+                    ctrl.setDebugHUDVisible(hud)
+                }
+            }
+            if let muted = msg.secondBoolValue {
+                isAudioMuted = muted
+                for ctrl in proxyWindows.values {
+                    ctrl.setAudioMuted(muted)
+                }
+            }
+            if let wan = msg.thirdBoolValue {
+                fastVideoRouter.setWanJitterMode(wan)
+            }
+            if msg.stringValue == "clear_suppressed" {
+                locallyClosedWindows.removeAll()
+                fastVideoRouter.unsuppressAll()
+            }
+
+        case .windowTopologyItem:
+            guard let spec = msg.windowSpec else { return }
+            knownWindows[spec.windowID] = spec
+            if let ctrl = proxyWindows[spec.windowID] {
+                applyWindowSpec(spec, to: ctrl)
+            }
+
+        case .closeWindow:
+            guard let winID = msg.windowID else { return }
+            knownWindows.removeValue(forKey: winID)
+            locallyClosedWindows.remove(winID)
+            fastVideoRouter.unregister(windowID: winID)
+            if let ctrl = proxyWindows.removeValue(forKey: winID) {
+                ctrl.closeProgrammatically()
+            }
+
+        case .focusWindows:
+            locallyClosedWindows.removeAll()
+            fastVideoRouter.unsuppressAll()
+            focusHostedWindows(preferredWindowID: msg.windowID)
+
+        case .cursorUpdate:
+            if let kind = msg.cursorKind {
+                for ctrl in proxyWindows.values {
+                    ctrl.applyCursor(kind: kind)
+                }
+            }
+
+        case .setDebugHUD:
+            if let visible = msg.boolValue {
+                showDebugHUD = visible
+                for ctrl in proxyWindows.values {
+                    ctrl.setDebugHUDVisible(visible)
+                }
+            }
+
+        case .setAudioMuted:
+            if let muted = msg.boolValue {
+                isAudioMuted = muted
+                for ctrl in proxyWindows.values {
+                    ctrl.setAudioMuted(muted)
+                }
+            }
+
+        case .setWanJitterMode:
+            if let wan = msg.boolValue {
+                fastVideoRouter.setWanJitterMode(wan)
+            }
+
+        case .updateBadge:
+            let badge = msg.stringValue ?? ""
+            NSApp.dockTile.badgeLabel = badge.isEmpty ? nil : badge
+            NSApp.dockTile.display()
+
+        case .updateIcon:
+            if let path = msg.stringValue, let img = NSImage(contentsOfFile: path) {
+                NSApp.applicationIconImage = img
+                NSApp.dockTile.display()
+            }
+
+        case .dragOutStarted:
+            guard let blobID = msg.blobID else { return }
+            let desc = DragOutTransferCoordinator.shared.registerTransferStarted(
+                blobID: blobID,
+                filename: msg.filename ?? "file.bin",
+                totalBytes: msg.totalBytes ?? 0
+            )
+            for ctrl in proxyWindows.values {
+                if ctrl.deliverDragOutItems([desc]) {
+                    break
+                }
+            }
+
+        case .dragOutProgress:
+            guard let blobID = msg.blobID else { return }
+            DragOutTransferCoordinator.shared.updateTransferProgress(
+                blobID: blobID,
+                filename: msg.filename ?? "file.bin",
+                receivedBytes: msg.receivedBytes ?? 0,
+                totalBytes: msg.totalBytes ?? 0
+            )
+
+        case .dragOutCompleted:
+            guard let path = msg.filePath, !path.isEmpty else { return }
+            let url = URL(fileURLWithPath: path)
+            let effectiveID = (msg.blobID?.isEmpty == false) ? msg.blobID! : UUID().uuidString
+            let total = msg.totalBytes ?? 0
+            let wasClaimed = DragOutTransferCoordinator.shared.markTransferCompleted(
+                blobID: effectiveID,
+                inboxURL: url,
+                totalBytes: total
+            )
+            if !wasClaimed {
+                let desc = DragOutItemDescriptor(
+                    blobID: effectiveID,
+                    filename: url.lastPathComponent,
+                    totalBytes: total
+                )
+                var handedOff = false
+                for ctrl in proxyWindows.values {
+                    if ctrl.deliverDragOutItems([desc]) {
+                        handedOff = true
+                        break
+                    }
+                }
+                if !handedOff {
+                    DragOutTransferCoordinator.shared.abandonUnclaimedDragOut(blobID: effectiveID)
+                }
+            }
+
+        case .dragOutFailed:
+            if let blobID = msg.blobID {
+                DragOutTransferCoordinator.shared.markTransferFailed(blobID: blobID)
+            }
+
+        case .terminate:
+            isTerminatingProgrammatically = true
+            for (_, ctrl) in proxyWindows {
+                ctrl.closeProgrammatically()
+            }
+            proxyWindows.removeAll()
+            fastVideoRouter.clear()
+            ipcClient.stop()
+            NSApp.terminate(nil)
+        }
+    }
+
+    // MARK: - Hosted Window Management
+
+    private func ensureProxyWindow(for windowID: UInt32) -> ProxyWindowController {
+        if let existing = proxyWindows[windowID] {
+            return existing
+        }
+
+        let spec = knownWindows[windowID]
+        var initialOrigin = NSPoint(
+            x: CGFloat(spec?.suggestedOriginX ?? 220),
+            y: CGFloat(spec?.suggestedOriginY ?? 200)
+        )
+        if let spec, spec.parentWindowID != 0,
+           let parentWin = proxyWindows[spec.parentWindowID]?.window {
+            let parentTopY = parentWin.frame.maxY
+            let x = parentWin.frame.minX + CGFloat(spec.relX)
+            let y = parentTopY - CGFloat(spec.relY) - CGFloat(spec.height)
+            initialOrigin = NSPoint(x: x, y: y)
+        }
+
+        let winTitle = (spec?.title.isEmpty == false) ? spec!.title : title
+        let controller = ProxyWindowController(
+            bridge: inputSink,
+            renderer: fastVideoRouter.renderer(for: windowID),
+            title: winTitle,
+            origin: initialOrigin,
+            onDebugLog: { [weak self] logMsg in
+                self?.ipcClient.sendControl(
+                    ProxyToParentControl(kind: .debugLog, text: logMsg)
+                )
+            }
+        )
+        controller.setDebugHUDVisible(showDebugHUD)
+        controller.setAudioMuted(isAudioMuted)
+        controller.onToggleAudioMute = { [weak self] in
+            self?.ipcClient.sendControl(ProxyToParentControl(kind: .toggleAudioMute))
+        }
+        controller.onBeforePasteShortcut = { [weak self] in
+            self?.ipcClient.sendControl(ProxyToParentControl(kind: .beforePasteShortcut))
+        }
+        controller.onWindowMovedByUser = { [weak self] in
+            self?.refreshFloatingPopoversPlacement()
+        }
+        controller.onWindowClosedByUser = { [weak self] closedID in
+            guard let self else { return }
+            self.locallyClosedWindows.insert(closedID)
+            self.proxyWindows.removeValue(forKey: closedID)
+            self.fastVideoRouter.suppress(windowID: closedID)
+
+            // Close any floating child popovers anchored to this window locally as well.
+            let childIDs = self.knownWindows.values
+                .filter { $0.parentWindowID == closedID }
+                .map(\.windowID)
+            for childID in childIDs {
+                self.locallyClosedWindows.insert(childID)
+                self.fastVideoRouter.suppress(windowID: childID)
+                if let childCtrl = self.proxyWindows.removeValue(forKey: childID) {
+                    childCtrl.closeProgrammatically()
+                }
+            }
+
+            self.ipcClient.sendControl(
+                ProxyToParentControl(kind: .windowClosedByUser, windowID: closedID)
+            )
+        }
+
+        proxyWindows[windowID] = controller
+        if let spec {
+            applyWindowSpec(spec, to: controller)
+        }
+        return controller
+    }
+
+    private func applyWindowSpec(_ spec: ParentToProxyWindowSpec, to controller: ProxyWindowController) {
+        if !spec.title.isEmpty {
+            controller.updateWindowTitle(spec.title)
+        }
+        let isFloatingPopover = spec.kind == 2
+        controller.configureFloatingPopover(
+            isFloating: isFloatingPopover,
+            isOverlayPreview: spec.isOverlayPreview
+        )
+        if isFloatingPopover, spec.parentWindowID != 0,
+           let parentCtrl = proxyWindows[spec.parentWindowID],
+           let parentWin = parentCtrl.window {
+            let parentRemote = parentCtrl.remoteLogicalSize
+            let scaleX = parentRemote.width > 10 ? (parentWin.frame.width / parentRemote.width) : 1.0
+            let scaleY = parentRemote.height > 10 ? (parentWin.frame.height / parentRemote.height) : 1.0
+            controller.updatePopoverPlacement(
+                parentFrame: parentWin.frame,
+                relX: CGFloat(spec.relX) * scaleX,
+                relY: CGFloat(spec.relY) * scaleY,
+                fallbackSize: CGSize(width: CGFloat(spec.width), height: CGFloat(spec.height))
+            )
+        }
+    }
+
+    private func refreshFloatingPopoversPlacement() {
+        for (winID, ctrl) in proxyWindows {
+            if let spec = knownWindows[winID], spec.kind == 2 {
+                applyWindowSpec(spec, to: ctrl)
+            }
+        }
+    }
+
+    private func focusHostedWindows(preferredWindowID: UInt32?) {
+        NSApp.activate(ignoringOtherApps: true)
+        if let winID = preferredWindowID, let ctrl = proxyWindows[winID], let win = ctrl.window {
+            if win.isMiniaturized {
+                win.deminiaturize(nil)
+            }
+            win.makeKeyAndOrderFront(nil)
+            return
+        }
+        let normalControllers = proxyWindows.values.filter { !$0.isFloatingPopover }
+        if !normalControllers.isEmpty {
+            for ctrl in normalControllers {
+                if let win = ctrl.window {
+                    if win.isMiniaturized {
+                        win.deminiaturize(nil)
+                    }
+                    win.makeKeyAndOrderFront(nil)
+                }
+            }
+        }
+    }
+
+    // MARK: - NSApplicationDelegate Lifecycle
+
     func applicationDidBecomeActive(_ notification: Notification) {
         guard hasLaunched else { return }
-        DistributedNotificationCenter.default().postNotificationName(
-            .openuuFocusApp,
-            object: appKey,
-            userInfo: nil,
-            deliverImmediately: true
-        )
+        let normals = proxyWindows.values.filter { !$0.isFloatingPopover }
+        if normals.isEmpty {
+            ipcClient.sendControl(ProxyToParentControl(kind: .reopenRequested))
+            return
+        }
+        // If all windows of this remote app were minimized into the Dock, restore the first one on Cmd+Tab.
+        let hasVisible = normals.contains { ($0.window?.isVisible == true) && ($0.window?.isMiniaturized == false) }
+        if !hasVisible, let firstWin = normals.first?.window {
+            if firstWin.isMiniaturized {
+                firstWin.deminiaturize(nil)
+            }
+            firstWin.makeKeyAndOrderFront(nil)
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        DistributedNotificationCenter.default().postNotificationName(
-            .openuuFocusApp,
-            object: appKey,
-            userInfo: nil,
-            deliverImmediately: true
-        )
+        let normals = proxyWindows.values.filter { !$0.isFloatingPopover }
+        if normals.isEmpty {
+            ipcClient.sendControl(ProxyToParentControl(kind: .reopenRequested))
+            return false
+        }
+        focusHostedWindows(preferredWindowID: nil)
         return false
     }
 
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        guard !isTerminatingProgrammatically else {
+            ipcClient.stop()
+            return
+        }
         if parentPID > 0, kill(parentPID, 0) == 0 {
-            DistributedNotificationCenter.default().postNotificationName(
-                .openuuCloseApp,
-                object: appKey,
-                userInfo: ["generation": NSNumber(value: generation)],
-                deliverImmediately: true
+            ipcClient.sendControlSynchronously(
+                ProxyToParentControl(kind: .willTerminate, appKey: appKey, generation: generation)
             )
         }
+        ipcClient.stop()
     }
 }
