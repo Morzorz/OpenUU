@@ -128,12 +128,38 @@ final class DockProxyManager {
         activeWindowsByAppKey[appKey]?.remove(windowID)
     }
 
-    /// Cooperatively transfers macOS foreground activation from `OpenUU` to the target remote app's proxy process
+    func isOpenUUOrProxyFrontmost(forSessionPrefix prefix: String? = nil) -> Bool {
+        if NSApp.isActive {
+            return true
+        }
+        guard let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier, frontPID > 0 else {
+            return false
+        }
+        for (key, entry) in entries where entry.process.isRunning && entry.process.processIdentifier == frontPID {
+            if let prefix {
+                if key.hasPrefix(prefix) { return true }
+            } else {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Cooperatively transfers macOS foreground activation from `OpenUU` (or whichever sibling `OpenUUProxy` process
+    /// currently holds foreground focus, such as `微信.app` when opening an image/link child window) to `appKey`
     /// and instructs it to surface its window(s).
     func activateAndFocus(appKey: String, windowID: UInt32? = nil) {
         let pid = entries[appKey]?.process.processIdentifier ?? ipcServer.childPID(for: appKey) ?? 0
         if pid > 0, let runningApp = NSRunningApplication(processIdentifier: pid) {
             if #available(macOS 14.0, *) {
+                if let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                   frontPID > 0, frontPID != pid,
+                   let frontKey = entries.first(where: { $0.value.process.isRunning && $0.value.process.processIdentifier == frontPID })?.key {
+                    ipcServer.sendControl(
+                        ParentToProxyControl(kind: .yieldActivation, targetPID: pid),
+                        to: frontKey
+                    )
+                }
                 NSApp.yieldActivation(to: runningApp)
                 _ = runningApp.activate(options: [.activateAllWindows])
             } else {
@@ -769,6 +795,13 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
         case .dragOutFailed:
             if let blobID = msg.blobID {
                 DragOutTransferCoordinator.shared.markTransferFailed(blobID: blobID)
+            }
+
+        case .yieldActivation:
+            if #available(macOS 14.0, *), let targetPID = msg.targetPID, targetPID > 0,
+               let targetApp = NSRunningApplication(processIdentifier: targetPID) {
+                NSApp.yieldActivation(to: targetApp)
+                _ = targetApp.activate(options: [.activateAllWindows])
             }
 
         case .terminate:

@@ -30,7 +30,16 @@ final class MultiWindowCaptureManager {
         var seenBehindActiveWindow: Bool
         var lastFrame: CGRect
         var lastTitle: String
+        var lastMemoryUsage: Int
         let suppressedAtInteractionSeq: UInt64
+    }
+
+    private struct MinimizedWindowState {
+        let bundleID: String
+        var lastFrame: CGRect
+        var lastTitle: String
+        var lastMemoryUsage: Int
+        let minimizedAtInteractionSeq: UInt64
     }
 
     private struct WindowIconState {
@@ -44,6 +53,7 @@ final class MultiWindowCaptureManager {
     private var sharedBundleIDs: Set<String> = []
     private var primaryWindowByBundle: [String: UInt32] = [:]
     private var suppressedWindows: [UInt32: SuppressedWindowState] = [:]
+    private var minimizedWindows: [UInt32: MinimizedWindowState] = [:]
     private var engines: [UInt32: ScreenCaptureEngine] = [:]
     private var isSharingFullDesktop = false
     private var fullDesktopSize = CGSize(width: 1920, height: 1080)
@@ -54,6 +64,7 @@ final class MultiWindowCaptureManager {
     private var lastCGWindowSignature: [Int] = []
     private var knownOpenAXWindowIDs: Set<UInt32> = []
     private var knownStandardAXWindowIDs: Set<UInt32> = []
+    private var knownOffSpaceCGWindowIDs: Set<UInt32> = []
     private var interactionSeq: UInt64 = 0
     private var pollTask: Task<Void, Never>?
     private var interactionSyncTask: Task<Void, Never>?
@@ -137,7 +148,8 @@ final class MultiWindowCaptureManager {
             return
         }
         isRelocationPaused = false
-        suppressedWindows = suppressedWindows.filter { $0.value.bundleID != bundleID }
+        suppressedWindows = suppressedWindows.filter { !$0.value.bundleID.isEmpty && $0.value.bundleID != bundleID }
+        minimizedWindows = minimizedWindows.filter { $0.value.bundleID != bundleID }
         sharedBundleIDs.insert(bundleID)
         // Ensure the shared app is unhidden and foreground-active on the Host so macOS WindowServer / App Nap
         // never throttles its video playback compositor or backing-store frame updates while behind other windows.
@@ -146,6 +158,22 @@ final class MultiWindowCaptureManager {
                 app.unhide()
             }
             AXWindowLookup.activateProcess(app.processIdentifier)
+            // Restore any minimized windows of this app (and its helper processes, such as a minimized WeChat
+            // singleton Image Viewer stuck in the Host Dock) so they have an active backing store & can surface.
+            if AXIsProcessTrusted() {
+                let pidMap = resolveSharedPIDToBundleMap()
+                var unminimizedAny = false
+                for (candidatePID, mappedBid) in pidMap where mappedBid == bundleID {
+                    for axWin in AXWindowLookup.allWindows(pid: candidatePID) where AXWindowLookup.isMinimized(axWin) {
+                        AXWindowLookup.unminimize(axWin)
+                        AXWindowLookup.raise(axWin)
+                        unminimizedAny = true
+                    }
+                }
+                if unminimizedAny {
+                    try? await Task.sleep(for: .milliseconds(160))
+                }
+            }
             // If the app has no on-screen normal window (e.g. its main window was closed with ⌘W), send a
             // "reopen" via NSWorkspace so apps like WeChat bring their main window back.
             let pid = app.processIdentifier
@@ -238,13 +266,23 @@ final class MultiWindowCaptureManager {
 
     /// Returns `true` if `win` is a genuine primary/secondary application window rather than a transient menu/emoji popover.
     /// Includes pinned Always-on-Top windows at `0 < windowLayer <= 25` (e.g. WeChat 4.0's pinned Image Viewer or Browser
-    /// running at `kCGFloatingWindowLevel == 3` or `kCGModalPanelWindowLevel == 8`) when verified as an AX standard/dialog window.
-    private func isNormalAppWindow(_ win: SCWindow, standardAXIDs: Set<UInt32>? = nil) -> Bool {
+    /// running at `kCGFloatingWindowLevel == 3` or `kCGModalPanelWindowLevel == 8`) when verified as an AX standard/dialog
+    /// window, an off-Space Managed Space window, or a large (`>= 520x480`) frameless preview window.
+    private func isNormalAppWindow(
+        _ win: SCWindow,
+        standardAXIDs: Set<UInt32>? = nil,
+        offSpaceIDs: Set<UInt32>? = nil
+    ) -> Bool {
         guard win.frame.width >= 140, win.frame.height >= 120 else { return false }
         if win.windowLayer == 0 { return true }
         if win.windowLayer > 0 && win.windowLayer <= 25 {
             let axSet = standardAXIDs ?? knownStandardAXWindowIDs
-            return axSet.contains(win.windowID)
+            if axSet.contains(win.windowID) { return true }
+            let cgsSet = offSpaceIDs ?? knownOffSpaceCGWindowIDs
+            if cgsSet.contains(win.windowID) { return true }
+            if win.frame.width >= 520 && win.frame.height >= 480 {
+                return true
+            }
         }
         return false
     }
@@ -305,11 +343,13 @@ final class MultiWindowCaptureManager {
         let pidMapSnapshot = resolveSharedPIDToBundleMap()
         let stoppedWin = lastAppWindows.first(where: { $0.windowID == windowID })
         let stoppedBundle = stoppedWin.flatMap { resolvedSharedBundleID(for: $0, pidToSharedBundle: pidMapSnapshot) } ?? ""
+        let stoppedMem = ((CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]])?.first?[kCGWindowMemoryUsage as String] as? NSNumber)?.intValue ?? 0
         suppressedWindows[windowID] = SuppressedWindowState(
             bundleID: stoppedBundle,
             seenBehindActiveWindow: false,
             lastFrame: stoppedWin?.frame ?? .zero,
             lastTitle: stoppedWin?.title ?? "",
+            lastMemoryUsage: stoppedMem,
             suppressedAtInteractionSeq: interactionSeq
         )
         if let engine = engines.removeValue(forKey: windowID) {
@@ -379,8 +419,10 @@ final class MultiWindowCaptureManager {
             pollTask?.cancel()
             pollTask = nil
             lastAppWindows.removeAll()
+            minimizedWindows.removeAll()
             knownOpenAXWindowIDs.removeAll()
             knownStandardAXWindowIDs.removeAll()
+            knownOffSpaceCGWindowIDs.removeAll()
             // Keep the Full Remote Desktop entry alive if it is still being shared.
             publishTopology(from: [], force: false)
             virtualDisplayManager?.destroyVirtualDisplay()
@@ -445,8 +487,10 @@ final class MultiWindowCaptureManager {
         sharedBundleIDs.removeAll()
         primaryWindowByBundle.removeAll()
         suppressedWindows.removeAll()
+        minimizedWindows.removeAll()
         knownOpenAXWindowIDs.removeAll()
         knownStandardAXWindowIDs.removeAll()
+        knownOffSpaceCGWindowIDs.removeAll()
         isSharingFullDesktop = false
         windowIconStates.removeAll()
         lastTopology = []
@@ -638,26 +682,217 @@ final class MultiWindowCaptureManager {
         return fullMap
     }
 
+    private struct CGAllSpacesWindowCandidate {
+        let windowID: UInt32
+        let pid: pid_t
+        let bundleID: String
+        let frame: CGRect
+        let isFullScreenSpaceOnly: Bool
+    }
+
+    private struct CGAllSpacesSnapshot {
+        let nonZeroAlphaAllIDs: Set<UInt32>
+        let memoryUsageByID: [UInt32: Int]
+        let offSpaceOpenIDs: Set<UInt32>
+        let offSpaceCandidates: [CGAllSpacesWindowCandidate]
+        let offScreenActiveSpaceCandidates: [CGAllSpacesWindowCandidate]
+        let signature: [Int]
+    }
+
+    private func snapshotSharedCGAllSpacesWindows(
+        pidToSharedBundle: [pid_t: String],
+        visibleOnScreenIDs: Set<UInt32>
+    ) -> CGAllSpacesSnapshot {
+        guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return CGAllSpacesSnapshot(
+                nonZeroAlphaAllIDs: [],
+                memoryUsageByID: [:],
+                offSpaceOpenIDs: [],
+                offSpaceCandidates: [],
+                offScreenActiveSpaceCandidates: [],
+                signature: []
+            )
+        }
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        let spaceSnap = CGSWindowSpaceInspector.currentSpaceSnapshot()
+        var hiddenCache: [pid_t: Bool] = [:]
+        var nonZeroAlphaAllIDs: Set<UInt32> = []
+        var memoryUsageByID: [UInt32: Int] = [:]
+        var offSpaceOpenIDs: Set<UInt32> = []
+        var offSpaceCandidates: [CGAllSpacesWindowCandidate] = []
+        var offScreenActiveSpaceCandidates: [CGAllSpacesWindowCandidate] = []
+        var sig: [Int] = []
+
+        nonZeroAlphaAllIDs.reserveCapacity(list.count)
+        for info in list {
+            let wid = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value ?? 0
+            guard wid != 0 else { continue }
+            let rawPID = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value ?? 0
+            if rawPID <= 1 || rawPID == myPID { continue }
+            let pid = pid_t(rawPID)
+            let mem = (info[kCGWindowMemoryUsage as String] as? NSNumber)?.intValue ?? 0
+            if pidToSharedBundle[pid] != nil, mem > 0 {
+                memoryUsageByID[wid] = mem
+            }
+            if let alpha = (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, alpha <= 0.01 {
+                continue
+            }
+            nonZeroAlphaAllIDs.insert(wid)
+
+            guard let bid = pidToSharedBundle[pid] else { continue }
+            if visibleOnScreenIDs.contains(wid) { continue }
+
+            let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue ?? -1
+            guard layer >= 0 && layer <= 25 else { continue }
+            guard let dict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: dict),
+                  rect.width >= 140, rect.height >= 120 else {
+                continue
+            }
+
+            let isHidden: Bool
+            if let cached = hiddenCache[pid] {
+                isHidden = cached
+            } else {
+                let q = NSRunningApplication(processIdentifier: pid)?.isHidden ?? false
+                hiddenCache[pid] = q
+                isHidden = q
+            }
+            if isHidden { continue }
+
+            guard let spaceSnap else { continue }
+            let spaces = CGSWindowSpaceInspector.spaceIDs(for: wid, connectionID: spaceSnap.connectionID)
+            guard !spaces.isEmpty else {
+                // `spaces == []` indicates an ordered-out / closed / internal AppKit backing window — ignore!
+                continue
+            }
+
+            let winName = (info[kCGWindowName as String] as? String) ?? ""
+            if !spaces.intersection(spaceSnap.inactiveSpaceIDs).isEmpty {
+                let fsOnly = spaces.isSubset(of: spaceSnap.fullScreenSpaceIDs)
+                offSpaceOpenIDs.insert(wid)
+                offSpaceCandidates.append(CGAllSpacesWindowCandidate(
+                    windowID: wid,
+                    pid: pid,
+                    bundleID: bid,
+                    frame: rect,
+                    isFullScreenSpaceOnly: fsOnly
+                ))
+                sig.append(Int(wid))
+                sig.append(layer)
+                sig.append(Int(rect.origin.x))
+                sig.append(Int(rect.origin.y))
+                sig.append(Int(rect.size.width))
+                sig.append(Int(rect.size.height))
+                sig.append(winName.hashValue)
+                sig.append(mem / 4096)
+            } else if !spaces.intersection(spaceSnap.activeSpaceIDs).isEmpty {
+                // On an active Space yet omitted from `.optionOnScreenOnly`: either minimized in Dock or off-screen!
+                offScreenActiveSpaceCandidates.append(CGAllSpacesWindowCandidate(
+                    windowID: wid,
+                    pid: pid,
+                    bundleID: bid,
+                    frame: rect,
+                    isFullScreenSpaceOnly: false
+                ))
+                sig.append(Int(wid))
+                sig.append(Int(rect.origin.x))
+                sig.append(Int(rect.origin.y))
+                sig.append(Int(rect.size.width))
+                sig.append(Int(rect.size.height))
+                sig.append(winName.hashValue)
+                sig.append(mem / 4096)
+            }
+        }
+
+        return CGAllSpacesSnapshot(
+            nonZeroAlphaAllIDs: nonZeroAlphaAllIDs,
+            memoryUsageByID: memoryUsageByID,
+            offSpaceOpenIDs: offSpaceOpenIDs,
+            offSpaceCandidates: offSpaceCandidates,
+            offScreenActiveSpaceCandidates: offScreenActiveSpaceCandidates,
+            signature: sig
+        )
+    }
+
     /// Queries Accessibility windows (`kAXWindows` + `kAXMainWindow` + `kAXFocusedWindow`) across all shared PIDs
     /// (and their child helpers) so we can detect genuinely open, non-minimized windows EVEN when they spawn off-screen
-    /// (e.g. at stale Virtual Display coordinates), run as floating `NSPanel`s (`windowLayer == 3`), or open on an
-    /// inactive macOS Space (e.g. Desktop 1 while WeChat's main window is in Full Screen).
-    private func snapshotOpenSharedAXWindows(pidToSharedBundle: [pid_t: String]) -> (items: [OpenAXWindowItem], openIDs: Set<UInt32>, standardIDs: Set<UInt32>, signature: [Int]) {
+    /// (e.g. at stale Virtual Display coordinates), run as floating `NSPanel`s (`windowLayer == 3`), open on an
+    /// inactive macOS Space, OR get reused while minimized in the Dock (such as WeChat's singleton Image Viewer).
+    private func snapshotOpenSharedAXWindows(
+        pidToSharedBundle: [pid_t: String],
+        memoryUsageByID: [UInt32: Int]
+    ) -> (items: [OpenAXWindowItem], openIDs: Set<UInt32>, standardIDs: Set<UInt32>, unminimizedAny: Bool, signature: [Int]) {
         guard AXIsProcessTrusted(), !pidToSharedBundle.isEmpty else {
-            return ([], [], [], [])
+            return ([], [], [], false, [])
         }
         var items: [OpenAXWindowItem] = []
         var openIDs: Set<UInt32> = []
         var standardIDs: Set<UInt32> = []
+        var seenMinimizedIDs: Set<UInt32> = []
+        var unminimizedAny = false
         var sig: [Int] = []
         for pid in pidToSharedBundle.keys.sorted() {
             guard let bid = pidToSharedBundle[pid] else { continue }
             if NSRunningApplication(processIdentifier: pid)?.isHidden == true {
                 continue
             }
+            var cachedFocusedOrMain: CGWindowID?
             for axWin in AXWindowLookup.allWindows(pid: pid) {
                 if AXWindowLookup.isMinimized(axWin) {
-                    continue
+                    guard let wid = AXWindowLookup.windowID(of: axWin), wid != 0 else {
+                        continue
+                    }
+                    let curFrame = AXWindowLookup.frame(of: axWin) ?? .zero
+                    let curTitle = AXWindowLookup.title(of: axWin) ?? ""
+                    let curMem = memoryUsageByID[wid] ?? 0
+                    if var prev = minimizedWindows[wid] {
+                        let frameChanged = !prev.lastFrame.isEmpty && !curFrame.isEmpty && (
+                            abs(curFrame.width - prev.lastFrame.width) > 2 ||
+                            abs(curFrame.height - prev.lastFrame.height) > 2
+                        )
+                        let titleChanged = !curTitle.isEmpty && curTitle != prev.lastTitle
+                        let memChanged = curMem > 0 && prev.lastMemoryUsage > 0 && abs(curMem - prev.lastMemoryUsage) > 4096
+                        var becameFocusedOrMain = false
+                        if interactionSeq > prev.minimizedAtInteractionSeq {
+                            if cachedFocusedOrMain == nil {
+                                cachedFocusedOrMain = AXWindowLookup.focusedOrMainWindowID(pid: pid) ?? 0
+                            }
+                            becameFocusedOrMain = (cachedFocusedOrMain == wid)
+                        }
+                        if interactionSeq > prev.minimizedAtInteractionSeq &&
+                            (frameChanged || titleChanged || memChanged || becameFocusedOrMain) {
+                            AXWindowLookup.activateProcess(pid)
+                            AXWindowLookup.unminimize(axWin)
+                            AXWindowLookup.raise(axWin)
+                            minimizedWindows.removeValue(forKey: wid)
+                            unminimizedAny = true
+                            OpenUULogger.shared.info("CAPTURE", "unminimized re-presented singleton window win=\(wid) pid=\(pid)")
+                        } else {
+                            if curMem > 0 && prev.lastMemoryUsage == 0 {
+                                prev.lastMemoryUsage = curMem
+                                minimizedWindows[wid] = prev
+                            }
+                            seenMinimizedIDs.insert(wid)
+                            sig.append(-Int(wid))
+                            sig.append(curTitle.hashValue)
+                            sig.append(curMem / 4096)
+                            continue
+                        }
+                    } else {
+                        minimizedWindows[wid] = MinimizedWindowState(
+                            bundleID: bid,
+                            lastFrame: curFrame,
+                            lastTitle: curTitle,
+                            lastMemoryUsage: curMem,
+                            minimizedAtInteractionSeq: interactionSeq
+                        )
+                        seenMinimizedIDs.insert(wid)
+                        sig.append(-Int(wid))
+                        sig.append(curTitle.hashValue)
+                        sig.append(curMem / 4096)
+                        continue
+                    }
                 }
                 guard let wid = AXWindowLookup.windowID(of: axWin), wid != 0,
                       let frame = AXWindowLookup.frame(of: axWin),
@@ -686,48 +921,40 @@ final class MultiWindowCaptureManager {
                 }
             }
         }
-        return (items, openIDs, standardIDs, sig)
-    }
-
-    private func nonZeroAlphaWindowIDsInAllSpaces() -> Set<UInt32> {
-        guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
-            return []
-        }
-        var ids: Set<UInt32> = []
-        ids.reserveCapacity(list.count)
-        for info in list {
-            if let alpha = (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, alpha <= 0.01 {
-                continue
-            }
-            let wid = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value ?? 0
-            if wid != 0 {
-                ids.insert(wid)
-            }
-        }
-        return ids
+        minimizedWindows = minimizedWindows.filter { seenMinimizedIDs.contains($0.key) }
+        return (items, openIDs, standardIDs, unminimizedAny, sig)
     }
 
     private func syncAppWindows(forcePublish: Bool) async {
         guard !sharedBundleIDs.isEmpty else {
             audioStreamer.updateScope(isFullDesktop: isSharingFullDesktop, sharedBundleIDs: sharedBundleIDs)
+            minimizedWindows.removeAll()
             knownOpenAXWindowIDs.removeAll()
             knownStandardAXWindowIDs.removeAll()
+            knownOffSpaceCGWindowIDs.removeAll()
             publishTopology(from: [], force: false)
             return
         }
         audioStreamer.updateScope(isFullDesktop: isSharingFullDesktop, sharedBundleIDs: sharedBundleIDs)
 
         var pidToSharedBundle = resolveSharedPIDToBundleMap()
-        let axPreSnap = snapshotOpenSharedAXWindows(pidToSharedBundle: pidToSharedBundle)
+        let cgSnap = currentOnScreenWindowSnapshot()
+        let cgsPreSnap = snapshotSharedCGAllSpacesWindows(
+            pidToSharedBundle: pidToSharedBundle,
+            visibleOnScreenIDs: cgSnap.visibleIDs
+        )
+        let axPreSnap = snapshotOpenSharedAXWindows(
+            pidToSharedBundle: pidToSharedBundle,
+            memoryUsageByID: cgsPreSnap.memoryUsageByID
+        )
 
         // Fast-path check: avoid heavy XPC calls to `replayd` (`SCShareableContent.excludingDesktopWindows`)
         // during steady-state 60fps video playback when no window has opened, closed, moved, resized,
-        // or changed title (including off-screen / other-Space AX windows!), AND no helper icon retry is due.
+        // or changed title (including off-screen / other-Space AX & CGS windows!), AND no helper icon retry is due.
         let now = CFAbsoluteTimeGetCurrent()
         let hasPendingIconRefresh = windowIconStates.values.contains { $0.attempts < 4 && now >= $0.nextRetryAt }
-        let cgSnap = currentOnScreenWindowSnapshot()
-        let combinedPreSig = cgSnap.signature + [-999_999] + axPreSnap.signature
-        if !forcePublish && !hasPendingIconRefresh && !lastAppWindows.isEmpty && !cgSnap.signature.isEmpty && combinedPreSig == lastCGWindowSignature {
+        let combinedPreSig = cgSnap.signature + [-999_999] + axPreSnap.signature + [-888_888] + cgsPreSnap.signature
+        if !forcePublish && !axPreSnap.unminimizedAny && !hasPendingIconRefresh && !lastAppWindows.isEmpty && !cgSnap.signature.isEmpty && combinedPreSig == lastCGWindowSignature {
             return
         }
 
@@ -736,13 +963,27 @@ final class MultiWindowCaptureManager {
         // by WeChat / WeChatAppEx) AND surface newly spawned windows stranded on an inactive Space (e.g. Desktop 1
         // while WeChat's main window is in Full Screen on the Host).
         let activelyIsolatingOnVD = useVirtualDisplayMode && !isRelocationPaused
-        var rescuedOrSurfacedAny = false
-        if !activelyIsolatingOnVD && !axPreSnap.items.isEmpty {
+        var rescuedOrSurfacedAny = axPreSnap.unminimizedAny
+        if !activelyIsolatingOnVD && (!axPreSnap.items.isEmpty || !cgsPreSnap.offScreenActiveSpaceCandidates.isEmpty || !cgsPreSnap.offSpaceCandidates.isEmpty) {
             let physicalBounds = VirtualDisplayManager.physicalDisplayBounds(excluding: virtualDisplayManager?.displayID ?? 0)
             let mainBounds = CGDisplayBounds(CGMainDisplayID())
             var cascadeIdx = 0
 
-            for item in axPreSnap.items where suppressedWindows[item.windowID] == nil {
+            var rescueItems = axPreSnap.items
+            for cand in cgsPreSnap.offScreenActiveSpaceCandidates where !axPreSnap.openIDs.contains(cand.windowID) && minimizedWindows[cand.windowID] == nil {
+                if let el = AXWindowLookup.find(pid: cand.pid, windowID: cand.windowID, frame: cand.frame) {
+                    rescueItems.append(OpenAXWindowItem(
+                        windowID: cand.windowID,
+                        pid: cand.pid,
+                        bundleID: cand.bundleID,
+                        element: el,
+                        frame: cand.frame,
+                        isStandardWindow: AXWindowLookup.isStandardOrDialogWindow(el)
+                    ))
+                }
+            }
+
+            for item in rescueItems where suppressedWindows[item.windowID] == nil {
                 let winArea = max(1.0, item.frame.width * item.frame.height)
                 let center = CGPoint(x: item.frame.midX, y: item.frame.midY)
                 let isOnPhysical = physicalBounds.contains { disp in
@@ -799,6 +1040,18 @@ final class MultiWindowCaptureManager {
                     OpenUULogger.shared.info("CAPTURE", "surfaced cross-space window win=\(item.windowID) pid=\(item.pid)")
                 }
             }
+
+            for cand in cgsPreSnap.offSpaceCandidates where !cand.isFullScreenSpaceOnly &&
+                suppressedWindows[cand.windowID] == nil &&
+                !knownOffSpaceCGWindowIDs.contains(cand.windowID) &&
+                !axPreSnap.openIDs.contains(cand.windowID) {
+                AXWindowLookup.activateProcess(cand.pid)
+                if let el = AXWindowLookup.find(pid: cand.pid, windowID: cand.windowID, frame: cand.frame) {
+                    AXWindowLookup.raise(el)
+                }
+                rescuedOrSurfacedAny = true
+                OpenUULogger.shared.info("CAPTURE", "surfaced CGS off-space window win=\(cand.windowID) pid=\(cand.pid)")
+            }
         }
 
         if rescuedOrSurfacedAny {
@@ -806,12 +1059,18 @@ final class MultiWindowCaptureManager {
         }
 
         var postSnap = currentOnScreenWindowSnapshot()
-        let axPostSnap = rescuedOrSurfacedAny ? snapshotOpenSharedAXWindows(pidToSharedBundle: pidToSharedBundle) : axPreSnap
+        var cgsPostSnap = rescuedOrSurfacedAny
+            ? snapshotSharedCGAllSpacesWindows(pidToSharedBundle: pidToSharedBundle, visibleOnScreenIDs: postSnap.visibleIDs)
+            : cgsPreSnap
+        let axPostSnap = rescuedOrSurfacedAny
+            ? snapshotOpenSharedAXWindows(pidToSharedBundle: pidToSharedBundle, memoryUsageByID: cgsPostSnap.memoryUsageByID)
+            : axPreSnap
         knownOpenAXWindowIDs = axPostSnap.openIDs
         knownStandardAXWindowIDs = axPostSnap.standardIDs
-        let hasOffSpaceOpenWindows = axPostSnap.openIDs.contains { wid in
-            suppressedWindows[wid] == nil && !postSnap.visibleIDs.contains(wid)
-        }
+        knownOffSpaceCGWindowIDs = cgsPostSnap.offSpaceOpenIDs
+        let hasOffSpaceOpenWindows =
+            axPostSnap.openIDs.contains { wid in suppressedWindows[wid] == nil && !postSnap.visibleIDs.contains(wid) } ||
+            cgsPostSnap.offSpaceOpenIDs.contains { wid in suppressedWindows[wid] == nil && !postSnap.visibleIDs.contains(wid) }
 
         guard var content = try? await SCShareableContent.excludingDesktopWindows(
             true,
@@ -825,7 +1084,7 @@ final class MultiWindowCaptureManager {
                 pidToSharedBundle[pid] = bid
             }
         }
-        lastCGWindowSignature = postSnap.signature + [-999_999] + axPostSnap.signature
+        lastCGWindowSignature = postSnap.signature + [-999_999] + axPostSnap.signature + [-888_888] + cgsPostSnap.signature
 
         // In Virtual Display mode (Scheme C), ensure the virtual display is online with a valid mode and relocate
         // normal windows onto the virtual display — UNLESS the app's primary window could not be moved onto the
@@ -872,26 +1131,35 @@ final class MultiWindowCaptureManager {
                 ) {
                     content = refreshed
                     postSnap = currentOnScreenWindowSnapshot()
-                    let axAfterVD = snapshotOpenSharedAXWindows(pidToSharedBundle: pidToSharedBundle)
+                    cgsPostSnap = snapshotSharedCGAllSpacesWindows(
+                        pidToSharedBundle: pidToSharedBundle,
+                        visibleOnScreenIDs: postSnap.visibleIDs
+                    )
+                    let axAfterVD = snapshotOpenSharedAXWindows(
+                        pidToSharedBundle: pidToSharedBundle,
+                        memoryUsageByID: cgsPostSnap.memoryUsageByID
+                    )
                     knownOpenAXWindowIDs = axAfterVD.openIDs
                     knownStandardAXWindowIDs = axAfterVD.standardIDs
-                    lastCGWindowSignature = postSnap.signature + [-999_999] + axAfterVD.signature
+                    knownOffSpaceCGWindowIDs = cgsPostSnap.offSpaceOpenIDs
+                    lastCGWindowSignature = postSnap.signature + [-999_999] + axAfterVD.signature + [-888_888] + cgsPostSnap.signature
                 }
             }
         }
         let visibleOnScreenIDs = postSnap.visibleIDs
         let openAXWindowIDs = knownOpenAXWindowIDs
-        let nonZeroAlphaAllIDs = hasOffSpaceOpenWindows ? nonZeroAlphaWindowIDsInAllSpaces() : visibleOnScreenIDs
+        let offSpaceCGWindowIDs = knownOffSpaceCGWindowIDs
+        let nonZeroAlphaAllIDs = hasOffSpaceOpenWindows ? cgsPostSnap.nonZeroAlphaAllIDs : visibleOnScreenIDs
 
         // Include all normal windows (layer == 0 or pinned standard windows at layer <= 25) PLUS all floating
         // popovers / emoji pickers / animated sticker hover previews / context menus (layer 1..400).
-        let existingIDsOnHost = Set(content.windows.map(\.windowID)).union(openAXWindowIDs)
+        let existingIDsOnHost = Set(content.windows.map(\.windowID)).union(openAXWindowIDs).union(offSpaceCGWindowIDs)
         suppressedWindows = suppressedWindows.filter { existingIDsOnHost.contains($0.key) }
 
         if !suppressedWindows.isEmpty {
             let zOrderRank = currentNormalWindowZOrder()
             var minActiveRankByBundle: [String: Int] = [:]
-            for win in content.windows where win.windowLayer == 0 && win.frame.width >= 140 && win.frame.height >= 120 {
+            for win in content.windows where isNormalAppWindow(win) {
                 guard suppressedWindows[win.windowID] == nil,
                       let bid = resolvedSharedBundleID(for: win, pidToSharedBundle: pidToSharedBundle),
                       let rank = zOrderRank[win.windowID] else { continue }
@@ -909,6 +1177,7 @@ final class MultiWindowCaptureManager {
                 let bid = resolvedSharedBundleID(for: win, pidToSharedBundle: pidToSharedBundle) ?? state.bundleID
                 let winPID = win.owningApplication?.processID ?? 0
                 let curTitle = win.title ?? ""
+                let curMem = cgsPostSnap.memoryUsageByID[win.windowID] ?? 0
                 let frameChanged = !state.lastFrame.isEmpty && (
                     abs(win.frame.width - state.lastFrame.width) > 2 ||
                     abs(win.frame.height - state.lastFrame.height) > 2 ||
@@ -916,8 +1185,10 @@ final class MultiWindowCaptureManager {
                     abs(win.frame.origin.y - state.lastFrame.origin.y) > 2
                 )
                 let titleChanged = !curTitle.isEmpty && curTitle != state.lastTitle
+                let memChangedAfterClick = interactionSeq > state.suppressedAtInteractionSeq &&
+                    curMem > 0 && state.lastMemoryUsage > 0 && abs(curMem - state.lastMemoryUsage) > 4096
 
-                if frameChanged || titleChanged {
+                if frameChanged || titleChanged || memChangedAfterClick {
                     unsuppressedIDs.append(win.windowID)
                     continue
                 }
@@ -940,13 +1211,14 @@ final class MultiWindowCaptureManager {
                     }
                 }
 
-                if win.windowLayer == 0,
+                if isNormalAppWindow(win),
                    let myRank = zOrderRank[win.windowID],
                    let activeRank = minActiveRankByBundle[bid] {
                     if myRank > activeRank {
                         state.seenBehindActiveWindow = true
                         state.lastFrame = win.frame
                         state.lastTitle = curTitle
+                        if curMem > 0 { state.lastMemoryUsage = curMem }
                         suppressedWindows[win.windowID] = state
                     } else if state.seenBehindActiveWindow {
                         unsuppressedIDs.append(win.windowID)
@@ -964,7 +1236,7 @@ final class MultiWindowCaptureManager {
             let isNormal = isNormalAppWindow(win)
             let isOnCurrentSpace = visibleOnScreenIDs.isEmpty || visibleOnScreenIDs.contains(win.windowID)
             let isOpenOnAnotherSpace = isNormal &&
-                openAXWindowIDs.contains(win.windowID) &&
+                (openAXWindowIDs.contains(win.windowID) || offSpaceCGWindowIDs.contains(win.windowID)) &&
                 nonZeroAlphaAllIDs.contains(win.windowID)
             guard isOnCurrentSpace || isOpenOnAnotherSpace else { return false }
             guard resolvedSharedBundleID(for: win, pidToSharedBundle: pidToSharedBundle) != nil else { return false }
@@ -1268,8 +1540,8 @@ final class MultiWindowCaptureManager {
         }
         var rank: [UInt32: Int] = [:]
         for (idx, info) in list.enumerated() {
-            let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
-            guard layer == 0,
+            let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue ?? -1
+            guard layer >= 0 && layer <= 25,
                   let wid = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value else {
                 continue
             }

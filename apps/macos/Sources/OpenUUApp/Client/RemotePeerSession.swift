@@ -349,7 +349,7 @@ final class RemotePeerSession: ObservableObject, Identifiable {
         }
         if let until = pendingActivationUntilByAppKey[appKey], CFAbsoluteTimeGetCurrent() <= until {
             pendingActivationUntilByAppKey.removeValue(forKey: appKey)
-            if NSApp.isActive {
+            if dockProxyManager.isOpenUUOrProxyFrontmost(forSessionPrefix: "\(id)::") {
                 dockProxyManager.activateAndFocus(appKey: appKey)
             }
         }
@@ -934,6 +934,12 @@ final class RemotePeerSession: ObservableObject, Identifiable {
 
             if !wasPreviouslyKnown {
                 newlyAnnouncedNormalIDs.append(item.window_id)
+                if dockProxyManager.isOpenUUOrProxyFrontmost(forSessionPrefix: "\(id)::") {
+                    pendingActivationUntilByAppKey[targetKey] = CFAbsoluteTimeGetCurrent() + 2.5
+                    if dockProxyManager.ipcServer.childPID(for: targetKey) != nil {
+                        dockProxyManager.activateAndFocus(appKey: targetKey, windowID: item.window_id)
+                    }
+                }
             }
         }
 

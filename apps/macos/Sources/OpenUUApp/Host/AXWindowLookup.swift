@@ -106,7 +106,26 @@ enum AXWindowLookup {
     static func activateProcess(_ pid: pid_t) {
         let appAX = AXUIElementCreateApplication(pid)
         AXUIElementSetAttributeValue(appAX, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-        NSRunningApplication(processIdentifier: pid)?.activate()
+        if let running = NSRunningApplication(processIdentifier: pid) {
+            if #available(macOS 14.0, *) {
+                _ = running.activate(options: [.activateAllWindows])
+            } else {
+                _ = running.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+            }
+        }
+    }
+
+    static func title(of element: AXUIElement) -> String? {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXTitleAttribute as CFString, &ref) == .success,
+              let str = ref as? String else {
+            return nil
+        }
+        return str
+    }
+
+    static func unminimize(_ element: AXUIElement) {
+        AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
     }
 
     static func frame(of element: AXUIElement) -> CGRect? {
@@ -231,5 +250,103 @@ enum AXWindowLookup {
             return nil
         }
         return CGRect(dictionaryRepresentation: dict)
+    }
+}
+
+/// Queries WindowServer's Managed Spaces table so we can reliably detect genuinely open windows on inactive
+/// macOS Desktop Spaces or Full-Screen Spaces EVEN when `kAXWindowsAttribute` omits them (e.g. WeChat 4.0's
+/// singleton Qt/NSPanel Image Viewer left in Full Screen or on Desktop 2 while WeChat's main window is on Desktop 1),
+/// while strictly excluding ordered-out / pooled internal backing windows (`spaces == []`).
+enum CGSWindowSpaceInspector {
+    private typealias MainConnFn = @convention(c) () -> UInt32
+    private typealias CopyDisplaySpacesFn = @convention(c) (UInt32) -> Unmanaged<CFArray>?
+    private typealias CopySpacesForWindowsFn = @convention(c) (UInt32, Int32, CFArray) -> Unmanaged<CFArray>?
+
+    private struct Symbols {
+        let mainConn: MainConnFn
+        let copyDisplaySpaces: CopyDisplaySpacesFn
+        let copySpacesForWindows: CopySpacesForWindowsFn
+    }
+
+    private static let symbols: Symbols? = {
+        let paths = [
+            "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight",
+            "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",
+            "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices"
+        ]
+        for path in paths {
+            guard let handle = dlopen(path, RTLD_LAZY) else { continue }
+            if let s1 = dlsym(handle, "CGSMainConnectionID"),
+               let s2 = dlsym(handle, "CGSCopyManagedDisplaySpaces"),
+               let s3 = dlsym(handle, "CGSCopySpacesForWindows") {
+                return Symbols(
+                    mainConn: unsafeBitCast(s1, to: MainConnFn.self),
+                    copyDisplaySpaces: unsafeBitCast(s2, to: CopyDisplaySpacesFn.self),
+                    copySpacesForWindows: unsafeBitCast(s3, to: CopySpacesForWindowsFn.self)
+                )
+            }
+        }
+        return nil
+    }()
+
+    struct SpaceSnapshot {
+        let connectionID: UInt32
+        let activeSpaceIDs: Set<UInt64>
+        let inactiveSpaceIDs: Set<UInt64>
+        let fullScreenSpaceIDs: Set<UInt64>
+    }
+
+    static func currentSpaceSnapshot() -> SpaceSnapshot? {
+        guard let sym = symbols else { return nil }
+        let cid = sym.mainConn()
+        guard cid != 0,
+              let rawArr = sym.copyDisplaySpaces(cid)?.takeRetainedValue() as? [[String: Any]] else {
+            return nil
+        }
+        var active: Set<UInt64> = []
+        var allSpaces: Set<UInt64> = []
+        var fullScreen: Set<UInt64> = []
+        for displayDict in rawArr {
+            if let curDict = displayDict["Current Space"] as? [String: Any],
+               let curID = (curDict["ManagedSpaceID"] as? NSNumber)?.uint64Value,
+               curID != 0 {
+                active.insert(curID)
+            }
+            if let spacesList = displayDict["Spaces"] as? [[String: Any]] {
+                for sp in spacesList {
+                    if let spID = (sp["ManagedSpaceID"] as? NSNumber)?.uint64Value, spID != 0 {
+                        allSpaces.insert(spID)
+                        let spType = (sp["type"] as? NSNumber)?.intValue ?? 0
+                        if spType == 4 {
+                            fullScreen.insert(spID)
+                        }
+                    }
+                }
+            }
+        }
+        let inactive = allSpaces.subtracting(active)
+        return SpaceSnapshot(
+            connectionID: cid,
+            activeSpaceIDs: active,
+            inactiveSpaceIDs: inactive,
+            fullScreenSpaceIDs: fullScreen
+        )
+    }
+
+    static func spaceIDs(for windowID: CGWindowID, connectionID: UInt32) -> Set<UInt64> {
+        guard windowID != 0, connectionID != 0, let sym = symbols else { return [] }
+        let query = [NSNumber(value: windowID)] as CFArray
+        guard let arr = sym.copySpacesForWindows(connectionID, 0x7, query)?.takeRetainedValue() as? [NSNumber] else {
+            return []
+        }
+        var out: Set<UInt64> = []
+        out.reserveCapacity(arr.count)
+        for n in arr {
+            let v = n.uint64Value
+            if v != 0 {
+                out.insert(v)
+            }
+        }
+        return out
     }
 }

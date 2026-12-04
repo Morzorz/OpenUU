@@ -96,12 +96,14 @@ struct ParentToProxyControl: Codable, Sendable {
         case dragOutProgress
         case dragOutCompleted
         case dragOutFailed
+        case yieldActivation
         case terminate
     }
 
     let kind: Kind
     var windowSpec: ParentToProxyWindowSpec? = nil
     var windowID: UInt32? = nil
+    var targetPID: Int32? = nil
     var cursorKind: String? = nil
     var boolValue: Bool? = nil
     var stringValue: String? = nil

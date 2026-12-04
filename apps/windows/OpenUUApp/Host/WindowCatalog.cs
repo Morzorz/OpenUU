@@ -212,6 +212,60 @@ public static partial class WindowCatalog
     }
 
     /// <summary>
+    /// Restores any minimized (<c>IsIconic</c>) top-level windows belonging to <paramref name="appId"/> or
+    /// <paramref name="sharedPids"/> (including untitled frameless preview windows such as WeChat's Image Viewer,
+    /// which <see cref="FetchNormalWindows"/> skips because <c>title == ""</c>).
+    /// </summary>
+    public static void RestoreMinimizedAppWindows(string appId, ISet<uint> sharedPids)
+    {
+        int myPid = Environment.ProcessId;
+        var expandedPids = Win32Interop.ExpandDescendantPids(sharedPids);
+
+        Win32Interop.EnumWindowsProc enumProc = (hwnd, _) =>
+        {
+            try
+            {
+                if (!Win32Interop.IsWindowVisible(hwnd) || !Win32Interop.IsIconic(hwnd))
+                    return true;
+
+                Win32Interop.GetWindowThreadProcessId(hwnd, out uint rawPid);
+                if (rawPid == 0 || rawPid == (uint)myPid)
+                    return true;
+
+                uint style = Win32Interop.GetWindowLong(hwnd, Win32Interop.GWL_STYLE);
+                uint exStyle = Win32Interop.GetWindowLong(hwnd, Win32Interop.GWL_EXSTYLE);
+                if ((style & Win32Interop.WS_CHILD) != 0)
+                    return true;
+                if ((exStyle & Win32Interop.WS_EX_TOOLWINDOW) != 0 && (exStyle & Win32Interop.WS_EX_APPWINDOW) == 0)
+                    return true;
+
+                string className = Win32Interop.GetWindowClassName(hwnd);
+                uint pid = Win32Interop.ResolveEffectiveWindowPid(hwnd, rawPid, className);
+                if (pid == 0 || pid == (uint)myPid)
+                    return true;
+
+                string title = Win32Interop.GetWindowTitle(hwnd).Replace("\0", "").Trim();
+                var meta = ResolveProcessMetadata(pid, hwnd, title);
+                bool directMatch = !string.IsNullOrEmpty(meta.AppId) &&
+                                   meta.AppId.Equals(appId, StringComparison.OrdinalIgnoreCase);
+                bool descendantMatch = expandedPids.Contains(pid) || expandedPids.Contains(rawPid);
+                if (directMatch || descendantMatch)
+                {
+                    sharedPids.Add(pid);
+                    Win32Interop.ShowWindow(hwnd, Win32Interop.SW_RESTORE);
+                }
+            }
+            catch
+            {
+            }
+            return true;
+        };
+
+        Win32Interop.EnumWindows(enumProc, IntPtr.Zero);
+        GC.KeepAlive(enumProc);
+    }
+
+    /// <summary>
     /// Enumerates visible top-level normal windows AND floating popups/menus (<c>WS_POPUP</c>, context menus <c>#32768</c>,
     /// dropdowns, emoji panels) belonging to the specified shared <paramref name="sharedAppIds"/> or <paramref name="sharedPids"/>.
     /// Returned in Z-order (front-to-back as enumerated by <c>EnumWindows</c>).

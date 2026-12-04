@@ -149,7 +149,8 @@ public sealed class MultiWindowCaptureManager : IDisposable
         }
         _sharedAppIds.Add(appId);
 
-        // Restore minimized windows of the target app so PrintWindow(PW_RENDERFULLCONTENT) has an active DWM surface
+        // Restore minimized windows of the target app (including untitled frameless preview windows like WeChat Image Viewer)
+        // so PrintWindow(PW_RENDERFULLCONTENT) has an active DWM surface.
         var allNormal = WindowCatalog.FetchNormalWindows();
         foreach (var w in allNormal.Where(w => w.AppId.Equals(appId, StringComparison.OrdinalIgnoreCase)))
         {
@@ -159,6 +160,7 @@ public sealed class MultiWindowCaptureManager : IDisposable
                 Win32Interop.ShowWindow(w.Hwnd, Win32Interop.SW_RESTORE);
             }
         }
+        WindowCatalog.RestoreMinimizedAppWindows(appId, _sharedPids);
 
         SyncAppWindows(forcePublish: true);
         EnsurePolling();
@@ -338,6 +340,18 @@ public sealed class MultiWindowCaptureManager : IDisposable
         {
             PublishTopology(Array.Empty<ShareableWindowItem>(), force: forcePublish);
             return;
+        }
+
+        // If a minimized singleton child/preview window (e.g. WeChat Image Viewer) became foreground after user click, restore it.
+        IntPtr curFg = Win32Interop.GetForegroundWindow();
+        if (curFg != IntPtr.Zero && Win32Interop.IsIconic(curFg))
+        {
+            Win32Interop.GetWindowThreadProcessId(curFg, out uint fgPid);
+            var expanded = Win32Interop.ExpandDescendantPids(_sharedPids);
+            if (fgPid != 0 && expanded.Contains(fgPid))
+            {
+                Win32Interop.ShowWindow(curFg, Win32Interop.SW_RESTORE);
+            }
         }
 
         var rawCandidates = WindowCatalog.FetchTrackedWindows(_sharedAppIds, _sharedPids);
