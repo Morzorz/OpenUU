@@ -64,3 +64,4 @@ echo "==> 4/4 Generating SHA256SUMS.txt ..."
 
 ls -lh "$REL_DIR"
 echo "==> Release artifacts ready in $REL_DIR"
+echo "==> Reminder: publish CHANGELOG.md & GitHub Release notes in BOTH English and Simplified Chinese (see AGENTS.md)."

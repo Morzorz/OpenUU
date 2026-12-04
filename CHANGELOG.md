@@ -1,16 +1,32 @@
-# Changelog
+# Changelog / 更新日志
 
-本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。
+This file tracks key updates for each OpenUU release and stays in sync with GitHub Releases. Starting with `v0.7.15`, all release notes are published in both **English** and **Simplified Chinese (简体中文)**.
+
+本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
 ## [v0.7.15] - 2026-12-04
 
-### 🌍 全平台与官网扩展至 10 种语言（新增日 / 韩 / 德 / 西 / 法 / 葡(巴西) / 俄）
+### English
+
+#### 🌍 10-Language Support Across All 4 Clients & Website
+- **Expanded macOS, Windows, Android, and iOS clients to 10 full UI languages**:
+  - Added **Japanese (`ja`), Korean (`ko`), German (`de`), Spanish (`es`), French (`fr`), Portuguese (Brazil) (`pt-BR`), and Russian (`ru`)** alongside Simplified Chinese, Traditional Chinese, and English — covering all UI screens, connection status notices, and OS-level localized metadata.
+  - Upgraded language selectors across all four platforms to compact multi-language menus/pickers while retaining **Follow System** auto-detection and instant live hot-switching without restarting.
+  - Added complete OS localization assets: 10 `.lproj/InfoPlist.strings` packs for macOS & iOS, 10 `values-*/strings.xml` packs for Android, and 10-language Inno Setup installer scripts & shortcut descriptions for Windows.
+- **Website expanded to 10 languages with localized demos**:
+  - [openuu.1kb.ren](https://openuu.1kb.ren) now supports auto-detection and live switching across all 10 languages, lazy-loading `/i18n/<lang>.json` from the edge without bloating initial page load.
+  - Localized the interactive desktop demo's chat app (WeChat / LINE / WhatsApp / KakaoTalk / Telegram with brand colors) and 9-digit demo device code per language.
+
+### 简体中文
+
+#### 🌍 全平台与官网扩展至 10 种语言（新增日 / 韩 / 德 / 西 / 法 / 葡(巴西) / 俄）
 - **macOS / Windows / Android / iOS 四端扩展至 10 种完整界面语言**：
   - 在简体中文、繁體中文、English 基础上，新增 **日本語 (`ja`)、한국어 (`ko`)、Deutsch (`de`)、Español (`es`)、Français (`fr`)、Português (Brasil) (`pt-BR`)、Русский (`ru`)** 全部界面、核心连接状态提示与系统级本地化文案；
   - 升级四端语言选择器为适配多语种的下拉/菜单控件（macOS 原生菜单选择器、iOS 原生列表、Android 下拉菜单、Windows 下拉框），保留「跟随系统」自动匹配与免重启实时热切换；
   - 补齐 macOS / iOS 全部 10 套 `.lproj/InfoPlist.strings`、Android 10 套 `values-*/strings.xml` 及 Windows Inno Setup 10 语种官方安装脚本与快捷方式说明。
-- **官网支持 10 种语言按需加载与即时切换**：
-  - [openuu.1kb.ren](https://openuu.1kb.ren) 导航栏语言菜单支持全部 10 种语言自动识别与实时切换，新增语种通过静态 `/i18n/<lang>.json` 边缘按需加载，不增加首屏体积。
+- **官网支持 10 种语言按需加载与本土化演示**：
+  - [openuu.1kb.ren](https://openuu.1kb.ren) 导航栏语言菜单支持全部 10 种语言自动识别与实时切换，新增语种通过静态 `/i18n/<lang>.json` 边缘按需加载，不增加首屏体积；
+  - 交互演示区按语种本土化展示对应地区常用聊天工具（微信 / LINE / WhatsApp / KakaoTalk / Telegram 及品牌色）与 9 位彩蛋连接码。
 
 ---
 
