@@ -277,6 +277,50 @@ a {
   font-size: 0.78rem;
 }
 
+/* Regional chat app brand tint in interactive desktop demo */
+.ouu-app-ico-chat {
+  background: #28cd41;
+  color: #ffffff;
+}
+.dock-chat-svg {
+  color: #28cd41;
+}
+html[data-lang="zh-Hant"] .ouu-app-ico-chat,
+html[data-lang="ja"] .ouu-app-ico-chat {
+  background: #06c755;
+}
+html[data-lang="zh-Hant"] .dock-chat-svg,
+html[data-lang="ja"] .dock-chat-svg {
+  color: #06c755;
+}
+html[data-lang="en"] .ouu-app-ico-chat,
+html[data-lang="de"] .ouu-app-ico-chat,
+html[data-lang="es"] .ouu-app-ico-chat,
+html[data-lang="fr"] .ouu-app-ico-chat,
+html[data-lang="pt-BR"] .ouu-app-ico-chat {
+  background: #25d366;
+}
+html[data-lang="en"] .dock-chat-svg,
+html[data-lang="de"] .dock-chat-svg,
+html[data-lang="es"] .dock-chat-svg,
+html[data-lang="fr"] .dock-chat-svg,
+html[data-lang="pt-BR"] .dock-chat-svg {
+  color: #25d366;
+}
+html[data-lang="ko"] .ouu-app-ico-chat {
+  background: #fee500;
+  color: #3c1e1e;
+}
+html[data-lang="ko"] .dock-chat-svg {
+  color: #d9a400;
+}
+html[data-lang="ru"] .ouu-app-ico-chat {
+  background: #2aabee;
+}
+html[data-lang="ru"] .dock-chat-svg {
+  color: #2aabee;
+}
+
 .hero-oss-pill {
   display: inline-flex;
   align-items: center;

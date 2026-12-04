@@ -227,14 +227,19 @@
         if (ouuCodeCaret) ouuCodeCaret.style.display = "inline-block";
       });
 
+      const codeParts = (t("demo.code") || "996 007 886").split(/\s+/);
+      const codeP1 = codeParts[0] || "996";
+      const codeP2 = codeParts[1] ? `${codeP1} ${codeParts[1]}` : codeP1;
+      const codeP3 = codeParts[2] ? `${codeP2} ${codeParts[2]}` : codeP2;
+
       after(1180, () => {
-        if (ouuCodeText) ouuCodeText.textContent = "996";
+        if (ouuCodeText) ouuCodeText.textContent = codeP1;
       });
       after(1460, () => {
-        if (ouuCodeText) ouuCodeText.textContent = "996 007";
+        if (ouuCodeText) ouuCodeText.textContent = codeP2;
       });
       after(1740, () => {
-        if (ouuCodeText) ouuCodeText.textContent = "996 007 886";
+        if (ouuCodeText) ouuCodeText.textContent = codeP3;
       });
 
       after(2050, () => {

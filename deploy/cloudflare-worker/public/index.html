@@ -348,7 +348,7 @@
                       <div class="ouu-app-list">
                         <div class="ouu-app-row highlight-pick" id="ouu-pick-wx">
                           <div class="ouu-app-info">
-                            <div class="ouu-app-ico" style="background: #28cd41;" data-i18n="ouu.app_wx_ico">微</div>
+                            <div class="ouu-app-ico ouu-app-ico-chat" data-i18n="ouu.app_wx_ico">微</div>
                             <div>
                               <div class="ouu-app-name" data-i18n="ouu.app_wx">微信</div>
                               <div class="ouu-app-sub" data-i18n="ouu.app_running">正在运行 · 应用窗口</div>
@@ -631,7 +631,7 @@
                   <div class="dock-sep"></div>
 
                   <button type="button" class="dock-app dock-hidden" id="dock-wx-btn" data-win="chat" data-i18n-title="dock.wx" title="来自家里电脑：微信">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#28cd41" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <svg class="dock-chat-svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                       <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
                     </svg>
                     <span class="red-dot" id="dock-unread-dot">1</span>
@@ -765,7 +765,7 @@
             <p data-i18n-html="how.s1_p">
               在你想远程访问的那台 Mac、Windows 电脑或安卓手机上打开 OpenUU，点一下开启被控，屏幕上会自动显示本机的 <strong>9 位数字代码</strong>和访问密码。
             </p>
-            <div class="code-demo">996 007 886</div>
+            <div class="code-demo" data-i18n="demo.code">996 007 886</div>
           </div>
 
           <div class="soft-card">
