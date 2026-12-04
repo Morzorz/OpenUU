@@ -32,6 +32,7 @@ final class MultiWindowCaptureManager {
         var lastTitle: String
         var lastMemoryUsage: Int
         let suppressedAtInteractionSeq: UInt64
+        let suppressedAtContentClickSeq: UInt64
     }
 
     private struct MinimizedWindowState {
@@ -40,6 +41,7 @@ final class MultiWindowCaptureManager {
         var lastTitle: String
         var lastMemoryUsage: Int
         let minimizedAtInteractionSeq: UInt64
+        let minimizedAtContentClickSeq: UInt64
     }
 
     private struct WindowIconState {
@@ -66,6 +68,7 @@ final class MultiWindowCaptureManager {
     private var knownStandardAXWindowIDs: Set<UInt32> = []
     private var knownOffSpaceCGWindowIDs: Set<UInt32> = []
     private var interactionSeq: UInt64 = 0
+    private var contentClickSeqByBundle: [String: UInt64] = [:]
     private var pollTask: Task<Void, Never>?
     private var interactionSyncTask: Task<Void, Never>?
     private var lastTopology: [WindowTopologyItem] = []
@@ -350,7 +353,8 @@ final class MultiWindowCaptureManager {
             lastFrame: stoppedWin?.frame ?? .zero,
             lastTitle: stoppedWin?.title ?? "",
             lastMemoryUsage: stoppedMem,
-            suppressedAtInteractionSeq: interactionSeq
+            suppressedAtInteractionSeq: interactionSeq,
+            suppressedAtContentClickSeq: contentClickSeqByBundle[stoppedBundle] ?? 0
         )
         if let engine = engines.removeValue(forKey: windowID) {
             await engine.stopCapture()
@@ -457,6 +461,43 @@ final class MultiWindowCaptureManager {
             lastInteractedWindowID = windowID
             interactionSeq &+= 1
         }
+        schedulePostInteractionSync()
+    }
+
+    /// Records a left-click release inside a shared window's content area (excluding WeChat's left conversation rail
+    /// and bottom text composer on its main window) so minimized/suppressed singleton preview windows (such as WeChat's
+    /// untitled `PreviewWindow` image/video viewer, which freezes AX frame/title/memory while miniaturized in the Dock)
+    /// deterministically deminiaturize & surface right after clicking an image/video bubble.
+    func notifyWindowLeftClickReleased(windowID: UInt32, relX: CGFloat, relY: CGFloat, winSize: CGSize) {
+        guard windowID != 0 else { return }
+        let pidMap = resolveSharedPIDToBundleMap()
+        let bid: String? = {
+            if let win = lastAppWindows.first(where: { $0.windowID == windowID }),
+               let resolved = resolvedSharedBundleID(for: win, pidToSharedBundle: pidMap) {
+                return resolved
+            }
+            if let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]])?.first,
+               let rawPID = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value {
+                return pidMap[pid_t(rawPID)]
+            }
+            return nil
+        }()
+        guard let bid, !bid.isEmpty else { return }
+
+        let isPrimary = (primaryWindowByBundle[bid] == windowID)
+        let isContentAreaClick: Bool
+        if bid == WindowCatalog.weChatBundleID && isPrimary && winSize.width >= 680 {
+            isContentAreaClick = relX >= 285 && relY >= 48 && relY <= max(120, winSize.height - 175)
+        } else {
+            isContentAreaClick = relY >= 40
+        }
+        if isContentAreaClick {
+            contentClickSeqByBundle[bid, default: 0] &+= 1
+            schedulePostInteractionSync()
+        }
+    }
+
+    private func schedulePostInteractionSync() {
         interactionSyncTask?.cancel()
         interactionSyncTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(45))
@@ -488,6 +529,7 @@ final class MultiWindowCaptureManager {
         primaryWindowByBundle.removeAll()
         suppressedWindows.removeAll()
         minimizedWindows.removeAll()
+        contentClickSeqByBundle.removeAll()
         knownOpenAXWindowIDs.removeAll()
         knownStandardAXWindowIDs.removeAll()
         knownOffSpaceCGWindowIDs.removeAll()
@@ -815,7 +857,15 @@ final class MultiWindowCaptureManager {
         )
     }
 
-    /// Queries Accessibility windows (`kAXWindows` + `kAXMainWindow` + `kAXFocusedWindow`) across all shared PIDs
+    private static func isUntitledOrPreviewSingletonTitle(_ rawTitle: String, appName: String) -> Bool {
+        let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        if !appName.isEmpty && trimmed == appName { return true }
+        let lower = trimmed.lowercased()
+        return lower == "wechat" || trimmed == "微信" || trimmed == "预览" || trimmed == "图片查看" || trimmed == "图片查看器"
+    }
+
+    /// Queries Accessibility windows (`kAXWindows` + `kAXChildren` + `kAXMainWindow` + `kAXFocusedWindow`) across all shared PIDs
     /// (and their child helpers) so we can detect genuinely open, non-minimized windows EVEN when they spawn off-screen
     /// (e.g. at stale Virtual Display coordinates), run as floating `NSPanel`s (`windowLayer == 3`), open on an
     /// inactive macOS Space, OR get reused while minimized in the Dock (such as WeChat's singleton Image Viewer).
@@ -832,42 +882,61 @@ final class MultiWindowCaptureManager {
         var seenMinimizedIDs: Set<UInt32> = []
         var unminimizedAny = false
         var sig: [Int] = []
+        var fallbackMinIndex: UInt32 = 0x7F00_0000
         for pid in pidToSharedBundle.keys.sorted() {
             guard let bid = pidToSharedBundle[pid] else { continue }
-            if NSRunningApplication(processIdentifier: pid)?.isHidden == true {
+            let runningApp = NSRunningApplication(processIdentifier: pid)
+            if runningApp?.isHidden == true {
                 continue
             }
+            let appName = runningApp?.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let primaryID = primaryWindowByBundle[bid]
+            let bundleContentClickSeq = contentClickSeqByBundle[bid] ?? 0
             var cachedFocusedOrMain: CGWindowID?
             for axWin in AXWindowLookup.allWindows(pid: pid) {
                 if AXWindowLookup.isMinimized(axWin) {
-                    guard let wid = AXWindowLookup.windowID(of: axWin), wid != 0 else {
-                        continue
+                    let realWID = AXWindowLookup.windowID(of: axWin) ?? 0
+                    let wid: UInt32
+                    if realWID != 0 {
+                        wid = realWID
+                    } else {
+                        fallbackMinIndex &+= 1
+                        wid = fallbackMinIndex
                     }
                     let curFrame = AXWindowLookup.frame(of: axWin) ?? .zero
                     let curTitle = AXWindowLookup.title(of: axWin) ?? ""
-                    let curMem = memoryUsageByID[wid] ?? 0
+                    let curMem = realWID != 0 ? (memoryUsageByID[realWID] ?? 0) : 0
                     if var prev = minimizedWindows[wid] {
                         let frameChanged = !prev.lastFrame.isEmpty && !curFrame.isEmpty && (
                             abs(curFrame.width - prev.lastFrame.width) > 2 ||
-                            abs(curFrame.height - prev.lastFrame.height) > 2
+                            abs(curFrame.height - prev.lastFrame.height) > 2 ||
+                            abs(curFrame.origin.x - prev.lastFrame.origin.x) > 2 ||
+                            abs(curFrame.origin.y - prev.lastFrame.origin.y) > 2
                         )
                         let titleChanged = !curTitle.isEmpty && curTitle != prev.lastTitle
                         let memChanged = curMem > 0 && prev.lastMemoryUsage > 0 && abs(curMem - prev.lastMemoryUsage) > 4096
                         var becameFocusedOrMain = false
-                        if interactionSeq > prev.minimizedAtInteractionSeq {
+                        if interactionSeq > prev.minimizedAtInteractionSeq && realWID != 0 {
                             if cachedFocusedOrMain == nil {
                                 cachedFocusedOrMain = AXWindowLookup.focusedOrMainWindowID(pid: pid) ?? 0
                             }
-                            becameFocusedOrMain = (cachedFocusedOrMain == wid)
+                            becameFocusedOrMain = (cachedFocusedOrMain == realWID)
                         }
-                        if interactionSeq > prev.minimizedAtInteractionSeq &&
-                            (frameChanged || titleChanged || memChanged || becameFocusedOrMain) {
-                            AXWindowLookup.activateProcess(pid)
+                        let isSecondary = (primaryID != nil && realWID != primaryID)
+                        let contentClickedForPreviewSingleton =
+                            isSecondary &&
+                            Self.isUntitledOrPreviewSingletonTitle(curTitle, appName: appName) &&
+                            bundleContentClickSeq > prev.minimizedAtContentClickSeq
+
+                        if (interactionSeq > prev.minimizedAtInteractionSeq &&
+                            (frameChanged || titleChanged || memChanged || becameFocusedOrMain)) ||
+                            contentClickedForPreviewSingleton {
+                            AXWindowLookup.activateProcess(pid, windowID: realWID)
                             AXWindowLookup.unminimize(axWin)
                             AXWindowLookup.raise(axWin)
                             minimizedWindows.removeValue(forKey: wid)
                             unminimizedAny = true
-                            OpenUULogger.shared.info("CAPTURE", "unminimized re-presented singleton window win=\(wid) pid=\(pid)")
+                            OpenUULogger.shared.info("CAPTURE", "unminimized re-presented singleton window win=\(realWID) pid=\(pid) previewClick=\(contentClickedForPreviewSingleton)")
                         } else {
                             if curMem > 0 && prev.lastMemoryUsage == 0 {
                                 prev.lastMemoryUsage = curMem
@@ -885,7 +954,8 @@ final class MultiWindowCaptureManager {
                             lastFrame: curFrame,
                             lastTitle: curTitle,
                             lastMemoryUsage: curMem,
-                            minimizedAtInteractionSeq: interactionSeq
+                            minimizedAtInteractionSeq: interactionSeq,
+                            minimizedAtContentClickSeq: bundleContentClickSeq
                         )
                         seenMinimizedIDs.insert(wid)
                         sig.append(-Int(wid))
@@ -1188,7 +1258,14 @@ final class MultiWindowCaptureManager {
                 let memChangedAfterClick = interactionSeq > state.suppressedAtInteractionSeq &&
                     curMem > 0 && state.lastMemoryUsage > 0 && abs(curMem - state.lastMemoryUsage) > 4096
 
-                if frameChanged || titleChanged || memChangedAfterClick {
+                let appName = win.owningApplication?.applicationName ?? ""
+                let isSecondary = primaryWindowByBundle[bid] != nil && win.windowID != primaryWindowByBundle[bid]
+                let bundleContentClickSeq = contentClickSeqByBundle[bid] ?? 0
+                let previewContentClicked = isSecondary &&
+                    Self.isUntitledOrPreviewSingletonTitle(curTitle, appName: appName) &&
+                    bundleContentClickSeq > state.suppressedAtContentClickSeq
+
+                if frameChanged || titleChanged || memChangedAfterClick || previewContentClicked {
                     unsuppressedIDs.append(win.windowID)
                     continue
                 }

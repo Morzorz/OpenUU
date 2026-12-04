@@ -11,6 +11,8 @@ import Foundation
 /// `_AXUIElementGetWindow` symbol (loaded dynamically, graceful fallback to strict frame matching, never `windows[0]`).
 enum AXWindowLookup {
     private typealias GetWindowFn = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
+    private typealias GetProcessForPIDFn = @convention(c) (pid_t, UnsafeMutablePointer<UInt32>) -> Int32
+    private typealias SetFrontProcessWithOptionsFn = @convention(c) (UnsafePointer<UInt32>, UInt32, UInt32) -> Int32
 
     private static let getWindowFn: GetWindowFn? = {
         guard let handle = dlopen("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", RTLD_NOW),
@@ -18,6 +20,19 @@ enum AXWindowLookup {
             return nil
         }
         return unsafeBitCast(sym, to: GetWindowFn.self)
+    }()
+
+    private static let frontProcessFns: (getPSN: GetProcessForPIDFn, setFront: SetFrontProcessWithOptionsFn)? = {
+        guard let appSvc = dlopen("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", RTLD_LAZY),
+              let sl = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
+              let s1 = dlsym(appSvc, "GetProcessForPID"),
+              let s2 = dlsym(sl, "_SLPSSetFrontProcessWithOptions") else {
+            return nil
+        }
+        return (
+            unsafeBitCast(s1, to: GetProcessForPIDFn.self),
+            unsafeBitCast(s2, to: SetFrontProcessWithOptionsFn.self)
+        )
     }()
 
     static func windowID(of element: AXUIElement) -> CGWindowID? {
@@ -36,11 +51,24 @@ enum AXWindowLookup {
         return list
     }
 
-    /// Returns `kAXWindowsAttribute` plus `kAXMainWindowAttribute` and `kAXFocusedWindowAttribute` (deduped)
-    /// so floating `NSPanel` / child preview windows omitted from `kAXWindowsAttribute` are still discovered.
+    /// Returns `kAXWindowsAttribute` unioned with `kAXChildrenAttribute` (`kAXWindowRole`), `kAXMainWindowAttribute`,
+    /// and `kAXFocusedWindowAttribute` (deduped) so floating `NSPanel` / Qt preview windows omitted from
+    /// `kAXWindowsAttribute` (including when unfocused or minimized in the Dock) are still discovered.
     static func allWindows(pid: pid_t) -> [AXUIElement] {
         var list = windows(pid: pid)
         let appAX = AXUIElementCreateApplication(pid)
+        var childrenRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(appAX, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+           let children = childrenRef as? [AXUIElement] {
+            for child in children {
+                var roleRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(child, kAXRoleAttribute as CFString, &roleRef) == .success,
+                   (roleRef as? String) == (kAXWindowRole as String),
+                   !list.contains(where: { CFEqual($0, child) }) {
+                    list.append(child)
+                }
+            }
+        }
         for attr in [kAXMainWindowAttribute as CFString, kAXFocusedWindowAttribute as CFString] {
             var ref: CFTypeRef?
             if AXUIElementCopyAttributeValue(appAX, attr, &ref) == .success,
@@ -103,9 +131,24 @@ enum AXWindowLookup {
         return false
     }
 
-    static func activateProcess(_ pid: pid_t) {
+    static func activateProcess(_ pid: pid_t, windowID: CGWindowID = 0) {
         let appAX = AXUIElementCreateApplication(pid)
         AXUIElementSetAttributeValue(appAX, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        if let fns = frontProcessFns {
+            var psn: [UInt32] = [0, 0]
+            let gotPSN = psn.withUnsafeMutableBufferPointer { buf -> Bool in
+                guard let base = buf.baseAddress else { return false }
+                return fns.getPSN(pid, base) == 0 && (buf[0] != 0 || buf[1] != 0)
+            }
+            if gotPSN {
+                psn.withUnsafeBufferPointer { buf in
+                    if let base = buf.baseAddress {
+                        // 0x200 == kCPSUserGenerated: forces foreground activation even when OpenUU runs in background on macOS 14+
+                        _ = fns.setFront(base, windowID, 0x200)
+                    }
+                }
+            }
+        }
         if let running = NSRunningApplication(processIdentifier: pid) {
             if #available(macOS 14.0, *) {
                 _ = running.activate(options: [.activateAllWindows])

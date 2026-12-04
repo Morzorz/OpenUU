@@ -2628,7 +2628,9 @@ unsafe fn openuu_connect_smart_inner(
             Err(e) => {
                 let msg = match e {
                     crate::error::OpenUUError::PairingRejected(ref m) => m.clone(),
-                    _ if norm_code.len() == 9 => UNIFIED_AUTH_OR_CODE_ERR.to_string(),
+                    _ if norm_code.len() == 9 && resolved_ticket.is_none() => {
+                        UNIFIED_AUTH_OR_CODE_ERR.to_string()
+                    }
                     _ => {
                         let relays: Vec<String> =
                             ep_addr.relay_urls().map(|u| u.to_string()).collect();

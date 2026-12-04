@@ -29,6 +29,7 @@ final class InputInjector: @unchecked Sendable {
     var onCursorKindChanged: ((String) -> Void)?
     var onWindowResized: ((UInt32) -> Void)?
     var onNormalWindowInteracted: ((UInt32) -> Void)?
+    var onWindowLeftClickReleased: ((_ windowID: UInt32, _ relX: CGFloat, _ relY: CGFloat, _ winSize: CGSize) -> Void)?
     var onDragOutFilesDetected: (([URL]) -> Void)?
 
     static func hasAccessibilityPermission(prompt: Bool = false) -> Bool {
@@ -322,6 +323,16 @@ final class InputInjector: @unchecked Sendable {
                     }
                 } else {
                     let hasSibling = AXWindowLookup.hasOtherNormalOnScreenWindow(pid: resolved.pid, excluding: effectiveWinID)
+                    if hasSibling && isWeChatFramelessPreviewWindow(windowID: effectiveWinID, pid: resolved.pid, rawFrame: resolved.frame) {
+                        suppressedCmdWKeyUpWindowID = effectiveWinID
+                        closeSpecificRemoteWindow(
+                            windowID: effectiveWinID,
+                            pid: resolved.pid,
+                            rawFrame: resolved.frame,
+                            windowLayer: resolved.layer
+                        )
+                        return
+                    }
                     let focusedOK = activateAndFocusSpecificWindow(
                         windowID: effectiveWinID,
                         pid: resolved.pid,
@@ -452,6 +463,19 @@ final class InputInjector: @unchecked Sendable {
                 lastMouseEventPoint = point
             } else if type == 2 {
                 lastMouseEventPoint = nil
+                if cgButton == .left, let top = topmostWindowAtPoint(point), top.windowID != 0 {
+                    if top.layer == 0 || top.layer <= 25 {
+                        onNormalWindowInteracted?(top.windowID)
+                        if let winBounds = AXWindowLookup.cgBounds(of: top.windowID), winBounds.width >= 140, winBounds.height >= 120 {
+                            onWindowLeftClickReleased?(
+                                top.windowID,
+                                point.x - winBounds.minX,
+                                point.y - winBounds.minY,
+                                winBounds.size
+                            )
+                        }
+                    }
+                }
             }
             if let ev = CGEvent(mouseEventSource: nil, mouseType: cgType, mouseCursorPosition: point, mouseButton: cgButton) {
                 ev.setIntegerValueField(.mouseEventClickState, value: clickCount)
@@ -709,9 +733,7 @@ final class InputInjector: @unchecked Sendable {
         // NEVER raise a layer-0 main window (doing so would dismiss the popover right before the click lands!).
         if let top = topAtPoint, top.pid == pid, top.layer > 0 {
             if !wasActive {
-                let appAX = AXUIElementCreateApplication(pid)
-                AXUIElementSetAttributeValue(appAX, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
-                NSRunningApplication(processIdentifier: pid)?.activate()
+                AXWindowLookup.activateProcess(pid, windowID: top.windowID)
                 return true
             }
             return false
@@ -723,9 +745,8 @@ final class InputInjector: @unchecked Sendable {
             return false
         }
 
-        let appAX = AXUIElementCreateApplication(pid)
         if !wasActive {
-            AXUIElementSetAttributeValue(appAX, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+            AXWindowLookup.activateProcess(pid, windowID: windowID)
         }
 
         // Raise the exact AXWindow matching `windowID` (never blindly raising `windows[0]` when another windowID was clicked).
@@ -740,9 +761,6 @@ final class InputInjector: @unchecked Sendable {
             raisedWindow = true
         }
 
-        if !wasActive {
-            NSRunningApplication(processIdentifier: pid)?.activate()
-        }
         return !wasActive || raisedWindow
     }
 
@@ -781,8 +799,53 @@ final class InputInjector: @unchecked Sendable {
         return activeNow && AXWindowLookup.focusedWindowID(pid: pid) == windowID
     }
 
+    /// Detects WeChat 4.0's frameless Qt singleton Image/Video Preview window (`PreviewWindow`), where invoking
+    /// AppKit's hidden `NSWindowCloseButton` (`kAXCloseButtonAttribute`) or `⌘W` tears down the Cocoa `NSWindow`
+    /// without running WeChat's C++ `PreviewController` close lifecycle (wedging all future image opens until WeChat restarts).
+    private func isWeChatFramelessPreviewWindow(windowID: CGWindowID, pid: pid_t, rawFrame: CGRect) -> Bool {
+        guard let running = NSRunningApplication(processIdentifier: pid),
+              running.bundleIdentifier == WindowCatalog.weChatBundleID else {
+            return false
+        }
+        let cgTitle = ((CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]])?.first?[kCGWindowName as String] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let axTitle = AXWindowLookup.find(pid: pid, windowID: windowID, frame: rawFrame)
+            .flatMap { AXWindowLookup.title(of: $0) }?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let title = !axTitle.isEmpty ? axTitle : cgTitle
+        if title.isEmpty { return true }
+        return title == "预览" || title == "图片查看" || title == "图片查看器"
+    }
+
     /// Deterministically closes ONLY `windowID` without ever sending an unfocused `⌘W` that could close a sibling main window.
     private func closeSpecificRemoteWindow(windowID: CGWindowID, pid: pid_t, rawFrame: CGRect, windowLayer: Int) {
+        let hasSibling = AXWindowLookup.hasOtherNormalOnScreenWindow(pid: pid, excluding: windowID)
+
+        // For WeChat 4.0's frameless Qt Image/Video Viewer, ALWAYS dispatch `Esc` first so WeChat's C++
+        // `PreviewController` runs its own close animation and resets its singleton state cleanly.
+        if hasSibling && isWeChatFramelessPreviewWindow(windowID: windowID, pid: pid, rawFrame: rawFrame) {
+            _ = activateAndFocusSpecificWindow(windowID: windowID, pid: pid, rawFrame: rawFrame, windowLayer: windowLayer)
+            if let down = CGEvent(keyboardEventSource: nil, virtualKey: 53 /* Esc */, keyDown: true),
+               let up = CGEvent(keyboardEventSource: nil, virtualKey: 53 /* Esc */, keyDown: false) {
+                down.flags = []
+                up.flags = []
+                if NSRunningApplication(processIdentifier: pid)?.isActive == true {
+                    down.post(tap: .cghidEventTap)
+                    usleep(12_000)
+                    up.post(tap: .cghidEventTap)
+                } else {
+                    down.postToPid(pid)
+                    usleep(12_000)
+                    up.postToPid(pid)
+                }
+            }
+            usleep(160_000)
+            if !AXWindowLookup.isWindowOnScreen(windowID) {
+                onDebugLog?("已通过 Esc 原生关闭微信预览窗口 win=\(windowID)")
+                return
+            }
+        }
+
         if let matched = AXWindowLookup.find(pid: pid, windowID: windowID, frame: rawFrame),
            AXWindowLookup.pressCloseButton(of: matched) {
             usleep(65_000)
@@ -792,7 +855,6 @@ final class InputInjector: @unchecked Sendable {
             }
         }
 
-        let hasSibling = AXWindowLookup.hasOtherNormalOnScreenWindow(pid: pid, excluding: windowID)
         let focusedOK = activateAndFocusSpecificWindow(windowID: windowID, pid: pid, rawFrame: rawFrame, windowLayer: windowLayer)
 
         if focusedOK || !hasSibling {
@@ -985,6 +1047,20 @@ final class InputInjector: @unchecked Sendable {
                 // Give WindowServer 55ms to commit frontmost activation / window raise before hit-testing the click.
                 usleep(55_000)
             }
+            if let topAfter = topmostWindowAtPoint(clickPoint), topAfter.pid != targetPID {
+                AXWindowLookup.activateProcess(targetPID, windowID: windowID)
+                if windowLayer <= 25,
+                   let matched = AXWindowLookup.find(pid: targetPID, windowID: windowID, frame: prepared.rawFrame) {
+                    AXWindowLookup.raise(matched)
+                }
+                usleep(35_000)
+                if let stillTop = topmostWindowAtPoint(clickPoint), stillTop.pid != targetPID {
+                    OpenUULogger.shared.warn(
+                        "INPUT",
+                        "click (\(Int(clickPoint.x)),\(Int(clickPoint.y))) win=\(windowID) pid=\(targetPID) occluded by win=\(stillTop.windowID) pid=\(stillTop.pid) layer=\(stillTop.layer)"
+                    )
+                }
+            }
             // Teleport cursor across display boundaries (required on macOS for secondary/virtual displays!)
             CGWarpMouseCursorPosition(clickPoint)
             CGAssociateMouseAndMouseCursorPosition(1)
@@ -1068,6 +1144,9 @@ final class InputInjector: @unchecked Sendable {
         }
 
         if type == 2 {
+            if cgButton == .left {
+                onWindowLeftClickReleased?(windowID, relX, relY, prepared.contentFrame.size)
+            }
             // Wait 180ms AFTER mouseUp so the target app finishes click/double-click dispatch and spawning any
             // child window or popover before checking `targetAppHasOpenFloatingPopover()` and restoring the cursor.
             scheduleHostCursorRestore(delayMs: 180)

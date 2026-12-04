@@ -590,6 +590,16 @@ final class AppState: ObservableObject {
                 self?.captureManager.notifyNormalWindowInteracted(windowID: winID)
             }
         }
+        inputInjector.onWindowLeftClickReleased = { [weak self] winID, relX, relY, winSize in
+            Task { @MainActor in
+                self?.captureManager.notifyWindowLeftClickReleased(
+                    windowID: winID,
+                    relX: relX,
+                    relY: relY,
+                    winSize: winSize
+                )
+            }
+        }
         inputInjector.onDragOutFilesDetected = { [weak self] urls in
             Task { @MainActor [weak self] in
                 guard let self, self.isHostRunning else { return }
