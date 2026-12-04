@@ -176,7 +176,11 @@
 
     function resetToStep0State() {
       if (notif) notif.classList.remove("visible");
-      if (ghost) ghost.classList.remove("dragging");
+      if (ghost) {
+        ghost.style.transition = "none";
+        ghost.classList.remove("dragging");
+      }
+      if (finderPhotoRow) finderPhotoRow.classList.remove("dragging-src");
       if (wxDropMask) wxDropMask.classList.remove("over");
       if (wxSentPhoto) wxSentPhoto.classList.remove("sent");
       if (wxSentText) wxSentText.classList.remove("sent");
@@ -291,7 +295,9 @@
         focusWin("chat");
       });
 
-      // STEP 2: Drag photo directly from Office Mac Finder into Home Mac WeChat
+      // STEP 2: Drag photo directly from Office Mac Finder into Home Mac Chat
+      let dragGrabOffset = { x: 42, y: 16 };
+      let dragDestPos = { x: 440, y: 220 };
       after(6900, () => {
         setSingleStep(2);
         moveCursorTo(finderPhotoRow, 0.42, 0.55);
@@ -300,12 +306,21 @@
       after(7750, () => {
         focusWin("files");
         clickPulse();
-        const start = getRelativePos(finderPhotoRow, 0.25, 0.5);
+        const start = getRelativePos(finderPhotoRow, 0.42, 0.55);
+        if (finderPhotoRow) finderPhotoRow.classList.add("dragging-src");
         if (ghost) {
+          const ghostW = ghost.offsetWidth || 190;
+          const ghostH = ghost.offsetHeight || 32;
+          const stageW = wallpaper.clientWidth || 960;
+          const startX = Math.max(12, Math.min(Math.round(start.x - 42), stageW - ghostW - 12));
+          const startY = Math.round(start.y - ghostH / 2);
+          dragGrabOffset = { x: start.x - startX, y: start.y - startY };
+
           ghost.style.transition = "none";
-          ghost.style.setProperty("--ghost-pos", `translate3d(${start.x - 24}px, ${start.y - 14}px, 0)`);
+          ghost.style.transform = `translate3d(${startX}px, ${startY}px, 0) scale(0.92)`;
           void ghost.offsetWidth;
-          ghost.style.transition = "transform 0.9s cubic-bezier(0.25, 1, 0.35, 1), opacity 0.2s ease";
+          ghost.style.transition = "transform 0.22s ease-out, opacity 0.16s ease";
+          ghost.style.transform = `translate3d(${startX}px, ${startY}px, 0) scale(1) rotate(-2deg)`;
           ghost.classList.add("dragging");
         }
       });
@@ -313,14 +328,25 @@
       after(8050, () => {
         const dest = moveCursorTo(wxDropZone, 0.52, 0.48);
         if (ghost) {
-          ghost.style.setProperty("--ghost-pos", `translate3d(${dest.x - 45}px, ${dest.y - 18}px, 0)`);
+          const ghostW = ghost.offsetWidth || 190;
+          const stageW = wallpaper.clientWidth || 960;
+          const destX = Math.max(12, Math.min(Math.round(dest.x - dragGrabOffset.x), stageW - ghostW - 12));
+          const destY = Math.round(dest.y - dragGrabOffset.y);
+          dragDestPos = { x: destX, y: destY };
+          ghost.style.transition = "transform 0.82s cubic-bezier(0.25, 1, 0.35, 1), opacity 0.18s ease";
+          ghost.style.transform = `translate3d(${destX}px, ${destY}px, 0) scale(1) rotate(-2deg)`;
         }
         if (wxDropMask) wxDropMask.classList.add("over");
       });
 
       after(9050, () => {
         clickPulse();
-        if (ghost) ghost.classList.remove("dragging");
+        if (finderPhotoRow) finderPhotoRow.classList.remove("dragging-src");
+        if (ghost) {
+          ghost.style.transition = "transform 0.18s ease-in, opacity 0.18s ease";
+          ghost.style.transform = `translate3d(${dragDestPos.x}px, ${dragDestPos.y}px, 0) scale(0.92)`;
+          ghost.classList.remove("dragging");
+        }
         if (wxDropMask) wxDropMask.classList.remove("over");
         focusWin("chat");
         if (wxSentPhoto) wxSentPhoto.classList.add("sent");

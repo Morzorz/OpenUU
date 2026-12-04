@@ -1465,6 +1465,10 @@ html[data-lang="ru"] .dock-chat-svg {
   color: #ffffff;
 }
 
+.f-item.dragging-src {
+  opacity: 0.48;
+}
+
 .f-name-cell {
   display: flex;
   align-items: center;
@@ -1533,12 +1537,11 @@ html[data-lang="ru"] .dock-chat-svg {
   opacity: 0;
   pointer-events: none;
   transform: translate3d(0, 0, 0) scale(0.92);
-  transition: transform 0.85s cubic-bezier(0.25, 1, 0.35, 1), opacity 0.2s ease;
+  transition: transform 0.82s cubic-bezier(0.25, 1, 0.35, 1), opacity 0.18s ease;
 }
 
 .drag-ghost.dragging {
   opacity: 0.96;
-  transform: var(--ghost-pos, translate3d(0, 0, 0)) scale(1) rotate(-2deg);
 }
 
 .demo-cursor {
