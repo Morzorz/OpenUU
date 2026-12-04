@@ -236,3 +236,15 @@ Found a bug, have a feature idea, or want to share a fix proposal? Please open a
 ## 📄 License
 
 Released under the [MIT License](./LICENSE).
+
+---
+
+## ⭐ Star History
+
+<a href="https://www.star-history.com/#onekb/OpenUU&type=date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=onekb/OpenUU&type=date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=onekb/OpenUU&type=date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=onekb/OpenUU&type=date" />
+ </picture>
+</a>

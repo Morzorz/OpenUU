@@ -238,3 +238,15 @@ chmod +x scripts/build-ios.sh
 ## 📄 开源协议
 
 本项目基于 [MIT License](./LICENSE) 开源协议发布。
+
+---
+
+## ⭐ Star 趋势
+
+<a href="https://www.star-history.com/#onekb/OpenUU&type=date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=onekb/OpenUU&type=date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=onekb/OpenUU&type=date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=onekb/OpenUU&type=date" />
+ </picture>
+</a>
