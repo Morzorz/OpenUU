@@ -98,7 +98,7 @@
 | **iOS / iPadOS** | ✅ 支持 | — | 已可用（iPhone & iPad 原生硬解） |
 | **Android** | ✅ 支持 | ✅ 支持 | 已可用（双模式被控：基础整屏 + 多应用多独立窗口 / 分身直开） |
 
-> 欢迎点击右上角 **Star ⭐** 支持项目持续迭代，更多平台（如 Linux 端）欢迎提交 Issue / PR 共建。
+> 欢迎点击右上角 **Star ⭐** 支持项目持续迭代，更多平台需求（如 Linux 端）或技术方案欢迎提交 [Issue](https://github.com/onekb/OpenUU/issues) 讨论。
 
 ---
 
@@ -231,7 +231,7 @@ chmod +x scripts/build-ios.sh
 ## 💬 交流与反馈
 
 如果 OpenUU 对你有帮助，欢迎点一个 **Star ⭐** 支持项目持续迭代！  
-遇到问题或想要新功能，欢迎直接提 [Issue](https://github.com/onekb/OpenUU/issues) 或提交 PR。
+遇到问题、想要新功能或分享修复思路，欢迎直接提 [Issue](https://github.com/onekb/OpenUU/issues)。出于安全与代码审计考虑，本仓库暂不接受外部 PR（详见 [#5](https://github.com/onekb/OpenUU/issues/5)）。
 
 ---
 

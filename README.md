@@ -96,7 +96,7 @@ With traditional remote desktop tools, even checking a chat message, editing a f
 | **iOS / iPadOS** | ✅ Supported | — | Available (Native hardware decoding on iPhone & iPad) |
 | **Android** | ✅ Supported | ✅ Supported | Available (Dual-mode host: Basic Full-Screen + Multi-Window App Streaming) |
 
-> If you find OpenUU useful, please give the repo a **Star ⭐**. Issues and PRs for additional platforms (such as Linux) are always welcome.
+> If you find OpenUU useful, please give the repo a **Star ⭐**. Feel free to open an [Issue](https://github.com/onekb/OpenUU/issues) for additional platform requests (such as Linux) or technical proposals.
 
 ---
 
@@ -229,7 +229,7 @@ chmod +x scripts/build-ios.sh
 ## 💬 Feedback & Community
 
 If OpenUU helps your workflow, please consider giving it a **Star ⭐**!  
-Found a bug or have a feature idea? Open an [Issue](https://github.com/onekb/OpenUU/issues) or submit a pull request.
+Found a bug, have a feature idea, or want to share a fix proposal? Please open an [Issue](https://github.com/onekb/OpenUU/issues). For security and supply-chain integrity reasons, external Pull Requests are not accepted (see [#5](https://github.com/onekb/OpenUU/issues/5)).
 
 ---
 
