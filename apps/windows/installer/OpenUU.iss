@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "0.7.14"
+  #define MyAppVersion "0.7.15"
 #endif
 
 #ifndef PublishDir
@@ -52,11 +52,25 @@ VersionInfoProductName={#MyAppName}
 Name: "chinesesimplified"; MessagesFile: "compiler:Default.isl,ChineseSimplified.isl"
 Name: "chinesetraditional"; MessagesFile: "compiler:Default.isl,ChineseTraditional.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "japanese"; MessagesFile: "compiler:Languages\Japanese.isl"
+Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
+Name: "german"; MessagesFile: "compiler:Languages\German.isl"
+Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
+Name: "french"; MessagesFile: "compiler:Languages\French.isl"
+Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
+Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [CustomMessages]
 chinesesimplified.ShortcutComment=OpenUU - 免费开源远程控制与单应用无缝窗口工具
 chinesetraditional.ShortcutComment=OpenUU - 免費開源遠端控制與單應用無縫視窗工具
 english.ShortcutComment=OpenUU - Free open-source remote control & seamless app windows
+japanese.ShortcutComment=OpenUU - 無料・オープンソースのリモート操作＆シームレスアプリウィンドウツール
+korean.ShortcutComment=OpenUU - 무료 오픈소스 원격 제어 및 개별 앱 창 도구
+german.ShortcutComment=OpenUU – Kostenlose Open-Source-Fernsteuerung & nahtlose App-Fenster
+spanish.ShortcutComment=OpenUU - Control remoto gratuito y de código abierto con ventanas integradas
+french.ShortcutComment=OpenUU - Contrôle à distance gratuit et open source avec fenêtres d'applications transparentes
+brazilianportuguese.ShortcutComment=OpenUU - Controle remoto gratuito e open source com janelas individuais
+russian.ShortcutComment=OpenUU — бесплатное удалённое управление и бесшовные окна приложений
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"

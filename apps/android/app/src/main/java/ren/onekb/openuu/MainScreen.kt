@@ -1519,47 +1519,73 @@ private fun SettingsAndLogsSheet(
 
             // Language Selector block
             val appLangSelection by viewModel.appLanguage.collectAsState()
+            var langMenuExpanded by remember { mutableStateOf(false) }
             Surface(
                 color = SurfaceElevated,
                 shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(0.5.dp, BorderHairline),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { langMenuExpanded = true }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(tr("lang.section_title"), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(BgObsidian)
-                            .padding(2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        AppLanguage.entries.forEach { option ->
-                            val selected = appLangSelection == option
-                            Surface(
-                                onClick = { viewModel.setAppLanguage(option) },
-                                color = if (selected) SurfaceElevated else Color.Transparent,
-                                shape = RoundedCornerShape(6.dp),
-                                border = if (selected) BorderStroke(0.5.dp, BorderHairline) else null,
-                                modifier = Modifier.weight(1f)
+                    Box {
+                        Surface(
+                            color = BgObsidian,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(0.5.dp, BorderHairline)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 2.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = if (option == AppLanguage.SYSTEM) tr("lang.follow_system") else option.displayName,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) TextPrimary else TextSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(
+                                    text = if (appLangSelection == AppLanguage.SYSTEM) tr("lang.follow_system") else appLangSelection.displayName,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text("▾", fontSize = 11.sp, color = TextSecondary)
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = langMenuExpanded,
+                            onDismissRequest = { langMenuExpanded = false }
+                        ) {
+                            AppLanguage.entries.forEach { option ->
+                                val selected = appLangSelection == option
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (option == AppLanguage.SYSTEM) tr("lang.follow_system") else option.displayName,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (selected) StatusOnline else TextPrimary
+                                        )
+                                    },
+                                    trailingIcon = if (selected) {
+                                        {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = null,
+                                                tint = StatusOnline,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        viewModel.setAppLanguage(option)
+                                        langMenuExpanded = false
+                                    }
+                                )
                             }
                         }
                     }

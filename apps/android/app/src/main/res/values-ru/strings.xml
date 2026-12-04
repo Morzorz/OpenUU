@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">OpenUU</string>
+    <string name="accessibility_service_label">Служба удалённого управления OpenUU</string>
+    <string name="accessibility_service_description">Используется хостом OpenUU на Android для выполнения касаний, свайпов и навигации по командам авторизованного устройства.</string>
+</resources>

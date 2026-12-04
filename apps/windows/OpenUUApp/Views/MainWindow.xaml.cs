@@ -127,6 +127,11 @@ public partial class MainWindow : Window
         _syncingUi = true;
         try
         {
+            LanguageCombo.Items.Clear();
+            foreach (var langOpt in Enum.GetValues<AppLanguage>())
+                LanguageCombo.Items.Add(langOpt.GetDisplayName());
+            LanguageCombo.SelectedIndex = (int)_state.SelectedLanguage;
+
             LogLevelCombo.Items.Clear();
             foreach (var level in Enum.GetValues<OpenUULogLevel>())
                 LogLevelCombo.Items.Add(level.GetLabel());
@@ -286,10 +291,8 @@ public partial class MainWindow : Window
             }
 
             // Security & Quality Page
-            LangSystemBtn.Style = (Style)FindResource(_state.SelectedLanguage == AppLanguage.System ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
-            LangZhHansBtn.Style = (Style)FindResource(_state.SelectedLanguage == AppLanguage.ZhHans ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
-            LangZhHantBtn.Style = (Style)FindResource(_state.SelectedLanguage == AppLanguage.ZhHant ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
-            LangEnBtn.Style = (Style)FindResource(_state.SelectedLanguage == AppLanguage.En ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
+            if (LanguageCombo.SelectedIndex != (int)_state.SelectedLanguage)
+                LanguageCombo.SelectedIndex = (int)_state.SelectedLanguage;
 
             Fps30Btn.Style = (Style)FindResource(_state.TargetFps == 30 ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
             Fps45Btn.Style = (Style)FindResource(_state.TargetFps == 45 ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
@@ -1666,10 +1669,12 @@ public partial class MainWindow : Window
         RebuildDeviceBookPage();
     }
 
-    private void LangSystemBtn_Click(object sender, RoutedEventArgs e) => _state.SelectedLanguage = AppLanguage.System;
-    private void LangZhHansBtn_Click(object sender, RoutedEventArgs e) => _state.SelectedLanguage = AppLanguage.ZhHans;
-    private void LangZhHantBtn_Click(object sender, RoutedEventArgs e) => _state.SelectedLanguage = AppLanguage.ZhHant;
-    private void LangEnBtn_Click(object sender, RoutedEventArgs e) => _state.SelectedLanguage = AppLanguage.En;
+    private void LanguageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingUi || !IsInitialized) return;
+        if (LanguageCombo.SelectedIndex >= 0)
+            _state.SelectedLanguage = (AppLanguage)LanguageCombo.SelectedIndex;
+    }
 
     private void Fps30Btn_Click(object sender, RoutedEventArgs e) => _state.TargetFps = 30;
     private void Fps45Btn_Click(object sender, RoutedEventArgs e) => _state.TargetFps = 45;

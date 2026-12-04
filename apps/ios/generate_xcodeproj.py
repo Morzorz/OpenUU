@@ -44,7 +44,7 @@ def generate() -> None:
     assets_ref_uuid = uid("FileRef::Assets.xcassets")
     assets_build_uuid = uid("BuildFile::Assets.xcassets")
 
-    infoplist_l10n_langs = ["en", "zh-Hans", "zh-Hant"]
+    infoplist_l10n_langs = ["en", "zh-Hans", "zh-Hant", "ja", "ko", "de", "es", "fr", "pt-BR", "ru"]
     infoplist_variant_uuid = uid("VariantGroup::InfoPlist.strings")
     infoplist_build_uuid = uid("BuildFile::InfoPlist.strings")
     infoplist_refs = [
@@ -235,6 +235,13 @@ def generate() -> None:
     lines.append("\t\t\t\ten,")
     lines.append("\t\t\t\t\"zh-Hans\",")
     lines.append("\t\t\t\t\"zh-Hant\",")
+    lines.append("\t\t\t\tja,")
+    lines.append("\t\t\t\tko,")
+    lines.append("\t\t\t\tde,")
+    lines.append("\t\t\t\tes,")
+    lines.append("\t\t\t\tfr,")
+    lines.append("\t\t\t\t\"pt-BR\",")
+    lines.append("\t\t\t\tru,")
     lines.append("\t\t\t\tBase,")
     lines.append("\t\t\t);")
     lines.append(f"\t\t\tmainGroup = {main_group_uuid};")
@@ -334,7 +341,7 @@ def generate() -> None:
 
     target_common = """\t\t\t\tASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 \t\t\t\tCODE_SIGN_STYLE = Automatic;
-\t\t\t\tCURRENT_PROJECT_VERSION = 714;
+\t\t\t\tCURRENT_PROJECT_VERSION = 715;
 \t\t\t\tENABLE_PREVIEWS = YES;
 \t\t\t\tFRAMEWORK_SEARCH_PATHS = (
 \t\t\t\t\t"$(inherited)",
@@ -347,7 +354,7 @@ def generate() -> None:
 \t\t\t\t\t"$(inherited)",
 \t\t\t\t\t"@executable_path/Frameworks",
 \t\t\t\t);
-\t\t\t\tMARKETING_VERSION = 0.7.14;
+\t\t\t\tMARKETING_VERSION = 0.7.15;
 \t\t\t\tOTHER_LDFLAGS = (
 \t\t\t\t\t"$(inherited)",
 \t\t\t\t\t"-lc++",

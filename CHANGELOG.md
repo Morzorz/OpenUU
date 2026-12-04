@@ -2,6 +2,18 @@
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。
 
+## [v0.7.15] - 2026-12-04
+
+### 🌍 全平台与官网扩展至 10 种语言（新增日 / 韩 / 德 / 西 / 法 / 葡(巴西) / 俄）
+- **macOS / Windows / Android / iOS 四端扩展至 10 种完整界面语言**：
+  - 在简体中文、繁體中文、English 基础上，新增 **日本語 (`ja`)、한국어 (`ko`)、Deutsch (`de`)、Español (`es`)、Français (`fr`)、Português (Brasil) (`pt-BR`)、Русский (`ru`)** 全部界面、核心连接状态提示与系统级本地化文案；
+  - 升级四端语言选择器为适配多语种的下拉/菜单控件（macOS 原生菜单选择器、iOS 原生列表、Android 下拉菜单、Windows 下拉框），保留「跟随系统」自动匹配与免重启实时热切换；
+  - 补齐 macOS / iOS 全部 10 套 `.lproj/InfoPlist.strings`、Android 10 套 `values-*/strings.xml` 及 Windows Inno Setup 10 语种官方安装脚本与快捷方式说明。
+- **官网支持 10 种语言按需加载与即时切换**：
+  - [openuu.1kb.ren](https://openuu.1kb.ren) 导航栏语言菜单支持全部 10 种语言自动识别与实时切换，新增语种通过静态 `/i18n/<lang>.json` 边缘按需加载，不增加首屏体积。
+
+---
+
 ## [v0.7.14] - 2026-12-03
 
 ### 🌐 全平台四端与官网多语言支持（简体中文 / 繁體中文 / English）

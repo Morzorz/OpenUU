@@ -22,8 +22,9 @@ struct SecurityAndQualityView: View {
                                 Text(option.displayName).tag(option)
                             }
                         }
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: 420)
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(width: 240, alignment: .leading)
                         Spacer()
                     }
                     .padding(10)

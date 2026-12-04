@@ -7,12 +7,26 @@ import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import ren.onekb.openuu.l10n.l10nStrings_de
+import ren.onekb.openuu.l10n.l10nStrings_es
+import ren.onekb.openuu.l10n.l10nStrings_fr
+import ren.onekb.openuu.l10n.l10nStrings_ja
+import ren.onekb.openuu.l10n.l10nStrings_ko
+import ren.onekb.openuu.l10n.l10nStrings_ptBR
+import ren.onekb.openuu.l10n.l10nStrings_ru
 
 enum class AppLanguage(val code: String) {
     SYSTEM("system"),
     ZH_HANS("zh-Hans"),
     ZH_HANT("zh-Hant"),
-    EN("en");
+    EN("en"),
+    JA("ja"),
+    KO("ko"),
+    DE("de"),
+    ES("es"),
+    FR("fr"),
+    PT_BR("pt-BR"),
+    RU("ru");
 
     val displayName: String
         get() = when (this) {
@@ -20,18 +34,32 @@ enum class AppLanguage(val code: String) {
             ZH_HANS -> "简体中文"
             ZH_HANT -> "繁體中文"
             EN -> "English"
+            JA -> "日本語"
+            KO -> "한국어"
+            DE -> "Deutsch"
+            ES -> "Español"
+            FR -> "Français"
+            PT_BR -> "Português (Brasil)"
+            RU -> "Русский"
         }
 
     companion object {
         fun fromCode(raw: String?): AppLanguage =
-            entries.firstOrNull { it.code == raw?.trim() } ?: SYSTEM
+            entries.firstOrNull { it.code.equals(raw?.trim(), ignoreCase = true) } ?: SYSTEM
     }
 }
 
 enum class ResolvedLanguage(val code: String) {
     ZH_HANS("zh-Hans"),
     ZH_HANT("zh-Hant"),
-    EN("en");
+    EN("en"),
+    JA("ja"),
+    KO("ko"),
+    DE("de"),
+    ES("es"),
+    FR("fr"),
+    PT_BR("pt-BR"),
+    RU("ru");
 
     companion object {
         fun fromSystem(): ResolvedLanguage {
@@ -46,7 +74,16 @@ enum class ResolvedLanguage(val code: String) {
                 }
                 return ZH_HANS
             }
-            return EN
+            return when (lang) {
+                "ja" -> JA
+                "ko" -> KO
+                "de" -> DE
+                "es" -> ES
+                "fr" -> FR
+                "pt" -> PT_BR
+                "ru" -> RU
+                else -> EN
+            }
         }
 
         fun resolve(selection: AppLanguage): ResolvedLanguage = when (selection) {
@@ -54,6 +91,13 @@ enum class ResolvedLanguage(val code: String) {
             AppLanguage.ZH_HANS -> ZH_HANS
             AppLanguage.ZH_HANT -> ZH_HANT
             AppLanguage.EN -> EN
+            AppLanguage.JA -> JA
+            AppLanguage.KO -> KO
+            AppLanguage.DE -> DE
+            AppLanguage.ES -> ES
+            AppLanguage.FR -> FR
+            AppLanguage.PT_BR -> PT_BR
+            AppLanguage.RU -> RU
         }
     }
 }
@@ -109,19 +153,112 @@ object L10n {
 
     fun t(key: String, vararg args: Any): String = tFor(current, key, *args)
 
+    private fun extraTable(lang: ResolvedLanguage): Map<String, String>? = when (lang) {
+        ResolvedLanguage.JA -> l10nStrings_ja
+        ResolvedLanguage.KO -> l10nStrings_ko
+        ResolvedLanguage.DE -> l10nStrings_de
+        ResolvedLanguage.ES -> l10nStrings_es
+        ResolvedLanguage.FR -> l10nStrings_fr
+        ResolvedLanguage.PT_BR -> l10nStrings_ptBR
+        ResolvedLanguage.RU -> l10nStrings_ru
+        else -> null
+    }
+
     fun tFor(lang: ResolvedLanguage, key: String, vararg args: Any): String {
-        val entry = strings[key] ?: return key
-        val tpl = when (lang) {
-            ResolvedLanguage.ZH_HANS -> entry.zhHans
-            ResolvedLanguage.ZH_HANT -> entry.zhHant
-            ResolvedLanguage.EN -> entry.en
+        val extraVal = extraTable(lang)?.get(key)
+        val tpl = extraVal ?: run {
+            val entry = strings[key] ?: return key
+            when (lang) {
+                ResolvedLanguage.ZH_HANS -> entry.zhHans
+                ResolvedLanguage.ZH_HANT -> entry.zhHant
+                else -> entry.en
+            }
         }
         return if (args.isEmpty()) tpl else String.format(Locale.US, tpl, *args)
+    }
+
+    private val coreExactKeyMap: Map<String, String> = mapOf(
+        "未启动" to "core.exact.not_started",
+        "已停止" to "core.exact.stopped",
+        "正在连接跨网打洞/中继网络..." to "core.exact.connecting_wan",
+        "跨网就绪（寻址服务 + 中继在线）" to "core.exact.wan_ready",
+        "寻址服务已注册（直连 IPv6/UDP 就绪）" to "core.exact.coord_ready",
+        "跨网中继已就绪（未配寻址服，可复制连接串跨网直连）" to "core.exact.relay_only",
+        "局域网 / IPv6 直连就绪" to "core.exact.lan_ready",
+        "局域网直连未响应，正在自动切换跨网穿透通道..." to "core.exact.lan_timeout",
+        "正在解析跨网连接串并提取候选路由..." to "core.exact.parse_ticket",
+        "寻址服务未命中，正在使用本地缓存地址尝试重连..." to "core.exact.coord_miss",
+        "未配置 9 位设备码寻址服务地址：请在「网络与日志」点击「使用公共服务域名」，或直接粘贴被控端复制的 openuu:// 跨网连接串" to "core.exact.no_coord_mobile",
+        "正在准备对端公钥直连与加密中继路由..." to "core.exact.prep_routes",
+        "正在初始化本机打洞组件并探测本地 NAT 公网映射..." to "core.exact.init_nat",
+        "连接超时：双方中继或直连 UDP 不可达" to "core.exact.timeout_udp",
+        "原连接串可能已变更，正在向寻址服务查询最新地址..." to "core.exact.ticket_stale",
+        "已获取最新在线地址，正在初始化第 2 次穿透重连..." to "core.exact.retry_2nd",
+        "检测到本机网络通道可能已失效，正在重建打洞组件并自动重试..." to "core.exact.rebuild_net",
+        "重试连接超时（22s）：请检查双方网络/代理或自建中继连通性" to "core.exact.retry_timeout",
+        "配对端口或 6 位配对码为空" to "core.exact.adb_pair_empty",
+        "6 位配对码不匹配，请确认数字后重试" to "core.exact.adb_pair_mismatch",
+        "无线调试配对握手超时" to "core.exact.adb_pair_timeout",
+        "无线调试连接端口或命令为空" to "core.exact.adb_port_empty",
+        "无线调试 TLS 握手超时" to "core.exact.adb_tls_timeout",
+        "执行 ADB Shell 命令超时" to "core.exact.adb_cmd_timeout"
+    )
+
+    private fun translateCoreExtra(raw: String, extra: Map<String, String>): String {
+        fun trFrag(s: String): String = s
+            .replace("设备代码不存在或访问密码错误", extra["core.frag.invalid_code_pin"] ?: "Invalid device code or access password")
+            .replace("尝试次数过多，请稍后再试", extra["core.frag.rate_limited"] ?: "Too many attempts, please try again later")
+            .replace("（无中继地址，候选直连IP=", extra["core.frag.no_relay_ips"] ?: " (no relay, direct IP candidates=")
+            .replace("（目标中继=", extra["core.frag.target_relay"] ?: " (relay=")
+            .replace("，候选直连IP=", extra["core.frag.direct_ips"] ?: ", direct IP candidates=")
+            .replace("）", ")")
+            .replace("局域网直连", extra["core.frag.lan_direct"] ?: "LAN Direct")
+            .replace("P2P 直连", extra["core.frag.p2p_direct"] ?: "P2P Direct")
+            .replace("中继保底", extra["core.frag.relay"] ?: "Relay")
+            .replace("加密中继", extra["core.frag.encrypted_relay"] ?: "Encrypted Relay")
+
+        fun fmt(key: String, arg: String): String =
+            (extra[key] ?: "%s").replace("%s", arg)
+
+        coreExactKeyMap[raw]?.let { k -> extra[k]?.let { return it } }
+        if (raw.startsWith("error: ")) return fmt("core.tpl.error", translateCoreExtra(raw.removePrefix("error: "), extra))
+        if (raw.startsWith("正在解析目标地址 ") && raw.endsWith("...")) return fmt("core.tpl.resolving_addr", raw.removePrefix("正在解析目标地址 ").removeSuffix("..."))
+        if (raw.startsWith("正在解析历史直连地址 ") && raw.endsWith("...")) return fmt("core.tpl.resolving_cached", raw.removePrefix("正在解析历史直连地址 ").removeSuffix("..."))
+        if (raw.startsWith("正在向 ") && raw.endsWith(" 发起 QUIC 加密握手与身份验证...")) return fmt("core.tpl.quic_handshake", raw.removePrefix("正在向 ").removeSuffix(" 发起 QUIC 加密握手与身份验证..."))
+        if (raw.startsWith("正在查询设备代码 ") && raw.endsWith(" 的在线地址与中继路由...")) return fmt("core.tpl.lookup_code", raw.removePrefix("正在查询设备代码 ").removeSuffix(" 的在线地址与中继路由..."))
+        if (raw.startsWith("已获取目标节点路由")) return fmt("core.tpl.resolved_route", trFrag(raw.removePrefix("已获取目标节点路由")))
+        if (raw.startsWith("正在通过 ") && raw.endsWith(" 尝试穿透连接目标设备...")) return fmt("core.tpl.traversal_via", trFrag(raw.removePrefix("正在通过 ").removeSuffix(" 尝试穿透连接目标设备...")))
+        if (raw.startsWith("正在通过 ") && raw.endsWith(" 重试连接目标设备...")) return fmt("core.tpl.retry_via", trFrag(raw.removePrefix("正在通过 ").removeSuffix(" 重试连接目标设备...")))
+        if (raw.startsWith("正在尝试局域网直连 ") && raw.endsWith("...")) return fmt("core.tpl.try_lan", raw.removePrefix("正在尝试局域网直连 ").removeSuffix("..."))
+        if (raw.startsWith("已建立跨网安全通道（") && raw.endsWith("），正在验证设备访问权限...")) return fmt("core.tpl.wan_tunnel", trFrag(raw.removePrefix("已建立跨网安全通道（").removeSuffix("），正在验证设备访问权限...")))
+        if (raw.startsWith("寻址服务返回异常 (")) return fmt("core.tpl.coord_err", trFrag(raw.removePrefix("寻址服务返回异常 ")))
+        if (raw.startsWith("寻址服务请求失败: ")) return fmt("core.tpl.coord_req_fail", raw.removePrefix("寻址服务请求失败: "))
+        if (raw.startsWith("寻址服务暂不可达（")) return fmt("core.tpl.coord_unreachable", raw.removePrefix("寻址服务暂不可达（").removeSuffix("）"))
+        if (raw.startsWith("访问密码或身份认证失败: ")) return fmt("core.tpl.auth_fail", raw.removePrefix("访问密码或身份认证失败: "))
+        if (raw.startsWith("建立穿透通道失败: ")) return fmt("core.tpl.tunnel_fail", raw.removePrefix("建立穿透通道失败: "))
+        if (raw.startsWith("直连失败 (")) return fmt("core.tpl.direct_fail", raw.removePrefix("直连失败 "))
+        if (raw.startsWith("无法连接目标地址 ")) return fmt("core.tpl.cannot_connect", raw.removePrefix("无法连接目标地址 "))
+        if (raw.startsWith("无法解析地址 ")) return fmt("core.tpl.cannot_resolve", raw.removePrefix("无法解析地址 "))
+        if (raw.startsWith("跨网连接串无效: ")) return fmt("core.tpl.invalid_ticket", raw.removePrefix("跨网连接串无效: "))
+        if (raw.startsWith("寻址服务注册失败: ")) return fmt("core.tpl.coord_reg_fail", raw.removePrefix("寻址服务注册失败: "))
+        if (raw.startsWith("无法连接无线调试配对端口 ")) return fmt("core.tpl.adb_pair_conn_fail", raw.removePrefix("无法连接无线调试配对端口 "))
+        if (raw.startsWith("连接无线调试配对端口超时 ")) return fmt("core.tpl.adb_pair_conn_timeout", raw.removePrefix("连接无线调试配对端口超时 "))
+        if (raw.startsWith("无线调试配对失败: ")) return fmt("core.tpl.adb_pair_fail", raw.removePrefix("无线调试配对失败: "))
+        if (raw.startsWith("无法连接无线调试端口 ")) return fmt("core.tpl.adb_conn_fail", raw.removePrefix("无法连接无线调试端口 "))
+        if (raw.startsWith("连接无线调试端口超时 ")) return fmt("core.tpl.adb_conn_timeout", raw.removePrefix("连接无线调试端口超时 "))
+        if (raw.startsWith("无线调试鉴权失败（若尚未配对，请先进行配对码配对）: ")) return fmt("core.tpl.adb_auth_fail", raw.removePrefix("无线调试鉴权失败（若尚未配对，请先进行配对码配对）: "))
+        if (raw.startsWith("执行 ADB Shell 命令失败: ")) return fmt("core.tpl.adb_cmd_fail", raw.removePrefix("执行 ADB Shell 命令失败: "))
+        if (raw.startsWith("构建 ADB TLS 证书失败: ")) return fmt("core.tpl.adb_cert_fail", raw.removePrefix("构建 ADB TLS 证书失败: "))
+        if (raw.startsWith("初始化 ADB TLS 配置失败: ")) return fmt("core.tpl.adb_tls_init_fail", raw.removePrefix("初始化 ADB TLS 配置失败: "))
+        if (raw.startsWith("RSA-2048 密钥生成失败: ")) return fmt("core.tpl.adb_rsa_fail", raw.removePrefix("RSA-2048 密钥生成失败: "))
+        if (raw.startsWith("导出 PKCS#8 密钥失败: ")) return fmt("core.tpl.adb_pkcs8_fail", raw.removePrefix("导出 PKCS#8 密钥失败: "))
+        return trFrag(raw)
     }
 
     fun translateCoreMessage(raw: String): String {
         val lang = current
         if (lang == ResolvedLanguage.ZH_HANS || raw.isEmpty()) return raw
+        extraTable(lang)?.let { return translateCoreExtra(raw, it) }
 
         coreExactMap[raw]?.let { pair ->
             return if (lang == ResolvedLanguage.ZH_HANT) pair.zhHant else pair.en
@@ -301,7 +438,7 @@ object L10n {
                 .replace("P2P 直连", "P2P 直連")
                 .replace("中继保底", "中繼備援")
                 .replace("加密中继", "加密中繼")
-            ResolvedLanguage.EN -> text
+            else -> text
                 .replace("设备代码不存在或访问密码错误", "Invalid device code or access password")
                 .replace("尝试次数过多，请稍后再试", "Too many attempts, please try again later")
                 .replace("（无中继地址，候选直连IP=", " (no relay, direct IP candidates=")

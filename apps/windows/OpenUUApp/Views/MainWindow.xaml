@@ -49,7 +49,7 @@
                                    FontWeight="Bold"
                                    Foreground="{StaticResource TextPrimary}" />
                         <TextBlock x:Name="SidebarVersionText"
-                                   Text="v0.7.14"
+                                   Text="v0.7.15"
                                    FontSize="10"
                                    FontFamily="Consolas"
                                    Foreground="{StaticResource TextSecondary}"
@@ -735,12 +735,9 @@
                         <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,16">
                             <StackPanel>
                                 <TextBlock Text="{DynamicResource L_lang_card_title}" FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,12" />
-                                <StackPanel Orientation="Horizontal">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBlock Text="{DynamicResource L_lang_display_label}" MinWidth="132" Margin="0,0,8,0" VerticalAlignment="Center" FontSize="13" Foreground="{StaticResource TextPrimary}" />
-                                    <Button x:Name="LangSystemBtn" Content="{DynamicResource L_lang_follow_system}" Margin="0,0,8,0" Padding="12,6" Click="LangSystemBtn_Click" />
-                                    <Button x:Name="LangZhHansBtn" Content="简体中文" Margin="0,0,8,0" Padding="12,6" Click="LangZhHansBtn_Click" />
-                                    <Button x:Name="LangZhHantBtn" Content="繁體中文" Margin="0,0,8,0" Padding="12,6" Click="LangZhHantBtn_Click" />
-                                    <Button x:Name="LangEnBtn" Content="English" Padding="12,6" Click="LangEnBtn_Click" />
+                                    <ComboBox x:Name="LanguageCombo" Width="260" Height="30" SelectionChanged="LanguageCombo_SelectionChanged" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>

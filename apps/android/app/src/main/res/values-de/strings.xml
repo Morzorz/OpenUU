@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">OpenUU</string>
+    <string name="accessibility_service_label">OpenUU Fernsteuerung (Touch)</string>
+    <string name="accessibility_service_description">Wird vom OpenUU Android-Host genutzt, um Tippen, Wischen und Navigation durch eine autorisierte Fernsteuerung auszuführen.</string>
+</resources>

@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo "0.7.14")"
-APP_BUILD="714"
+APP_VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo "0.7.15")"
+APP_BUILD="715"
 export PATH="$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/bin:$HOME/.cargo/bin:$PATH"
 export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-/tmp/openuu-clang-cache}"
 
@@ -29,7 +29,17 @@ APP_DIR="$ROOT_DIR/build/OpenUU.app"
 
 echo "==> 3/3 Packaging standalone $APP_DIR ..."
 rm -rf "$APP_DIR"
-mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources/zh-Hans.lproj" "$APP_DIR/Contents/Resources/zh-Hant.lproj" "$APP_DIR/Contents/Resources/en.lproj"
+mkdir -p "$APP_DIR/Contents/MacOS" \
+  "$APP_DIR/Contents/Resources/zh-Hans.lproj" \
+  "$APP_DIR/Contents/Resources/zh-Hant.lproj" \
+  "$APP_DIR/Contents/Resources/en.lproj" \
+  "$APP_DIR/Contents/Resources/ja.lproj" \
+  "$APP_DIR/Contents/Resources/ko.lproj" \
+  "$APP_DIR/Contents/Resources/de.lproj" \
+  "$APP_DIR/Contents/Resources/es.lproj" \
+  "$APP_DIR/Contents/Resources/fr.lproj" \
+  "$APP_DIR/Contents/Resources/pt-BR.lproj" \
+  "$APP_DIR/Contents/Resources/ru.lproj"
 cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/OpenUU"
 if [ -f "$ROOT_DIR/apps/macos/Resources/AppIcon.icns" ]; then
   cp "$ROOT_DIR/apps/macos/Resources/AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
@@ -65,6 +75,62 @@ cat > "$APP_DIR/Contents/Resources/en.lproj/InfoPlist.strings" << 'EOF'
 "NSAudioCaptureUsageDescription" = "OpenUU needs System Audio Recording permission to stream remote app audio and mute the host speaker while connected.";
 EOF
 
+cat > "$APP_DIR/Contents/Resources/ja.lproj/InfoPlist.strings" << 'EOF'
+"CFBundleDisplayName" = "OpenUU";
+"CFBundleName" = "OpenUU";
+"NSLocalNetworkUsageDescription" = "OpenUU が同一ネットワーク上の他の Mac を自動検出し接続するために、ローカルネットワークへのアクセスが必要です。";
+"NSScreenCaptureUsageDescription" = "OpenUU が選択した単一アプリウィンドウをリアルタイムにキャプチャするため、画面収録権限が必要です。";
+"NSAudioCaptureUsageDescription" = "リモート操作中にアプリの音声を操作側へ送信し、ホスト側のスピーカーを自動ミュートするため、システムオーディオ録音権限が必要です。";
+EOF
+
+cat > "$APP_DIR/Contents/Resources/ko.lproj/InfoPlist.strings" << 'EOF'
+"CFBundleDisplayName" = "OpenUU";
+"CFBundleName" = "OpenUU";
+"NSLocalNetworkUsageDescription" = "OpenUU가 로컬 네트워크에서 다른 Mac을 자동으로 찾고 연결하려면 로컬 네트워크 접근 권한이 필요합니다.";
+"NSScreenCaptureUsageDescription" = "OpenUU가 선택한 개별 앱 창을 실시간으로 전송하려면 화면 기록 권한이 필요합니다.";
+"NSAudioCaptureUsageDescription" = "원격 제어 중 앱 오디오를 컨트롤러로 전송하고 호스트 스피커를 자동 음소거하려면 시스템 오디오 녹음 권한이 필요합니다.";
+EOF
+
+cat > "$APP_DIR/Contents/Resources/de.lproj/InfoPlist.strings" << 'EOF'
+"CFBundleDisplayName" = "OpenUU";
+"CFBundleName" = "OpenUU";
+"NSLocalNetworkUsageDescription" = "OpenUU benötigt Zugriff auf das lokale Netzwerk, um deinen anderen Mac zu finden und zu verbinden.";
+"NSScreenCaptureUsageDescription" = "OpenUU benötigt die Berechtigung „Bildschirmaufnahme“, um ausgewählte App-Fenster live zu übertragen.";
+"NSAudioCaptureUsageDescription" = "OpenUU benötigt die Berechtigung „Systemaudioaufnahme“, um App-Audio zu übertragen und den Host-Lautsprecher während der Verbindung stummzuschalten.";
+EOF
+
+cat > "$APP_DIR/Contents/Resources/es.lproj/InfoPlist.strings" << 'EOF'
+"CFBundleDisplayName" = "OpenUU";
+"CFBundleName" = "OpenUU";
+"NSLocalNetworkUsageDescription" = "OpenUU necesita acceso a la red local para detectar y conectarse a tu otro Mac.";
+"NSScreenCaptureUsageDescription" = "OpenUU necesita permiso de Grabación de pantalla para transmitir las ventanas de aplicaciones que selecciones.";
+"NSAudioCaptureUsageDescription" = "OpenUU necesita permiso de Grabación de audio del sistema para transmitir el sonido remoto y silenciar el altavoz del anfitrión mientras está conectado.";
+EOF
+
+cat > "$APP_DIR/Contents/Resources/fr.lproj/InfoPlist.strings" << 'EOF'
+"CFBundleDisplayName" = "OpenUU";
+"CFBundleName" = "OpenUU";
+"NSLocalNetworkUsageDescription" = "OpenUU a besoin d'accéder au réseau local pour découvrir et se connecter à votre autre Mac.";
+"NSScreenCaptureUsageDescription" = "OpenUU a besoin de l'autorisation d'enregistrement de l'écran pour diffuser les fenêtres d'applications que vous sélectionnez.";
+"NSAudioCaptureUsageDescription" = "OpenUU a besoin de l'autorisation d'enregistrement audio système pour diffuser le son des applications à distance et couper le haut-parleur de l'hôte pendant la connexion.";
+EOF
+
+cat > "$APP_DIR/Contents/Resources/pt-BR.lproj/InfoPlist.strings" << 'EOF'
+"CFBundleDisplayName" = "OpenUU";
+"CFBundleName" = "OpenUU";
+"NSLocalNetworkUsageDescription" = "O OpenUU precisa de acesso à rede local para descobrir e conectar-se ao seu outro Mac.";
+"NSScreenCaptureUsageDescription" = "O OpenUU precisa da permissão de Gravação de Tela para transmitir as janelas de aplicativos selecionadas.";
+"NSAudioCaptureUsageDescription" = "O OpenUU precisa da permissão de Gravação de Áudio do Sistema para transmitir o áudio remoto do app e silenciar o alto-falante do host durante a conexão.";
+EOF
+
+cat > "$APP_DIR/Contents/Resources/ru.lproj/InfoPlist.strings" << 'EOF'
+"CFBundleDisplayName" = "OpenUU";
+"CFBundleName" = "OpenUU";
+"NSLocalNetworkUsageDescription" = "OpenUU требуется доступ к локальной сети для обнаружения и подключения к другим вашим Mac.";
+"NSScreenCaptureUsageDescription" = "OpenUU требуется разрешение на запись экрана для трансляции выбранных окон приложений.";
+"NSAudioCaptureUsageDescription" = "OpenUU требуется доступ к системному аудио, чтобы передавать звук приложений и отключать динамики хоста во время сеанса.";
+EOF
+
 cat > "$APP_DIR/Contents/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -77,6 +143,13 @@ cat > "$APP_DIR/Contents/Info.plist" << EOF
         <string>en</string>
         <string>zh-Hans</string>
         <string>zh-Hant</string>
+        <string>ja</string>
+        <string>ko</string>
+        <string>de</string>
+        <string>es</string>
+        <string>fr</string>
+        <string>pt-BR</string>
+        <string>ru</string>
     </array>
     <key>CFBundleExecutable</key>
     <string>OpenUU</string>

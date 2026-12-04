@@ -578,7 +578,7 @@
         }
       });
     } catch {
-      // Fallback to v0.7.14 built-in URLs
+      // Fallback to v0.7.15 built-in URLs
     }
   }
 

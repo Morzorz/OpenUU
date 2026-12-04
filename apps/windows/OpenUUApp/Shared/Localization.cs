@@ -8,14 +8,28 @@ public enum AppLanguage
     System = 0,
     ZhHans = 1,
     ZhHant = 2,
-    En = 3
+    En = 3,
+    Ja = 4,
+    Ko = 5,
+    De = 6,
+    Es = 7,
+    Fr = 8,
+    PtBr = 9,
+    Ru = 10
 }
 
 public enum ResolvedLanguage
 {
     ZhHans = 0,
     ZhHant = 1,
-    En = 2
+    En = 2,
+    Ja = 3,
+    Ko = 4,
+    De = 5,
+    Es = 6,
+    Fr = 7,
+    PtBr = 8,
+    Ru = 9
 }
 
 public static class AppLanguageExtensions
@@ -25,14 +39,43 @@ public static class AppLanguageExtensions
         AppLanguage.ZhHans => "zh-Hans",
         AppLanguage.ZhHant => "zh-Hant",
         AppLanguage.En => "en",
+        AppLanguage.Ja => "ja",
+        AppLanguage.Ko => "ko",
+        AppLanguage.De => "de",
+        AppLanguage.Es => "es",
+        AppLanguage.Fr => "fr",
+        AppLanguage.PtBr => "pt-BR",
+        AppLanguage.Ru => "ru",
         _ => "system"
     };
 
-    public static AppLanguage FromCode(string? raw) => (raw ?? "").Trim().ToLowerInvariant() switch
+    public static string GetDisplayName(this AppLanguage lang) => lang switch
+    {
+        AppLanguage.ZhHans => "简体中文",
+        AppLanguage.ZhHant => "繁體中文",
+        AppLanguage.En => "English",
+        AppLanguage.Ja => "日本語",
+        AppLanguage.Ko => "한국어",
+        AppLanguage.De => "Deutsch",
+        AppLanguage.Es => "Español",
+        AppLanguage.Fr => "Français",
+        AppLanguage.PtBr => "Português (Brasil)",
+        AppLanguage.Ru => "Русский",
+        _ => L10n.T("lang.follow_system")
+    };
+
+    public static AppLanguage FromCode(string? raw) => (raw ?? "").Trim().ToLowerInvariant().Replace('_', '-') switch
     {
         "zh-hans" or "zh-cn" or "zh-sg" => AppLanguage.ZhHans,
         "zh-hant" or "zh-tw" or "zh-hk" or "zh-mo" => AppLanguage.ZhHant,
         "en" or "en-us" or "en-gb" => AppLanguage.En,
+        "ja" or "ja-jp" => AppLanguage.Ja,
+        "ko" or "ko-kr" => AppLanguage.Ko,
+        "de" or "de-de" or "de-at" or "de-ch" => AppLanguage.De,
+        "es" or "es-es" or "es-mx" or "es-419" => AppLanguage.Es,
+        "fr" or "fr-fr" or "fr-ca" => AppLanguage.Fr,
+        "pt" or "pt-br" or "pt-pt" => AppLanguage.PtBr,
+        "ru" or "ru-ru" => AppLanguage.Ru,
         _ => AppLanguage.System
     };
 }
@@ -71,6 +114,13 @@ public static class L10n
             }
             return ResolvedLanguage.ZhHans;
         }
+        if (name.StartsWith("ja", StringComparison.Ordinal)) return ResolvedLanguage.Ja;
+        if (name.StartsWith("ko", StringComparison.Ordinal)) return ResolvedLanguage.Ko;
+        if (name.StartsWith("de", StringComparison.Ordinal)) return ResolvedLanguage.De;
+        if (name.StartsWith("es", StringComparison.Ordinal)) return ResolvedLanguage.Es;
+        if (name.StartsWith("fr", StringComparison.Ordinal)) return ResolvedLanguage.Fr;
+        if (name.StartsWith("pt", StringComparison.Ordinal)) return ResolvedLanguage.PtBr;
+        if (name.StartsWith("ru", StringComparison.Ordinal)) return ResolvedLanguage.Ru;
         return ResolvedLanguage.En;
     }
 
@@ -79,7 +129,26 @@ public static class L10n
         AppLanguage.ZhHans => ResolvedLanguage.ZhHans,
         AppLanguage.ZhHant => ResolvedLanguage.ZhHant,
         AppLanguage.En => ResolvedLanguage.En,
+        AppLanguage.Ja => ResolvedLanguage.Ja,
+        AppLanguage.Ko => ResolvedLanguage.Ko,
+        AppLanguage.De => ResolvedLanguage.De,
+        AppLanguage.Es => ResolvedLanguage.Es,
+        AppLanguage.Fr => ResolvedLanguage.Fr,
+        AppLanguage.PtBr => ResolvedLanguage.PtBr,
+        AppLanguage.Ru => ResolvedLanguage.Ru,
         _ => ResolveSystemLanguage()
+    };
+
+    private static Dictionary<string, string>? GetExtraTable(ResolvedLanguage lang) => lang switch
+    {
+        ResolvedLanguage.Ja => L10nStrings_ja.Map,
+        ResolvedLanguage.Ko => L10nStrings_ko.Map,
+        ResolvedLanguage.De => L10nStrings_de.Map,
+        ResolvedLanguage.Es => L10nStrings_es.Map,
+        ResolvedLanguage.Fr => L10nStrings_fr.Map,
+        ResolvedLanguage.PtBr => L10nStrings_ptBR.Map,
+        ResolvedLanguage.Ru => L10nStrings_ru.Map,
+        _ => null
     };
 
     public static void Initialize(string? savedCode)
@@ -117,14 +186,17 @@ public static class L10n
         {
             var dict = new ResourceDictionary();
             var lang = Current;
+            var extra = GetExtraTable(lang);
             foreach (var kv in Strings)
             {
-                string val = lang switch
-                {
-                    ResolvedLanguage.ZhHans => kv.Value.ZhHans,
-                    ResolvedLanguage.ZhHant => kv.Value.ZhHant,
-                    _ => kv.Value.En
-                };
+                string val = extra != null && extra.TryGetValue(kv.Key, out var extraVal)
+                    ? extraVal
+                    : lang switch
+                    {
+                        ResolvedLanguage.ZhHans => kv.Value.ZhHans,
+                        ResolvedLanguage.ZhHant => kv.Value.ZhHant,
+                        _ => kv.Value.En
+                    };
                 dict["L_" + kv.Key.Replace('.', '_')] = val;
             }
 
@@ -143,9 +215,13 @@ public static class L10n
 
     public static string T(string key)
     {
+        var lang = Current;
+        var extra = GetExtraTable(lang);
+        if (extra != null && extra.TryGetValue(key, out var extraVal))
+            return extraVal;
         if (!Strings.TryGetValue(key, out var entry))
             return key;
-        return Current switch
+        return lang switch
         {
             ResolvedLanguage.ZhHans => entry.ZhHans,
             ResolvedLanguage.ZhHant => entry.ZhHant,
@@ -180,21 +256,111 @@ public static class L10n
     {
         string trimmed = (display ?? "").Trim();
         if (string.IsNullOrEmpty(trimmed)) return "常用";
-        if (trimmed is "常用" or "Frequent") return "常用";
-        if (trimmed is "办公" or "辦公" or "Work") return "办公";
-        if (trimmed is "家里" or "家裡" or "Home") return "家里";
-        if (trimmed is "服务器" or "伺服器" or "Server") return "服务器";
+        if (trimmed is "常用" or "Frequent" or "よく使う" or "자주 사용" or "Häufig" or "Frecuentes" or "Fréquents" or "Frequentes" or "Частые") return "常用";
+        if (trimmed is "办公" or "辦公" or "Work" or "仕事" or "업무" or "Büro" or "Trabajo" or "Bureau" or "Trabalho" or "Работа") return "办公";
+        if (trimmed is "家里" or "家裡" or "Home" or "自宅" or "집" or "Zuhause" or "Casa" or "Maison" or "Дом") return "家里";
+        if (trimmed is "服务器" or "伺服器" or "Server" or "サーバー" or "서버" or "Servidor" or "Serveur" or "Сервер") return "服务器";
         return trimmed;
     }
 
     public static bool IsIdleReadyText(string? text)
-        => text is "就绪" or "就緒" or "Ready";
+        => text is "就绪" or "就緒" or "Ready" or "準備完了" or "준비됨" or "Bereit" or "Listo" or "Prêt" or "Pronto" or "Готово";
+
+    private static readonly Dictionary<string, string> CoreExactKeyMap = new(StringComparer.Ordinal)
+    {
+        ["未启动"] = "core.exact.not_started",
+        ["已停止"] = "core.exact.stopped",
+        ["正在连接跨网打洞/中继网络..."] = "core.exact.connecting_wan",
+        ["跨网就绪（寻址服务 + 中继在线）"] = "core.exact.wan_ready",
+        ["寻址服务已注册（直连 IPv6/UDP 就绪）"] = "core.exact.coord_ready",
+        ["跨网中继已就绪（未配寻址服，可复制连接串跨网直连）"] = "core.exact.relay_only",
+        ["局域网 / IPv6 直连就绪"] = "core.exact.lan_ready",
+        ["局域网直连未响应，正在自动切换跨网穿透通道..."] = "core.exact.lan_timeout",
+        ["正在解析跨网连接串并提取候选路由..."] = "core.exact.parse_ticket",
+        ["寻址服务未命中，正在使用本地缓存地址尝试重连..."] = "core.exact.coord_miss",
+        ["未配置 9 位设备码寻址服务地址：请在「网络与日志」点击「使用公共服务域名」，或直接粘贴被控端复制的 openuu:// 跨网连接串"] = "core.exact.no_coord_desktop",
+        ["正在准备对端公钥直连与加密中继路由..."] = "core.exact.prep_routes",
+        ["正在初始化本机打洞组件并探测本地 NAT 公网映射..."] = "core.exact.init_nat",
+        ["连接超时：双方中继或直连 UDP 不可达"] = "core.exact.timeout_udp",
+        ["原连接串可能已变更，正在向寻址服务查询最新地址..."] = "core.exact.ticket_stale",
+        ["已获取最新在线地址，正在初始化第 2 次穿透重连..."] = "core.exact.retry_2nd",
+        ["检测到本机网络通道可能已失效，正在重建打洞组件并自动重试..."] = "core.exact.rebuild_net",
+        ["重试连接超时（22s）：请检查双方网络/代理或自建中继连通性"] = "core.exact.retry_timeout"
+    };
+
+    private static string TranslateCoreExtra(string raw, Dictionary<string, string> extra)
+    {
+        string TrFrag(string s) => s
+            .Replace("设备代码不存在或访问密码错误", extra.GetValueOrDefault("core.frag.invalid_code_pin", "Invalid device code or access password"))
+            .Replace("尝试次数过多，请稍后再试", extra.GetValueOrDefault("core.frag.rate_limited", "Too many attempts, please try again later"))
+            .Replace("（无中继地址，候选直连IP=", extra.GetValueOrDefault("core.frag.no_relay_ips", " (no relay, direct IP candidates="))
+            .Replace("（目标中继=", extra.GetValueOrDefault("core.frag.target_relay", " (relay="))
+            .Replace("，候选直连IP=", extra.GetValueOrDefault("core.frag.direct_ips", ", direct IP candidates="))
+            .Replace("）", ")")
+            .Replace("局域网直连", extra.GetValueOrDefault("core.frag.lan_direct", "LAN Direct"))
+            .Replace("P2P 直连", extra.GetValueOrDefault("core.frag.p2p_direct", "P2P Direct"))
+            .Replace("中继保底", extra.GetValueOrDefault("core.frag.relay", "Relay"))
+            .Replace("加密中继", extra.GetValueOrDefault("core.frag.encrypted_relay", "Encrypted Relay"));
+
+        string Fmt(string key, string arg)
+            => extra.TryGetValue(key, out var tpl) ? tpl.Replace("{0}", arg) : arg;
+
+        if (CoreExactKeyMap.TryGetValue(raw, out var exactKey) && extra.TryGetValue(exactKey, out var exactVal))
+            return exactVal;
+
+        if (raw.StartsWith("error: ", StringComparison.Ordinal))
+            return Fmt("core.tpl.error", TranslateCoreExtra(raw["error: ".Length..], extra));
+        if (raw.StartsWith("正在解析目标地址 ", StringComparison.Ordinal) && raw.EndsWith("...", StringComparison.Ordinal))
+            return Fmt("core.tpl.resolving_addr", raw["正在解析目标地址 ".Length..^3]);
+        if (raw.StartsWith("正在解析历史直连地址 ", StringComparison.Ordinal) && raw.EndsWith("...", StringComparison.Ordinal))
+            return Fmt("core.tpl.resolving_cached", raw["正在解析历史直连地址 ".Length..^3]);
+        if (raw.StartsWith("正在向 ", StringComparison.Ordinal) && raw.EndsWith(" 发起 QUIC 加密握手与身份验证...", StringComparison.Ordinal))
+            return Fmt("core.tpl.quic_handshake", raw["正在向 ".Length..^" 发起 QUIC 加密握手与身份验证...".Length]);
+        if (raw.StartsWith("正在查询设备代码 ", StringComparison.Ordinal) && raw.EndsWith(" 的在线地址与中继路由...", StringComparison.Ordinal))
+            return Fmt("core.tpl.lookup_code", raw["正在查询设备代码 ".Length..^" 的在线地址与中继路由...".Length]);
+        if (raw.StartsWith("已获取目标节点路由", StringComparison.Ordinal))
+            return Fmt("core.tpl.resolved_route", TrFrag(raw["已获取目标节点路由".Length..]));
+        if (raw.StartsWith("正在通过 ", StringComparison.Ordinal) && raw.EndsWith(" 尝试穿透连接目标设备...", StringComparison.Ordinal))
+            return Fmt("core.tpl.traversal_via", TrFrag(raw["正在通过 ".Length..^" 尝试穿透连接目标设备...".Length]));
+        if (raw.StartsWith("正在通过 ", StringComparison.Ordinal) && raw.EndsWith(" 重试连接目标设备...", StringComparison.Ordinal))
+            return Fmt("core.tpl.retry_via", TrFrag(raw["正在通过 ".Length..^" 重试连接目标设备...".Length]));
+        if (raw.StartsWith("正在尝试局域网直连 ", StringComparison.Ordinal) && raw.EndsWith("...", StringComparison.Ordinal))
+            return Fmt("core.tpl.try_lan", raw["正在尝试局域网直连 ".Length..^3]);
+        if (raw.StartsWith("已建立跨网安全通道（", StringComparison.Ordinal) && raw.EndsWith("），正在验证设备访问权限...", StringComparison.Ordinal))
+            return Fmt("core.tpl.wan_tunnel", TrFrag(raw["已建立跨网安全通道（".Length..^"），正在验证设备访问权限...".Length]));
+        if (raw.StartsWith("寻址服务返回异常 (", StringComparison.Ordinal))
+            return Fmt("core.tpl.coord_err", TrFrag(raw["寻址服务返回异常 ".Length..]));
+        if (raw.StartsWith("寻址服务请求失败: ", StringComparison.Ordinal))
+            return Fmt("core.tpl.coord_req_fail", raw["寻址服务请求失败: ".Length..]);
+        if (raw.StartsWith("寻址服务暂不可达（", StringComparison.Ordinal))
+            return Fmt("core.tpl.coord_unreachable", raw["寻址服务暂不可达（".Length..].TrimEnd('）'));
+        if (raw.StartsWith("访问密码或身份认证失败: ", StringComparison.Ordinal))
+            return Fmt("core.tpl.auth_fail", raw["访问密码或身份认证失败: ".Length..]);
+        if (raw.StartsWith("建立穿透通道失败: ", StringComparison.Ordinal))
+            return Fmt("core.tpl.tunnel_fail", raw["建立穿透通道失败: ".Length..]);
+        if (raw.StartsWith("直连失败 (", StringComparison.Ordinal))
+            return Fmt("core.tpl.direct_fail", raw["直连失败 ".Length..]);
+        if (raw.StartsWith("无法连接目标地址 ", StringComparison.Ordinal))
+            return Fmt("core.tpl.cannot_connect", raw["无法连接目标地址 ".Length..]);
+        if (raw.StartsWith("无法解析地址 ", StringComparison.Ordinal))
+            return Fmt("core.tpl.cannot_resolve", raw["无法解析地址 ".Length..]);
+        if (raw.StartsWith("跨网连接串无效: ", StringComparison.Ordinal))
+            return Fmt("core.tpl.invalid_ticket", raw["跨网连接串无效: ".Length..]);
+        if (raw.StartsWith("寻址服务注册失败: ", StringComparison.Ordinal))
+            return Fmt("core.tpl.coord_reg_fail", raw["寻址服务注册失败: ".Length..]);
+
+        return TrFrag(raw);
+    }
 
     public static string TranslateCoreMessage(string raw)
     {
         var lang = Current;
         if (lang == ResolvedLanguage.ZhHans || string.IsNullOrEmpty(raw))
             return raw;
+
+        var extra = GetExtraTable(lang);
+        if (extra != null)
+            return TranslateCoreExtra(raw, extra);
 
         if (CoreExactMap.TryGetValue(raw, out var exact))
             return lang == ResolvedLanguage.ZhHant ? exact.ZhHant : exact.En;

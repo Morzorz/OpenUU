@@ -1,6 +1,6 @@
 (() => {
   const STORAGE_KEY = "openuu_lang";
-  const SUPPORTED = ["zh-Hans", "zh-Hant", "en"];
+  const SUPPORTED = ["zh-Hans", "zh-Hant", "en", "ja", "ko", "de", "es", "fr", "pt-BR", "ru"];
 
   function normalizeLang(raw) {
     if (!raw || typeof raw !== "string") return null;
@@ -11,9 +11,14 @@
     if (s === "zh" || s === "zh-hans" || s === "zh-cn" || s === "zh-sg" || s.startsWith("zh-hans-") || s.startsWith("zh-")) {
       return "zh-Hans";
     }
-    if (s === "en" || s.startsWith("en-")) {
-      return "en";
-    }
+    if (s === "ja" || s.startsWith("ja-")) return "ja";
+    if (s === "ko" || s.startsWith("ko-")) return "ko";
+    if (s === "de" || s.startsWith("de-")) return "de";
+    if (s === "es" || s.startsWith("es-")) return "es";
+    if (s === "fr" || s.startsWith("fr-")) return "fr";
+    if (s === "pt" || s.startsWith("pt-")) return "pt-BR";
+    if (s === "ru" || s.startsWith("ru-")) return "ru";
+    if (s === "en" || s.startsWith("en-")) return "en";
     return null;
   }
 
@@ -69,7 +74,7 @@
       "hero.more.mobile": "查看 Mac / Windows 电脑版 ›",
       "hero.r1": "支持 Mac · Windows · iOS · 安卓",
       "hero.r2": "完全免费不限速",
-      "hero.r3": "支持简/繁/英多语言",
+      "hero.r3": "支持 10 种语言",
       "hero.ver_prefix": "当前版本 ",
 
       "stage.tablist_aria": "使用效果对比",
@@ -242,7 +247,7 @@
 
       "dl.h2": "免费下载 OpenUU",
       "dl.sub_prefix": "系统已自动为你标出适合当前设备的安装包（最新版本 ",
-      "dl.sub_suffix": "，四端均内置简/繁/英多语言）。",
+      "dl.sub_suffix": "，四端均内置 10 种语言）。",
       "dl.rec": "适合当前设备",
       "dl.mac_title": "Mac 电脑版",
       "dl.mac_desc": "既能控制别的 Mac / Windows 电脑，也能让别的设备连回来。适合 M1 / M2 / M3 / M4 系列芯片苹果电脑（macOS 14 及以上）。",
@@ -276,7 +281,7 @@
       "faq.copy_prompt": "复制一键部署提示词",
 
       "oss.title": "开源不易，去 GitHub 点颗 Star 支持一下？",
-      "oss.desc": "OpenUU 完全免费开源、无广告无套路，现已完整支持 Mac、Windows、iPhone / iPad 与安卓全平台互控及简/繁/英多语言。欢迎前往 GitHub 查看源码、点颗 Star 支持持续迭代，或在 Issues 交流反馈。",
+      "oss.desc": "OpenUU 完全免费开源、无广告无套路，现已完整支持 Mac、Windows、iPhone / iPad 与安卓全平台互控及 10 种语言。欢迎前往 GitHub 查看源码、点颗 Star 支持持续迭代，或在 Issues 交流反馈。",
       "oss.star_btn": "前往 GitHub 点 Star",
       "oss.issue_btn": "提建议 / 反馈问题",
 
@@ -326,7 +331,7 @@
       "hero.more.mobile": "查看 Mac / Windows 電腦版 ›",
       "hero.r1": "支援 Mac · Windows · iOS · Android",
       "hero.r2": "完全免費不限速",
-      "hero.r3": "支援簡/繁/英多語言",
+      "hero.r3": "支援 10 種語言",
       "hero.ver_prefix": "目前版本 ",
 
       "stage.tablist_aria": "使用效果對比",
@@ -499,7 +504,7 @@
 
       "dl.h2": "免費下載 OpenUU",
       "dl.sub_prefix": "系統已自動為你標出適合目前裝置的安裝檔（最新版本 ",
-      "dl.sub_suffix": "，四端均內建簡/繁/英多語言）。",
+      "dl.sub_suffix": "，四端均內建 10 種語言）。",
       "dl.rec": "適合目前裝置",
       "dl.mac_title": "Mac 電腦版",
       "dl.mac_desc": "既能控制別的 Mac / Windows 電腦，也能讓別的裝置連回來。適合 M1 / M2 / M3 / M4 系列晶片蘋果電腦（macOS 14 以上）。",
@@ -533,7 +538,7 @@
       "faq.copy_prompt": "複製一鍵部署提示詞",
 
       "oss.title": "開源不易，去 GitHub 點顆 Star 支持一下？",
-      "oss.desc": "OpenUU 完全免費開源、無廣告無套路，現已完整支援 Mac、Windows、iPhone / iPad 與 Android 全平台互控及簡/繁/英多語言。歡迎前往 GitHub 查看原始碼、點顆 Star 支持持續迭代，或在 Issues 交流回饋。",
+      "oss.desc": "OpenUU 完全免費開源、無廣告無套路，現已完整支援 Mac、Windows、iPhone / iPad 與 Android 全平台互控及 10 種語言。歡迎前往 GitHub 查看原始碼、點顆 Star 支持持續迭代，或在 Issues 交流回饋。",
       "oss.star_btn": "前往 GitHub 點 Star",
       "oss.issue_btn": "提建議 / 回報問題",
 
@@ -583,7 +588,7 @@
       "hero.more.mobile": "View Mac & Windows desktop apps ›",
       "hero.r1": "Mac · Windows · iOS · Android",
       "hero.r2": "Free, no speed caps",
-      "hero.r3": "EN / 简 / 繁 Multilingual",
+      "hero.r3": "10 Languages Built-In",
       "hero.ver_prefix": "Latest ",
 
       "stage.tablist_aria": "Interactive comparison",
@@ -756,7 +761,7 @@
 
       "dl.h2": "Download OpenUU Free",
       "dl.sub_prefix": "Recommended installer for your device is highlighted below (latest ",
-      "dl.sub_suffix": " — English, 简体中文 & 繁體中文 built into all 4 clients).",
+      "dl.sub_suffix": " — 10 languages built into all 4 clients).",
       "dl.rec": "Recommended",
       "dl.mac_title": "macOS",
       "dl.mac_desc": "Both controller and host. Built for Apple Silicon Macs (M1 / M2 / M3 / M4, macOS 14+).",
@@ -790,7 +795,7 @@
       "faq.copy_prompt": "Copy AI Deploy Prompt",
 
       "oss.title": "Enjoying OpenUU? Give us a Star on GitHub!",
-      "oss.desc": "OpenUU is 100% free, open source, and ad-free — supporting Mac, Windows, iPhone / iPad, and Android with English, Simplified Chinese, and Traditional Chinese built in. Star the repo to follow updates or share feedback in Issues.",
+      "oss.desc": "OpenUU is 100% free, open source, and ad-free — supporting Mac, Windows, iPhone / iPad, and Android with 10 languages built in. Star the repo to follow updates or share feedback in Issues.",
       "oss.star_btn": "Star on GitHub",
       "oss.issue_btn": "Feedback / Issues",
 
@@ -813,11 +818,34 @@ Requirements:
   };
 
   let currentLang = detectInitialLang();
+  const pendingLoads = {};
+
+  async function ensureLangLoaded(lang) {
+    if (DICT[lang]) return true;
+    if (pendingLoads[lang]) return pendingLoads[lang];
+    pendingLoads[lang] = fetch(`/i18n/${encodeURIComponent(lang)}.json`, { cache: "force-cache" })
+      .then((resp) => {
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        return resp.json();
+      })
+      .then((pack) => {
+        if (pack && typeof pack === "object") {
+          DICT[lang] = pack;
+          return true;
+        }
+        return false;
+      })
+      .catch(() => false)
+      .finally(() => {
+        delete pendingLoads[lang];
+      });
+    return pendingLoads[lang];
+  }
 
   function t(key, vars) {
-    const pack = DICT[currentLang] || DICT["zh-Hans"];
+    const pack = DICT[currentLang] || DICT["en"] || DICT["zh-Hans"];
     let val = pack[key];
-    if (val === undefined) val = DICT["zh-Hans"][key] ?? key;
+    if (val === undefined) val = DICT["en"][key] ?? DICT["zh-Hans"][key] ?? key;
     if (vars && typeof val === "string") {
       Object.entries(vars).forEach(([k, v]) => {
         val = val.replaceAll(`{${k}}`, String(v));
@@ -872,8 +900,17 @@ Requirements:
     });
   }
 
-  function setLang(raw, persist = true) {
+  async function setLang(raw, persist = true) {
     const next = normalizeLang(raw) || "zh-Hans";
+    if (!DICT[next]) {
+      const ok = await ensureLangLoaded(next);
+      if (!ok) {
+        currentLang = "en";
+        applyDom("en");
+        window.dispatchEvent(new CustomEvent("openuu:langchange", { detail: { lang: "en" } }));
+        return;
+      }
+    }
     currentLang = next;
     if (persist) {
       try {
@@ -925,8 +962,15 @@ Requirements:
     getLang: () => currentLang,
     setLang,
     init: () => {
-      applyDom(currentLang);
       initSwitcher();
+      if (DICT[currentLang]) {
+        applyDom(currentLang);
+      } else {
+        const target = currentLang;
+        currentLang = "en";
+        applyDom("en");
+        setLang(target, false);
+      }
     }
   };
 })();

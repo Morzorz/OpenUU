@@ -8,6 +8,13 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
     case zhHans = "zh-Hans"
     case zhHant = "zh-Hant"
     case en = "en"
+    case ja = "ja"
+    case ko = "ko"
+    case de = "de"
+    case es = "es"
+    case fr = "fr"
+    case ptBR = "pt-BR"
+    case ru = "ru"
 
     var id: String { rawValue }
 
@@ -17,6 +24,13 @@ enum AppLanguage: String, CaseIterable, Identifiable, Sendable {
         case .zhHans: return "简体中文"
         case .zhHant: return "繁體中文"
         case .en: return "English"
+        case .ja: return "日本語"
+        case .ko: return "한국어"
+        case .de: return "Deutsch"
+        case .es: return "Español"
+        case .fr: return "Français"
+        case .ptBR: return "Português (Brasil)"
+        case .ru: return "Русский"
         }
     }
 }
@@ -25,6 +39,13 @@ enum ResolvedLanguage: String, Sendable {
     case zhHans = "zh-Hans"
     case zhHant = "zh-Hant"
     case en = "en"
+    case ja = "ja"
+    case ko = "ko"
+    case de = "de"
+    case es = "es"
+    case fr = "fr"
+    case ptBR = "pt-BR"
+    case ru = "ru"
 
     static func fromSystem() -> ResolvedLanguage {
         for raw in Locale.preferredLanguages {
@@ -35,9 +56,14 @@ enum ResolvedLanguage: String, Sendable {
                 }
                 return .zhHans
             }
-            if norm.hasPrefix("en") {
-                return .en
-            }
+            if norm.hasPrefix("ja") { return .ja }
+            if norm.hasPrefix("ko") { return .ko }
+            if norm.hasPrefix("de") { return .de }
+            if norm.hasPrefix("es") { return .es }
+            if norm.hasPrefix("fr") { return .fr }
+            if norm.hasPrefix("pt") { return .ptBR }
+            if norm.hasPrefix("ru") { return .ru }
+            if norm.hasPrefix("en") { return .en }
         }
         return .en
     }
@@ -48,6 +74,13 @@ enum ResolvedLanguage: String, Sendable {
         case .zhHans: return .zhHans
         case .zhHant: return .zhHant
         case .en: return .en
+        case .ja: return .ja
+        case .ko: return .ko
+        case .de: return .de
+        case .es: return .es
+        case .fr: return .fr
+        case .ptBR: return .ptBR
+        case .ru: return .ru
         }
     }
 }
@@ -118,13 +151,29 @@ enum L10n {
         L10nLockStore.shared.resolved
     }
 
+    private static func extraTable(for lang: ResolvedLanguage) -> [String: String]? {
+        switch lang {
+        case .ja: return l10nStrings_ja
+        case .ko: return l10nStrings_ko
+        case .de: return l10nStrings_de
+        case .es: return l10nStrings_es
+        case .fr: return l10nStrings_fr
+        case .ptBR: return l10nStrings_ptBR
+        case .ru: return l10nStrings_ru
+        case .zhHans, .zhHant, .en: return nil
+        }
+    }
+
     static func t(_ key: String) -> String {
         let lang = current
+        if let extra = extraTable(for: lang), let val = extra[key] {
+            return val
+        }
         if let entry = strings[key] {
             switch lang {
             case .zhHans: return entry.zhHans
             case .zhHant: return entry.zhHant
-            case .en: return entry.en
+            default: return entry.en
             }
         }
         return key
@@ -134,9 +183,117 @@ enum L10n {
         String(format: t(key), locale: Locale(identifier: current.rawValue), arguments: args)
     }
 
+    private static let coreExactKeyMap: [String: String] = [
+        "未启动": "core.exact.not_started",
+        "已停止": "core.exact.stopped",
+        "正在连接跨网打洞/中继网络...": "core.exact.connecting_wan",
+        "跨网就绪（寻址服务 + 中继在线）": "core.exact.wan_ready",
+        "寻址服务已注册（直连 IPv6/UDP 就绪）": "core.exact.coord_ready",
+        "跨网中继已就绪（未配寻址服，可复制连接串跨网直连）": "core.exact.relay_only",
+        "局域网 / IPv6 直连就绪": "core.exact.lan_ready",
+        "局域网直连未响应，正在自动切换跨网穿透通道...": "core.exact.lan_timeout",
+        "正在解析跨网连接串并提取候选路由...": "core.exact.parse_ticket",
+        "寻址服务未命中，正在使用本地缓存地址尝试重连...": "core.exact.coord_miss",
+        "未配置 9 位设备码寻址服务地址：请在「网络与日志」点击「使用公共服务域名」，或直接粘贴被控端复制的 openuu:// 跨网连接串": "core.exact.no_coord_mobile",
+        "正在准备对端公钥直连与加密中继路由...": "core.exact.prep_routes",
+        "正在初始化本机打洞组件并探测本地 NAT 公网映射...": "core.exact.init_nat",
+        "连接超时：双方中继或直连 UDP 不可达": "core.exact.timeout_udp",
+        "原连接串可能已变更，正在向寻址服务查询最新地址...": "core.exact.ticket_stale",
+        "已获取最新在线地址，正在初始化第 2 次穿透重连...": "core.exact.retry_2nd",
+        "检测到本机网络通道可能已失效，正在重建打洞组件并自动重试...": "core.exact.rebuild_net",
+        "重试连接超时（22s）：请检查双方网络/代理或自建中继连通性": "core.exact.retry_timeout",
+    ]
+
+    private static func translateCoreExtra(_ raw: String, extra: [String: String]) -> String? {
+        func trFrag(_ s: String) -> String {
+            s.replacingOccurrences(of: "设备代码不存在或访问密码错误", with: extra["core.frag.invalid_code_pin"] ?? "Invalid device code or access password")
+             .replacingOccurrences(of: "尝试次数过多，请稍后再试", with: extra["core.frag.rate_limited"] ?? "Too many attempts, please try again later")
+             .replacingOccurrences(of: "（无中继地址，候选直连IP=", with: extra["core.frag.no_relay_ips"] ?? " (no relay, direct IP candidates=")
+             .replacingOccurrences(of: "（目标中继=", with: extra["core.frag.target_relay"] ?? " (relay=")
+             .replacingOccurrences(of: "，候选直连IP=", with: extra["core.frag.direct_ips"] ?? ", direct IP candidates=")
+             .replacingOccurrences(of: "）", with: ")")
+             .replacingOccurrences(of: "局域网直连", with: extra["core.frag.lan_direct"] ?? "LAN Direct")
+             .replacingOccurrences(of: "P2P 直连", with: extra["core.frag.p2p_direct"] ?? "P2P Direct")
+             .replacingOccurrences(of: "中继保底", with: extra["core.frag.relay"] ?? "Relay")
+             .replacingOccurrences(of: "加密中继", with: extra["core.frag.encrypted_relay"] ?? "Encrypted Relay")
+        }
+        func fmt(_ key: String, _ arg: String) -> String? {
+            guard let tpl = extra[key] else { return nil }
+            return tpl.replacingOccurrences(of: "%@", with: arg)
+        }
+        if let k = coreExactKeyMap[raw], let v = extra[k] { return v }
+        if raw.hasPrefix("error: ") {
+            return fmt("core.tpl.error", translateCoreMessage(String(raw.dropFirst("error: ".count))))
+        }
+        if raw.hasPrefix("正在解析目标地址 "), raw.hasSuffix("...") {
+            return fmt("core.tpl.resolving_addr", String(raw.dropFirst("正在解析目标地址 ".count).dropLast(3)))
+        }
+        if raw.hasPrefix("正在解析历史直连地址 "), raw.hasSuffix("...") {
+            return fmt("core.tpl.resolving_cached", String(raw.dropFirst("正在解析历史直连地址 ".count).dropLast(3)))
+        }
+        if raw.hasPrefix("正在向 "), raw.hasSuffix(" 发起 QUIC 加密握手与身份验证...") {
+            return fmt("core.tpl.quic_handshake", String(raw.dropFirst("正在向 ".count).dropLast(" 发起 QUIC 加密握手与身份验证...".count)))
+        }
+        if raw.hasPrefix("正在查询设备代码 "), raw.hasSuffix(" 的在线地址与中继路由...") {
+            return fmt("core.tpl.lookup_code", String(raw.dropFirst("正在查询设备代码 ".count).dropLast(" 的在线地址与中继路由...".count)))
+        }
+        if raw.hasPrefix("已获取目标节点路由") {
+            return fmt("core.tpl.resolved_route", trFrag(String(raw.dropFirst("已获取目标节点路由".count))))
+        }
+        if raw.hasPrefix("正在通过 "), raw.hasSuffix(" 尝试穿透连接目标设备...") {
+            return fmt("core.tpl.traversal_via", trFrag(String(raw.dropFirst("正在通过 ".count).dropLast(" 尝试穿透连接目标设备...".count))))
+        }
+        if raw.hasPrefix("正在通过 "), raw.hasSuffix(" 重试连接目标设备...") {
+            return fmt("core.tpl.retry_via", trFrag(String(raw.dropFirst("正在通过 ".count).dropLast(" 重试连接目标设备...".count))))
+        }
+        if raw.hasPrefix("正在尝试局域网直连 "), raw.hasSuffix("...") {
+            return fmt("core.tpl.try_lan", String(raw.dropFirst("正在尝试局域网直连 ".count).dropLast(3)))
+        }
+        if raw.hasPrefix("已建立跨网安全通道（"), raw.hasSuffix("），正在验证设备访问权限...") {
+            return fmt("core.tpl.wan_tunnel", trFrag(String(raw.dropFirst("已建立跨网安全通道（".count).dropLast("），正在验证设备访问权限...".count))))
+        }
+        if raw.hasPrefix("寻址服务返回异常 (") {
+            return fmt("core.tpl.coord_err", trFrag(String(raw.dropFirst("寻址服务返回异常 ".count))))
+        }
+        if raw.hasPrefix("寻址服务请求失败: ") {
+            return fmt("core.tpl.coord_req_fail", String(raw.dropFirst("寻址服务请求失败: ".count)))
+        }
+        if raw.hasPrefix("寻址服务暂不可达（") {
+            return fmt("core.tpl.coord_unreachable", String(raw.dropFirst("寻址服务暂不可达（".count)).trimmingCharacters(in: CharacterSet(charactersIn: "）")))
+        }
+        if raw.hasPrefix("访问密码或身份认证失败: ") {
+            return fmt("core.tpl.auth_fail", String(raw.dropFirst("访问密码或身份认证失败: ".count)))
+        }
+        if raw.hasPrefix("建立穿透通道失败: ") {
+            return fmt("core.tpl.tunnel_fail", String(raw.dropFirst("建立穿透通道失败: ".count)))
+        }
+        if raw.hasPrefix("直连失败 (") {
+            return fmt("core.tpl.direct_fail", String(raw.dropFirst("直连失败 ".count)))
+        }
+        if raw.hasPrefix("无法连接目标地址 ") {
+            return fmt("core.tpl.cannot_connect", String(raw.dropFirst("无法连接目标地址 ".count)))
+        }
+        if raw.hasPrefix("无法解析地址 ") {
+            return fmt("core.tpl.cannot_resolve", String(raw.dropFirst("无法解析地址 ".count)))
+        }
+        if raw.hasPrefix("跨网连接串无效: ") {
+            return fmt("core.tpl.invalid_ticket", String(raw.dropFirst("跨网连接串无效: ".count)))
+        }
+        if raw.hasPrefix("寻址服务注册失败: ") {
+            return fmt("core.tpl.coord_reg_fail", String(raw.dropFirst("寻址服务注册失败: ".count)))
+        }
+        let replaced = trFrag(raw)
+        if replaced != raw { return replaced }
+        return nil
+    }
+
     static func translateCoreMessage(_ raw: String) -> String {
         let lang = current
         if lang == .zhHans || raw.isEmpty { return raw }
+
+        if let extra = extraTable(for: lang), let translated = translateCoreExtra(raw, extra: extra) {
+            return translated
+        }
 
         if let exact = coreExactMap[raw] {
             return lang == .zhHant ? exact.zhHant : exact.en
@@ -272,7 +429,14 @@ enum L10n {
                 .replacingOccurrences(of: "P2P 直连", with: "P2P 直連")
                 .replacingOccurrences(of: "中继保底", with: "中繼備援")
                 .replacingOccurrences(of: "加密中继", with: "加密中繼")
-        case .en:
+        default:
+            if let extra = extraTable(for: lang) {
+                return text
+                    .replacingOccurrences(of: "局域网直连", with: extra["core.frag.lan_direct"] ?? "LAN Direct")
+                    .replacingOccurrences(of: "P2P 直连", with: extra["core.frag.p2p_direct"] ?? "P2P Direct")
+                    .replacingOccurrences(of: "中继保底", with: extra["core.frag.relay"] ?? "Relay")
+                    .replacingOccurrences(of: "加密中继", with: extra["core.frag.encrypted_relay"] ?? "Encrypted Relay")
+            }
             return text
                 .replacingOccurrences(of: "局域网直连", with: "LAN Direct")
                 .replacingOccurrences(of: "P2P 直连", with: "P2P Direct")
