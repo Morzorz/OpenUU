@@ -112,7 +112,7 @@ class DeviceBookRepository(filesDir: File) {
                     current.add(
                         DeviceBookEntry(
                             id = UUID.randomUUID().toString(),
-                            alias = tp.deviceName.ifBlank { "远程 Mac" },
+                            alias = tp.deviceName.ifBlank { L10n.t("device.default_mac") },
                             target = target,
                             port = OpenUUConstants.DEFAULT_PORT,
                             savedPin = "",

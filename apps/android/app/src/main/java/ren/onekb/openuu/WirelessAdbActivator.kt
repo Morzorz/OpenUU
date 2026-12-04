@@ -27,9 +27,11 @@ import java.io.File
 import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 
-enum class AndroidHostMode(val prefValue: String, val label: String) {
-    BASIC_FULLSCREEN("basic", "基础整屏"),
-    ENHANCED_MULTI_WINDOW("enhanced", "多窗口增强");
+enum class AndroidHostMode(val prefValue: String, private val labelKey: String) {
+    BASIC_FULLSCREEN("basic", "host.mode_basic"),
+    ENHANCED_MULTI_WINDOW("enhanced", "host.mode_enhanced");
+
+    val label: String get() = L10n.t(labelKey)
 
     companion object {
         fun fromPref(raw: String?): AndroidHostMode =
@@ -37,10 +39,12 @@ enum class AndroidHostMode(val prefValue: String, val label: String) {
     }
 }
 
-enum class VirtualWindowScalePreset(val prefValue: String, val label: String, val baseDpi: Int) {
-    COMPACT("compact", "紧凑", 228),
-    STANDARD("standard", "标准", 268),
-    COMFORTABLE("large", "偏大", 312);
+enum class VirtualWindowScalePreset(val prefValue: String, private val labelKey: String, val baseDpi: Int) {
+    COMPACT("compact", "host.scale_compact", 228),
+    STANDARD("standard", "host.scale_standard", 268),
+    COMFORTABLE("large", "host.scale_comfortable", 312);
+
+    val label: String get() = L10n.t(labelKey)
 
     companion object {
         fun fromPref(raw: String?): VirtualWindowScalePreset =
@@ -57,14 +61,14 @@ data class EnhancedEngineState(
     val isListeningMdns: Boolean = false,
     val isBusy: Boolean = false,
     val hasRootCandidate: Boolean = false,
-    val statusMessage: String = "未激活",
+    val statusMessage: String = "",
     val lastError: String = ""
 ) {
     val privilegeBadge: String
         get() = when {
-            !isActive -> "未激活"
-            uid == 0 -> "Root 已激活"
-            else -> "无线调试已激活"
+            !isActive -> L10n.t("adb.inactive")
+            uid == 0 -> L10n.t("adb.root_active")
+            else -> L10n.t("adb.wireless_active")
         }
 }
 
@@ -142,6 +146,19 @@ object WirelessAdbActivator {
         return port to token
     }
 
+    fun refreshLocalizedStatus() {
+        _state.update { cur ->
+            if (cur.isBusy) cur
+            else if (cur.isActive) {
+                cur.copy(
+                    statusMessage = if (cur.uid == 0) L10n.t("adb.root_running") else L10n.t("adb.running_uid", cur.uid)
+                )
+            } else {
+                cur.copy(statusMessage = L10n.t("adb.inactive_hint"))
+            }
+        }
+    }
+
     fun refreshStatusAsync(context: Context, trySilentReconnect: Boolean = false) {
         val appCtx = context.applicationContext
         scope.launch {
@@ -155,7 +172,7 @@ object WirelessAdbActivator {
                         pid = probe.pid,
                         isBusy = false,
                         hasRootCandidate = detectSuBinary(),
-                        statusMessage = if (probe.uid == 0) "Root 增强引擎运行中" else "多窗口增强引擎运行中 (UID ${probe.uid})",
+                        statusMessage = if (probe.uid == 0) L10n.t("adb.root_running") else L10n.t("adb.running_uid", probe.uid),
                         lastError = ""
                     )
                 }
@@ -173,7 +190,7 @@ object WirelessAdbActivator {
                     uid = -1,
                     pid = -1,
                     hasRootCandidate = detectSuBinary(),
-                    statusMessage = "未激活（重启手机前仅需激活一次）"
+                    statusMessage = L10n.t("adb.inactive_hint")
                 )
             }
 
@@ -235,13 +252,13 @@ object WirelessAdbActivator {
                     _state.update {
                         it.copy(
                             pairingPort = port,
-                            statusMessage = "已发现无线调试配对端口 $port，请在通知栏或下方输入 6 位配对码"
+                            statusMessage = L10n.t("adb.found_pair_port", port)
                         )
                     }
                     postOrUpdatePairingNotification(
                         appCtx,
-                        title = "已发现配对端口 $port",
-                        body = "请点下方「输入 6 位配对码」直接填入屏幕上的 6 位数字（无需切出设置页面）"
+                        title = L10n.t("adb.notif_found_title", port),
+                        body = L10n.t("adb.notif_found_body")
                     )
                 }
             )
@@ -270,8 +287,8 @@ object WirelessAdbActivator {
 
         postOrUpdatePairingNotification(
             appCtx,
-            title = "正在等待无线调试配对码",
-            body = "进入「开发者选项 -> 无线调试 -> 使用配对码配对设备」，下拉通知栏直接输入 6 位配对码"
+            title = L10n.t("adb.notif_wait_title"),
+            body = L10n.t("adb.notif_wait_body")
         )
     }
 
@@ -307,10 +324,10 @@ object WirelessAdbActivator {
         val appCtx = context.applicationContext
         val cleanCode = pairingCode.filter { it.isDigit() }
         if (cleanCode.length < 6) {
-            val msg = "请输入完整的 6 位数字配对码"
+            val msg = L10n.t("adb.err_6digits")
             _state.update { it.copy(lastError = msg) }
             if (fromNotification) {
-                postOrUpdatePairingNotification(appCtx, "配对码格式有误", msg)
+                postOrUpdatePairingNotification(appCtx, L10n.t("adb.notif_bad_code"), msg)
             }
             return
         }
@@ -319,10 +336,10 @@ object WirelessAdbActivator {
             ensureNativeDirsInitialized(appCtx)
             val pairPort = manualPairingPort.takeIf { it in 1..65535 } ?: _state.value.pairingPort
             if (pairPort <= 0) {
-                val msg = "尚未检测到无线调试配对端口，请保持「使用配对码配对设备」弹窗处于打开状态"
+                val msg = L10n.t("adb.err_no_port")
                 _state.update { it.copy(isBusy = false, lastError = msg) }
                 if (fromNotification) {
-                    postOrUpdatePairingNotification(appCtx, "未检测到配对端口", msg)
+                    postOrUpdatePairingNotification(appCtx, L10n.t("adb.notif_no_port"), msg)
                 }
                 return@launch
             }
@@ -331,26 +348,31 @@ object WirelessAdbActivator {
                 it.copy(
                     isBusy = true,
                     lastError = "",
-                    statusMessage = "正在与 127.0.0.1:$pairPort 进行无线调试配对..."
+                    statusMessage = L10n.t("adb.pairing_addr", pairPort)
                 )
             }
             if (fromNotification) {
-                postOrUpdatePairingNotification(appCtx, "正在配对无线调试...", "端口 $pairPort · 正在交换本机安全密钥")
+                postOrUpdatePairingNotification(
+                    appCtx,
+                    L10n.t("adb.notif_pairing_title"),
+                    L10n.t("adb.notif_pairing_body", pairPort)
+                )
             }
 
             val pairRaw = OpenUUNativeBridge.nativeAdbPairJson("127.0.0.1", pairPort, cleanCode)
             val pairObj = runCatching { JSONObject(pairRaw) }.getOrNull()
             val pairOk = pairObj?.optBoolean("ok", false) == true
             if (!pairOk) {
-                val err = pairObj?.optString("error").orEmpty().ifBlank { "无线调试配对失败" }
-                _state.update { it.copy(isBusy = false, lastError = err, statusMessage = "配对失败") }
+                val rawErr = pairObj?.optString("error").orEmpty()
+                val err = if (rawErr.isBlank()) L10n.t("adb.err_pair_failed") else L10n.translateCoreMessage(rawErr)
+                _state.update { it.copy(isBusy = false, lastError = err, statusMessage = L10n.t("adb.status_pair_failed")) }
                 if (fromNotification) {
-                    postOrUpdatePairingNotification(appCtx, "无线调试配对失败", err)
+                    postOrUpdatePairingNotification(appCtx, L10n.t("adb.err_pair_failed"), err)
                 }
                 return@launch
             }
 
-            _state.update { it.copy(statusMessage = "配对成功！正在启动多窗口增强引擎...") }
+            _state.update { it.copy(statusMessage = L10n.t("adb.status_paired_starting")) }
 
             // Wait briefly if `_adb-tls-connect._tcp` mDNS port is still resolving
             var connPort = manualConnectPort.takeIf { it in 1..65535 } ?: _state.value.connectPort
@@ -374,8 +396,8 @@ object WirelessAdbActivator {
             } else if (fromNotification) {
                 postOrUpdatePairingNotification(
                     appCtx,
-                    "已配对成功，等待无线调试连接端口",
-                    _state.value.lastError.ifBlank { "请返回 OpenUU 点击「重连增强引擎」" }
+                    L10n.t("adb.notif_wait_conn_title"),
+                    _state.value.lastError.ifBlank { L10n.t("adb.notif_wait_conn_body") }
                 )
             }
         }
@@ -402,7 +424,7 @@ object WirelessAdbActivator {
         val appCtx = context.applicationContext
         scope.launch {
             _state.update {
-                it.copy(isBusy = true, lastError = "", statusMessage = "正在请求 Root 授权启动增强引擎...")
+                it.copy(isBusy = true, lastError = "", statusMessage = L10n.t("adb.status_root_req"))
             }
             val (privPort, privToken) = ensurePrivCredentials(appCtx)
             val cmd = buildLaunchPrivShellCommand(appCtx, privPort, privToken)
@@ -417,8 +439,8 @@ object WirelessAdbActivator {
                 _state.update {
                     it.copy(
                         isBusy = false,
-                        lastError = "未获得 Root 授权或本机未安装 su，请改用「无线调试配对」",
-                        statusMessage = "Root 激活失败"
+                        lastError = L10n.t("adb.err_root_denied"),
+                        statusMessage = L10n.t("adb.status_root_failed")
                     )
                 }
                 return@launch
@@ -435,7 +457,7 @@ object WirelessAdbActivator {
                         uid = verified.uid,
                         pid = verified.pid,
                         isBusy = false,
-                        statusMessage = "Root 多窗口增强引擎已激活",
+                        statusMessage = L10n.t("adb.status_root_done"),
                         lastError = ""
                     )
                 }
@@ -443,8 +465,8 @@ object WirelessAdbActivator {
                 _state.update {
                     it.copy(
                         isBusy = false,
-                        lastError = "Root 命令已执行，但增强引擎未在本地端口响应",
-                        statusMessage = "激活未完成"
+                        lastError = L10n.t("adb.err_root_no_resp"),
+                        statusMessage = L10n.t("adb.status_incomplete")
                     )
                 }
             }
@@ -468,7 +490,7 @@ object WirelessAdbActivator {
                     uid = already.uid,
                     pid = already.pid,
                     isBusy = false,
-                    statusMessage = "多窗口增强引擎运行中 (UID ${already.uid})",
+                    statusMessage = L10n.t("adb.running_uid", already.uid),
                     lastError = ""
                 )
             }
@@ -485,7 +507,7 @@ object WirelessAdbActivator {
                 it.copy(
                     isBusy = true,
                     lastError = "",
-                    statusMessage = "正在通过本机调试端口 $connectPort 启动多窗口引擎..."
+                    statusMessage = L10n.t("adb.status_starting_port", connectPort)
                 )
             }
         }
@@ -496,11 +518,12 @@ object WirelessAdbActivator {
         val execObj = runCatching { JSONObject(execRaw) }.getOrNull()
         val execOk = execObj?.optBoolean("ok", false) == true
         if (!execOk) {
-            val err = execObj?.optString("error").orEmpty().ifBlank { "连接无线调试端口 $connectPort 失败" }
+            val rawErr = execObj?.optString("error").orEmpty()
+            val err = if (rawErr.isBlank()) L10n.t("adb.err_connect_port", connectPort) else L10n.translateCoreMessage(rawErr)
             Log.w(TAG, "ADB exec failed on port $connectPort: $err")
             if (!silent) {
                 _state.update {
-                    it.copy(isBusy = false, lastError = err, statusMessage = "等待配对或连接")
+                    it.copy(isBusy = false, lastError = err, statusMessage = L10n.t("adb.status_wait_pair"))
                 }
             }
             return false
@@ -520,7 +543,7 @@ object WirelessAdbActivator {
                     uid = verified.uid,
                     pid = verified.pid,
                     isBusy = false,
-                    statusMessage = "多窗口增强引擎运行中 (UID ${verified.uid})",
+                    statusMessage = L10n.t("adb.running_uid", verified.uid),
                     lastError = ""
                 )
             }
@@ -531,8 +554,8 @@ object WirelessAdbActivator {
             _state.update {
                 it.copy(
                     isBusy = false,
-                    lastError = "进程已拉起但未响应，请重试",
-                    statusMessage = "启动超时"
+                    lastError = L10n.t("adb.err_spawn_timeout"),
+                    statusMessage = L10n.t("adb.status_timeout")
                 )
             }
         }
@@ -625,10 +648,10 @@ object WirelessAdbActivator {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val channel = NotificationChannel(
                 PAIRING_CHANNEL_ID,
-                "OpenUU 无线调试一键配对",
+                L10n.t("adb.ch_name"),
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "用于在「开发者选项 -> 无线调试」页面下拉通知栏直接输入 6 位配对码"
+                description = L10n.t("adb.ch_desc")
                 setShowBadge(false)
             }
             nm.createNotificationChannel(channel)
@@ -640,7 +663,7 @@ object WirelessAdbActivator {
         ensurePairingNotificationChannel(context)
 
         val remoteInput = RemoteInput.Builder(KEY_REMOTE_INPUT_CODE)
-            .setLabel("输入屏幕上的 6 位数字配对码")
+            .setLabel(L10n.t("adb.reply_label"))
             .build()
 
         val replyIntent = Intent(context, WirelessAdbPairingReceiver::class.java).apply {
@@ -661,7 +684,7 @@ object WirelessAdbActivator {
 
         val replyAction = NotificationCompat.Action.Builder(
             android.R.drawable.ic_menu_send,
-            "输入 6 位配对码",
+            L10n.t("adb.reply_action"),
             replyPendingIntent
         )
             .addRemoteInput(remoteInput)
@@ -704,8 +727,8 @@ object WirelessAdbActivator {
         )
         val notif = NotificationCompat.Builder(context, PAIRING_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("OpenUU 多窗口增强模式已激活")
-            .setContentText("点击返回 OpenUU 开启被控，即可免录屏弹窗同时打开多个独立应用与微信分身")
+            .setContentTitle(L10n.t("adb.notif_done_title"))
+            .setContentText(L10n.t("adb.notif_done_body"))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(openAppIntent)
@@ -722,6 +745,7 @@ object WirelessAdbActivator {
 class WirelessAdbPairingReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         if (intent?.action != WirelessAdbActivator.ACTION_SUBMIT_PAIRING_CODE) return
+        L10n.init(context.applicationContext)
         val results = RemoteInput.getResultsFromIntent(intent) ?: return
         val code = results.getCharSequence(WirelessAdbActivator.KEY_REMOTE_INPUT_CODE)?.toString().orEmpty()
         WirelessAdbActivator.pairAndActivateAsync(

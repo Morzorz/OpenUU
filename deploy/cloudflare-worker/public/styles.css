@@ -14,7 +14,7 @@
   --radius-md: 18px;
   --radius-sm: 12px;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+    "PingFang TC", "Hiragino Sans GB", "Microsoft YaHei", "Microsoft JhengHei", system-ui, sans-serif;
   --font-mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
 }
 
@@ -190,6 +190,89 @@ a {
 
 .gh-star-pill[hidden] {
   display: none;
+}
+
+.lang-switch {
+  position: relative;
+}
+
+.btn-lang {
+  background: rgba(0, 0, 0, 0.045);
+  color: var(--ink);
+  gap: 5px;
+  padding: 6px 11px;
+}
+
+.btn-lang:hover {
+  background: rgba(0, 0, 0, 0.085);
+}
+
+.lang-short-lbl {
+  display: none;
+}
+
+.lang-caret {
+  opacity: 0.65;
+  transition: transform 0.16s ease;
+}
+
+.btn-lang[aria-expanded="true"] .lang-caret {
+  transform: rotate(180deg);
+}
+
+.lang-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 124px;
+  padding: 5px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 80;
+}
+
+.lang-menu[hidden] {
+  display: none;
+}
+
+.lang-opt {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 500;
+  text-align: left;
+  padding: 7px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.lang-opt:hover {
+  background: rgba(0, 0, 0, 0.055);
+}
+
+.lang-opt.active {
+  background: rgba(0, 113, 227, 0.1);
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.lang-opt.active::after {
+  content: "✓";
+  font-size: 0.78rem;
 }
 
 .hero-oss-pill {
@@ -2287,6 +2370,18 @@ a {
 
   .btn-gh {
     padding: 6px 11px;
+  }
+
+  .btn-lang {
+    padding: 6px 9px;
+  }
+
+  .lang-full-lbl {
+    display: none;
+  }
+
+  .lang-short-lbl {
+    display: inline;
   }
 
   .hero {

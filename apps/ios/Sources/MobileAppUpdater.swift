@@ -4,7 +4,7 @@ import SwiftUI
 import UIKit
 
 enum MobileAppVersion {
-    static let fallback = "0.7.13"
+    static let fallback = "0.7.14"
 
     static var current: String {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
@@ -50,9 +50,9 @@ enum MobileUpdatePolicy: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .launchAndDaily: return "打开时与每天检查"
-        case .dailyOnly: return "每天检查一次"
-        case .manualOnly: return "仅手动检查"
+        case .launchAndDaily: return L10n.t("upd.policy.launch_daily")
+        case .dailyOnly: return L10n.t("upd.policy.daily")
+        case .manualOnly: return L10n.t("upd.policy.manual")
         }
     }
 }
@@ -118,18 +118,48 @@ final class MobileAppUpdater: ObservableObject {
 
     @Published var isChecking: Bool = false
     @Published var releaseInfo: MobileReleaseInfo?
-    @Published var statusSummary: String = "尚未检查"
+    @Published var statusSummary: String = L10n.t("upd.status.not_checked")
     @Published var showingUpdateSheet: Bool = false
+
+    private var lastCheckErrorMessage: String?
 
     var coordURLProvider: (() -> String)?
     var onLog: ((String) -> Void)?
     private var dailyTask: Task<Void, Never>?
+    private var langObserver: Any?
 
     var hasAvailableUpdate: Bool {
         releaseInfo?.hasUpdate == true
     }
 
     init() {
+        refreshLastCheckLabel()
+        langObserver = NotificationCenter.default.addObserver(
+            forName: .openuuLanguageDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshLocalizedStatus()
+            }
+        }
+    }
+
+    func refreshLocalizedStatus() {
+        if isChecking {
+            statusSummary = L10n.t("upd.status.checking")
+            return
+        }
+        if let info = releaseInfo {
+            statusSummary = info.hasUpdate
+                ? L10n.f("upd.status.found", info.tagName)
+                : L10n.f("upd.status.latest", MobileAppVersion.display)
+            return
+        }
+        if let err = lastCheckErrorMessage {
+            statusSummary = L10n.f("upd.status.failed", L10n.translateCoreMessage(err))
+            return
+        }
         refreshLastCheckLabel()
     }
 
@@ -176,26 +206,27 @@ final class MobileAppUpdater: ObservableObject {
     private func refreshLastCheckLabel() {
         let last = UserDefaults.standard.double(forKey: PrefKey.lastCheckEpoch)
         guard last > 0 else {
-            statusSummary = "当前 \(MobileAppVersion.display)"
+            statusSummary = L10n.f("upd.status.current", MobileAppVersion.display)
             return
         }
         let fmt = DateFormatter()
         fmt.dateFormat = "MM-dd HH:mm"
-        statusSummary = "上次检查 \(fmt.string(from: Date(timeIntervalSince1970: last)))"
+        statusSummary = L10n.f("upd.status.last_checked", fmt.string(from: Date(timeIntervalSince1970: last)))
     }
 
     func skipCurrentAvailableVersion() {
         guard let ver = releaseInfo?.latestVersion, !ver.isEmpty else { return }
         UserDefaults.standard.set(ver, forKey: PrefKey.skippedVersion)
         showingUpdateSheet = false
-        onLog?("已忽略版本 v\(ver)")
+        onLog?(L10n.f("vm.log_upd_skipped", ver))
     }
 
     func checkForUpdates(manual: Bool) async {
         guard !isChecking else { return }
         isChecking = true
+        lastCheckErrorMessage = nil
         if manual {
-            statusSummary = "正在检查..."
+            statusSummary = L10n.t("upd.status.checking")
         }
         defer { isChecking = false }
 
@@ -209,7 +240,7 @@ final class MobileAppUpdater: ObservableObject {
         }
         urls.append(Self.githubLatestAPI)
 
-        var lastError = "连接更新服务失败"
+        var lastError = L10n.t("upd.err.unreachable")
         for u in urls {
             guard let url = URL(string: u) else { continue }
             var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6.5)
@@ -219,7 +250,7 @@ final class MobileAppUpdater: ObservableObject {
             do {
                 let (data, resp) = try await URLSession.shared.data(for: req)
                 guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                    lastError = "HTTP 状态异常"
+                    lastError = L10n.t("upd.err.http")
                     continue
                 }
                 let dto = try JSONDecoder().decode(GithubReleaseResp.self, from: data)
@@ -253,14 +284,14 @@ final class MobileAppUpdater: ObservableObject {
                 self.releaseInfo = info
 
                 if info.hasUpdate {
-                    statusSummary = "发现新版本 \(info.tagName)"
-                    onLog?("发现新版本 \(info.tagName)")
+                    statusSummary = L10n.f("upd.status.found", info.tagName)
+                    onLog?(L10n.f("upd.status.found", info.tagName))
                     let skipped = UserDefaults.standard.string(forKey: PrefKey.skippedVersion) ?? ""
                     if manual || skipped != info.latestVersion {
                         showingUpdateSheet = true
                     }
                 } else {
-                    statusSummary = "已是最新 (\(MobileAppVersion.display))"
+                    statusSummary = L10n.f("upd.status.latest", MobileAppVersion.display)
                     if manual {
                         showingUpdateSheet = true
                     }
@@ -272,7 +303,8 @@ final class MobileAppUpdater: ObservableObject {
         }
 
         if manual {
-            statusSummary = "检查失败：\(lastError)"
+            lastCheckErrorMessage = lastError
+            statusSummary = L10n.f("upd.status.failed", L10n.translateCoreMessage(lastError))
         }
     }
 
@@ -302,6 +334,7 @@ final class MobileAppUpdater: ObservableObject {
 
 struct MobileUpdateSheet: View {
     @ObservedObject var updater: MobileAppUpdater
+    @ObservedObject private var lang = AppLanguageManager.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -326,12 +359,12 @@ struct MobileUpdateSheet: View {
                     }
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(hasUpdate ? "发现新版本 \(info?.tagName ?? "")" : "当前已是最新版本")
+                        Text(hasUpdate ? L10n.f("upd.sheet.found", info?.tagName ?? "") : L10n.t("upd.sheet.latest"))
                             .font(.system(size: 17, weight: .bold))
                             .foregroundStyle(OpenUUTheme.textPrimary)
 
                         let meta = [
-                            "当前 \(MobileAppVersion.display)",
+                            L10n.f("upd.status.current", MobileAppVersion.display),
                             info?.formattedDate.isEmpty == false ? info!.formattedDate : nil,
                             info?.formattedSize.isEmpty == false ? info!.formattedSize : nil,
                         ].compactMap { $0 }.joined(separator: " · ")
@@ -342,7 +375,7 @@ struct MobileUpdateSheet: View {
                     Spacer()
                 }
 
-                Text("更新内容说明")
+                Text(L10n.t("upd.sheet.notes_title"))
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(OpenUUTheme.textSecondary)
 
@@ -350,7 +383,7 @@ struct MobileUpdateSheet: View {
                     MobileMarkdownReleaseNotesView(
                         markdown: (info?.releaseNotes.isEmpty == false)
                             ? info!.releaseNotes
-                            : "暂无详细更新说明，可前往 GitHub Releases 查看完整变更记录。"
+                            : L10n.t("upd.sheet.no_notes")
                     )
                     .padding(12)
                 }
@@ -365,7 +398,7 @@ struct MobileUpdateSheet: View {
                         Button {
                             updater.triggerOneClickDownloadIPA()
                         } label: {
-                            Label("一键下载更新包 (.ipa)", systemImage: "arrow.down.circle.fill")
+                            Label(L10n.t("upd.sheet.dl_ipa"), systemImage: "arrow.down.circle.fill")
                                 .font(.system(size: 14.5, weight: .semibold))
                                 .foregroundStyle(OpenUUTheme.background)
                                 .frame(maxWidth: .infinity)
@@ -378,7 +411,7 @@ struct MobileUpdateSheet: View {
                             Button {
                                 updater.triggerSideStoreInstall()
                             } label: {
-                                Text("SideStore 一键安装")
+                                Text(L10n.t("upd.sheet.sidestore"))
                                     .font(.system(size: 13, weight: .medium))
                                     .foregroundStyle(OpenUUTheme.textPrimary)
                                     .frame(maxWidth: .infinity)
@@ -394,7 +427,7 @@ struct MobileUpdateSheet: View {
                             Button {
                                 updater.skipCurrentAvailableVersion()
                             } label: {
-                                Text("忽略此版本")
+                                Text(L10n.t("upd.sheet.skip"))
                                     .font(.system(size: 13, weight: .medium))
                                     .foregroundStyle(OpenUUTheme.textSecondary)
                                     .frame(maxWidth: .infinity)
@@ -412,7 +445,7 @@ struct MobileUpdateSheet: View {
                     Button {
                         Task { await updater.checkForUpdates(manual: true) }
                     } label: {
-                        Text(updater.isChecking ? "正在检查..." : "重新检查更新")
+                        Text(updater.isChecking ? L10n.t("settings.checking") : L10n.t("upd.sheet.recheck"))
                             .font(.system(size: 14.5, weight: .semibold))
                             .foregroundStyle(OpenUUTheme.background)
                             .frame(maxWidth: .infinity)
@@ -425,7 +458,7 @@ struct MobileUpdateSheet: View {
             }
             .padding(18)
             .background(OpenUUTheme.background.ignoresSafeArea())
-            .navigationTitle("版本更新")
+            .navigationTitle(L10n.t("upd.sheet.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -436,7 +469,7 @@ struct MobileUpdateSheet: View {
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("关闭") { dismiss() }
+                    Button(L10n.t("btn.close")) { dismiss() }
                         .foregroundStyle(OpenUUTheme.textPrimary)
                 }
             }

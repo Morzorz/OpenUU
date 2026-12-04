@@ -12,7 +12,7 @@ namespace OpenUU.Shared;
 
 public static class AppVersion
 {
-    public const string Fallback = "0.7.13";
+    public const string Fallback = "0.7.14";
 
     public static string Current
     {
@@ -62,10 +62,10 @@ public static class UpdateCheckPolicyExtensions
 {
     public static string GetLabel(this UpdateCheckPolicy p) => p switch
     {
-        UpdateCheckPolicy.LaunchAndDaily => "打开时与每天自动检查（推荐）",
-        UpdateCheckPolicy.DailyOnly => "每天自动检查一次",
-        UpdateCheckPolicy.ManualOnly => "仅手动检查",
-        _ => "打开时与每天自动检查（推荐）"
+        UpdateCheckPolicy.LaunchAndDaily => L10n.T("upd.policy.launch_daily"),
+        UpdateCheckPolicy.DailyOnly => L10n.T("upd.policy.daily"),
+        UpdateCheckPolicy.ManualOnly => L10n.T("upd.policy.manual"),
+        _ => L10n.T("upd.policy.launch_daily")
     };
 
     public static string ToCode(this UpdateCheckPolicy p) => p switch
@@ -190,7 +190,8 @@ public sealed class AppUpdater : ObservableBase
 
     public bool HasAvailableUpdate => ReleaseInfo?.HasUpdate == true;
 
-    private string _statusSummary = $"当前版本 {AppVersion.Display}";
+    private string _statusSummary = L10n.F("upd.status.current", AppVersion.Display);
+    private string? _lastCheckError;
     public string StatusSummary
     {
         get => _statusSummary;
@@ -236,14 +237,31 @@ public sealed class AppUpdater : ObservableBase
 
     public void RefreshStatusFromPrefs()
     {
+        if (IsChecking)
+        {
+            StatusSummary = L10n.T("upd.status.checking");
+            return;
+        }
+        if (ReleaseInfo != null)
+        {
+            StatusSummary = ReleaseInfo.HasUpdate
+                ? L10n.F("upd.status.found", ReleaseInfo.TagName, AppVersion.Display)
+                : L10n.F("upd.status.latest", AppVersion.Display);
+            return;
+        }
+        if (!string.IsNullOrEmpty(_lastCheckError))
+        {
+            StatusSummary = L10n.F("upd.status.failed", _lastCheckError);
+            return;
+        }
         if (LastCheckEpochSeconds > 0)
         {
             var dt = DateTimeOffset.FromUnixTimeSeconds(LastCheckEpochSeconds).ToLocalTime();
-            StatusSummary = $"上次检查：{dt:MM-dd HH:mm}";
+            StatusSummary = L10n.F("upd.status.last_checked", $"{dt:MM-dd HH:mm}");
         }
         else
         {
-            StatusSummary = $"当前版本 {AppVersion.Display}";
+            StatusSummary = L10n.F("upd.status.current", AppVersion.Display);
         }
     }
 
@@ -296,17 +314,18 @@ public sealed class AppUpdater : ObservableBase
         if (ReleaseInfo == null || string.IsNullOrEmpty(ReleaseInfo.LatestVersion)) return;
         SkippedVersion = ReleaseInfo.LatestVersion;
         OnPrefsChanged?.Invoke();
-        OnLog?.Invoke($"[更新] 已忽略版本 v{SkippedVersion}");
+        OnLog?.Invoke(L10n.F("upd.log.skipped", SkippedVersion));
     }
 
     public async Task CheckForUpdatesAsync(bool manual)
     {
         if (IsChecking) return;
         IsChecking = true;
+        _lastCheckError = null;
         if (manual)
         {
             InstallErrorText = "";
-            StatusSummary = "正在检查新版本...";
+            StatusSummary = L10n.T("upd.status.checking");
         }
 
         try
@@ -317,7 +336,7 @@ public sealed class AppUpdater : ObservableBase
                 urls.Add($"{coordBase}/v1/latest-release");
             urls.Add(GithubLatestApi);
 
-            string lastErr = "无法连接更新服务器";
+            string lastErr = L10n.T("upd.err.unreachable");
             foreach (var url in urls)
             {
                 try
@@ -372,14 +391,14 @@ public sealed class AppUpdater : ObservableBase
 
                     if (info.HasUpdate)
                     {
-                        StatusSummary = $"发现新版本 {info.TagName}（当前 {AppVersion.Display}）";
-                        OnLog?.Invoke($"[更新] 发现新版本 {info.TagName}");
+                        StatusSummary = L10n.F("upd.status.found", info.TagName, AppVersion.Display);
+                        OnLog?.Invoke(L10n.F("upd.log.found", info.TagName));
                         if (manual || !string.Equals(SkippedVersion, info.LatestVersion, StringComparison.OrdinalIgnoreCase))
                             OnShowUpdateDialogRequested?.Invoke(manual);
                     }
                     else
                     {
-                        StatusSummary = $"当前已是最新版本 ({AppVersion.Display})";
+                        StatusSummary = L10n.F("upd.status.latest", AppVersion.Display);
                         if (manual)
                             OnShowUpdateDialogRequested?.Invoke(true);
                     }
@@ -393,8 +412,9 @@ public sealed class AppUpdater : ObservableBase
 
             if (manual)
             {
-                StatusSummary = $"检查更新失败：{lastErr}";
-                OnLog?.Invoke($"[更新] 检查更新失败: {lastErr}");
+                _lastCheckError = lastErr;
+                StatusSummary = L10n.F("upd.status.failed", lastErr);
+                OnLog?.Invoke(L10n.F("upd.log.check_fail", lastErr));
             }
         }
         finally
@@ -471,7 +491,7 @@ public sealed class AppUpdater : ObservableBase
         IsInstalling = true;
         InstallErrorText = "";
         DownloadProgressPct = 0;
-        InstallStatusText = "正在连接下载节点...";
+        InstallStatusText = L10n.T("upd.dl.connecting");
         _downloadCts = new CancellationTokenSource();
         var ct = _downloadCts.Token;
 
@@ -514,11 +534,11 @@ public sealed class AppUpdater : ObservableBase
                             double totMb = total / 1048576.0;
                             double pct = Math.Min(100.0, downloaded * 100.0 / total);
                             DownloadProgressPct = pct;
-                            InstallStatusText = $"正在下载更新包：{doneMb:F1} / {totMb:F1} MB ({pct:F0}%)";
+                            InstallStatusText = L10n.F("upd.dl.progress", doneMb, totMb, pct);
                         }
                         else
                         {
-                            InstallStatusText = $"正在下载更新包：{doneMb:F1} MB...";
+                            InstallStatusText = L10n.F("upd.dl.progress_unknown", doneMb);
                         }
                     }
                 }
@@ -526,12 +546,12 @@ public sealed class AppUpdater : ObservableBase
 
             if (!string.IsNullOrEmpty(info.AssetSha256))
             {
-                InstallStatusText = "正在校验安装包完整性 (SHA-256)...";
+                InstallStatusText = L10n.T("upd.dl.verifying");
                 await using var verifyStream = File.OpenRead(archivePath);
                 byte[] hashBytes = await SHA256.HashDataAsync(verifyStream, ct);
                 string hex = Convert.ToHexString(hashBytes).ToLowerInvariant();
                 if (!string.Equals(hex, info.AssetSha256, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidOperationException("安装包 SHA-256 校验不一致，已中止覆盖更新。");
+                    throw new InvalidOperationException(L10n.T("upd.dl.sha_mismatch"));
             }
 
             string targetDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -540,7 +560,7 @@ public sealed class AppUpdater : ObservableBase
 
             if (!archivePath.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
             {
-                InstallStatusText = $"正在静默升级新版本 ({info.TagName}) 并自动重启...";
+                InstallStatusText = L10n.F("upd.dl.silent_upgrade", info.TagName);
                 string setupCmdPath = Path.Combine(Path.GetTempPath(), $"openuu-setup-update-{currentPid}.cmd");
                 var setupScript = new StringBuilder();
                 setupScript.AppendLine("@echo off");
@@ -570,7 +590,7 @@ public sealed class AppUpdater : ObservableBase
                 return;
             }
 
-            InstallStatusText = "正在解压新版本文件...";
+            InstallStatusText = L10n.T("upd.dl.extracting");
             string extractDir = Path.Combine(workDir, "extracted");
             await Task.Run(() => ZipFile.ExtractToDirectory(archivePath, extractDir, overwriteFiles: true), ct);
 
@@ -600,7 +620,7 @@ public sealed class AppUpdater : ObservableBase
 
             await File.WriteAllTextAsync(cmdPath, script.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), ct);
 
-            InstallStatusText = $"正在替换新版本 ({info.TagName}) 并自动重启...";
+            InstallStatusText = L10n.F("upd.dl.replacing", info.TagName);
             Process.Start(new ProcessStartInfo
             {
                 FileName = "cmd.exe",
@@ -623,8 +643,8 @@ public sealed class AppUpdater : ObservableBase
         {
             IsInstalling = false;
             InstallStatusText = "";
-            InstallErrorText = $"自动更新失败：{ex.Message}（可点击「浏览器下载」手动解压覆盖）";
-            OnLog?.Invoke($"[更新] 自动更新异常: {ex.Message}");
+            InstallErrorText = L10n.F("upd.dl.failed", ex.Message);
+            OnLog?.Invoke(L10n.F("upd.log.auto_err", ex.Message));
             try { Directory.Delete(workDir, recursive: true); } catch { }
         }
     }

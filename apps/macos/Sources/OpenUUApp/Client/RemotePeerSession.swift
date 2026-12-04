@@ -39,7 +39,9 @@ final class RemotePeerSession: ObservableObject, Identifiable {
     @Published var phase: RemoteSessionPhase = .idle
     @Published var connectingStartedAt: Date?
     @Published var linkBadge: String = ""
-    @Published var statusMessage: String = "未连接"
+    @Published var statusMessage: String = L10n.t("status.disconnected")
+    private var lastLinkTier: StreamNetworkTier?
+    private var lastLinkRTT: UInt32 = 0
     @Published var remoteHostName: String = ""
     @Published var remoteApps: [RemoteAppSummary] = []
     @Published var openWindowCount: Int = 0
@@ -147,8 +149,8 @@ final class RemotePeerSession: ObservableObject, Identifiable {
         bridge.onStatus = { [weak self] msg in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.statusMessage = msg
-                self.onStatusLog?("[\(self.alias)] \(msg)")
+                self.statusMessage = L10n.translateCoreMessage(msg)
+                self.onStatusLog?("[\(self.alias)] \(L10n.translateCoreMessage(msg))")
                 if msg.hasPrefix("connected to host:") {
                     let rawName = msg
                         .replacingOccurrences(of: "connected to host:", with: "")
@@ -168,7 +170,8 @@ final class RemotePeerSession: ObservableObject, Identifiable {
                         self.openFullDesktop()
                     }
                 } else if msg.hasPrefix("connect failed:") {
-                    let reason = msg.replacingOccurrences(of: "connect failed:", with: "").trimmingCharacters(in: .whitespaces)
+                    let rawReason = msg.replacingOccurrences(of: "connect failed:", with: "").trimmingCharacters(in: .whitespaces)
+                    let reason = L10n.translateCoreMessage(rawReason)
                     self.cleanupSessionWindows()
                     self.connectingStartedAt = nil
                     self.phase = .error(reason)
@@ -197,6 +200,8 @@ final class RemotePeerSession: ObservableObject, Identifiable {
                         self.isWanMode = wan
                         self.broadcastToSessionProxies(ParentToProxyControl(kind: .setWanJitterMode, boolValue: wan))
                     }
+                    self.lastLinkTier = tier
+                    self.lastLinkRTT = rtt
                     self.linkBadge = rtt > 0 ? "\(tier.label) · \(rtt)ms" : tier.label
                     self.onStateMutated?()
                 case "cursor":
@@ -483,9 +488,9 @@ final class RemotePeerSession: ObservableObject, Identifiable {
         if winID == MultiWindowCaptureManager.fullDesktopWindowID {
             let desktopBid = MultiWindowCaptureManager.fullDesktopBundleID
             let desktopKey = dockKey(for: desktopBid)
-            let desktopTitle = remoteApps.first(where: { $0.bundle_id == desktopBid })?.name ?? "整台桌面 (\(alias))"
+            let desktopTitle = remoteApps.first(where: { $0.bundle_id == desktopBid })?.name ?? L10n.f("device.full_desktop_short", alias)
             let icon = compositedIcons[desktopBid] ?? IconCompositor.compositeWithOpenUUBadge(
-                NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: "整台桌面")
+                NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: L10n.t("device.full_desktop_a11y"))
             )
             compositedIcons[desktopBid] = icon
             openedBundleIDs.insert(desktopBid)
@@ -523,7 +528,7 @@ final class RemotePeerSession: ObservableObject, Identifiable {
                     ?? self.openedBundleIDs.first
                     ?? "remote"
                 let appKey = self.dockKey(for: fallbackBid)
-                let appTitle = self.remoteApps.first(where: { $0.bundle_id == fallbackBid })?.name ?? "远程窗口"
+                let appTitle = self.remoteApps.first(where: { $0.bundle_id == fallbackBid })?.name ?? L10n.t("device.remote_window")
                 let icon = self.compositedIcons[fallbackBid] ?? IconCompositor.compositeWithOpenUUBadge(nil)
                 self.dockProxyManager.ensureDockIcon(for: appKey, title: appTitle, compositedIcon: icon)
                 self.windowToBundleID[winID] = fallbackBid
@@ -570,8 +575,10 @@ final class RemotePeerSession: ObservableObject, Identifiable {
         autoOpenFullDesktopOnConnect = autoOpenDesktop
         connectingStartedAt = Date()
         phase = .connecting
-        statusMessage = "正在发起连接 \(DeviceCodeFormatter.formatInput(target))..."
-        linkBadge = "正在握手..."
+        lastLinkTier = nil
+        lastLinkRTT = 0
+        statusMessage = L10n.f("status.connecting_target", DeviceCodeFormatter.formatInput(target))
+        linkBadge = L10n.t("status.handshaking")
         onStateMutated?()
         _ = bridge.connectSmart(target: target, defaultPort: port, pin: password)
     }
@@ -581,8 +588,22 @@ final class RemotePeerSession: ObservableObject, Identifiable {
         cleanupSessionWindows()
         connectingStartedAt = nil
         phase = .idle
+        lastLinkTier = nil
+        lastLinkRTT = 0
         linkBadge = ""
-        onStatusLog?("[\(alias)] 已断开远程连接")
+        onStatusLog?(L10n.f("log.session_disconnected", alias))
+    }
+
+    func refreshLocalizedStrings() {
+        if let tier = lastLinkTier {
+            linkBadge = lastLinkRTT > 0 ? "\(tier.label) · \(lastLinkRTT)ms" : tier.label
+        } else if phase.isConnecting {
+            linkBadge = L10n.t("status.handshaking")
+        }
+        if case .idle = phase {
+            statusMessage = L10n.t("status.disconnected")
+        }
+        broadcastToSessionProxies(ParentToProxyControl(kind: .setLanguage, stringValue: AppLanguageManager.shared.selection.rawValue))
     }
 
     func clearError() {
@@ -626,7 +647,7 @@ final class RemotePeerSession: ObservableObject, Identifiable {
         )
         dockProxyManager.activateAndFocus(appKey: appKey)
         bridge.startRemoteSession(bundleID: app.bundle_id, windowID: 0)
-        onStatusLog?("[\(alias)] 正在打开远程应用: \(app.name)...")
+        onStatusLog?(L10n.f("log.session_opening_app", alias, app.name))
     }
 
     func openFullDesktop() {
@@ -634,12 +655,12 @@ final class RemotePeerSession: ObservableObject, Identifiable {
             openApp(desktopApp)
         } else {
             let icon = IconCompositor.compositeWithOpenUUBadge(
-                NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: "整台电脑桌面")
+                NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: L10n.t("device.full_desktop_a11y"))
             )
             compositedIcons[MultiWindowCaptureManager.fullDesktopBundleID] = icon
             let fallback = RemoteAppSummary(
                 bundle_id: MultiWindowCaptureManager.fullDesktopBundleID,
-                name: "整台桌面 (\(alias))",
+                name: L10n.f("device.full_desktop_short", alias),
                 pid: 0,
                 window_count: 1,
                 icon_png_b64: nil
@@ -684,7 +705,7 @@ final class RemotePeerSession: ObservableObject, Identifiable {
 
     private func displayWindowTitle(_ rawTitle: String) -> String {
         let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "远程窗口" : trimmed
+        return trimmed.isEmpty ? L10n.t("device.remote_window") : trimmed
     }
 
     private func resolveCompositedIcon(for item: WindowTopologyItem) -> NSImage {

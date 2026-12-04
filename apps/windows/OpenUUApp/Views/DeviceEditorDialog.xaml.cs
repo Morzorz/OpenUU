@@ -31,12 +31,12 @@ public partial class DeviceEditorDialog : Window
         };
 
         foreach (var g in DeviceBookStore.DefaultGroups)
-            GroupCombo.Items.Add(g);
+            GroupCombo.Items.Add(L10n.DisplayGroupTag(g));
 
         if (existing != null)
         {
-            DialogHeading.Text = "编辑受控端设备";
-            Title = "编辑受控端设备";
+            DialogHeading.Text = L10n.T("editor.edit_heading");
+            Title = L10n.T("editor.edit_heading");
             AliasBox.Text = existing.Alias;
             TargetBox.Text = DeviceCodeFormatter.FormatInput(existing.Target);
             PortBox.Text = existing.Port.ToString();
@@ -44,7 +44,7 @@ public partial class DeviceEditorDialog : Window
             PasswordBox.Text = existing.SavedPassword;
             PasswordSecureBox.Password = existing.SavedPassword;
             _syncingPw = false;
-            GroupCombo.Text = string.IsNullOrWhiteSpace(existing.GroupTag) ? "常用" : existing.GroupTag;
+            GroupCombo.Text = L10n.DisplayGroupTag(string.IsNullOrWhiteSpace(existing.GroupTag) ? "常用" : existing.GroupTag);
             NotesBox.Text = existing.Notes;
             FavoriteCheck.IsChecked = existing.IsFavorite;
         }
@@ -110,7 +110,7 @@ public partial class DeviceEditorDialog : Window
         ResultPort = ushort.TryParse(PortBox.Text.Trim(), out ushort p) && p > 0 ? p : (ushort)39481;
         string rawPw = _isPasswordRevealed ? PasswordBox.Text : PasswordSecureBox.Password;
         ResultPassword = rawPw.Trim();
-        ResultGroup = string.IsNullOrWhiteSpace(GroupCombo.Text) ? "常用" : GroupCombo.Text.Trim();
+        ResultGroup = L10n.CanonicalGroupTag(GroupCombo.Text);
         ResultFavorite = FavoriteCheck.IsChecked == true;
         ResultNotes = NotesBox.Text.Trim();
 

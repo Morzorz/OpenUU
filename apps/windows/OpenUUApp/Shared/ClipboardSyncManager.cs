@@ -125,7 +125,7 @@ public sealed class ClipboardSyncManager
         if (!forceWriteForDropPaste)
         {
             var names = string.Join(", ", existing.Select(Path.GetFileName));
-            OnStatusLog?.Invoke($"已同步对端文件到剪贴板，可直接 Ctrl+V 粘贴: {names}");
+            OnStatusLog?.Invoke(L10n.F("clip.applied_files", names));
         }
     }
 
@@ -151,7 +151,7 @@ public sealed class ClipboardSyncManager
                 });
                 _postApplyCooldownUntilUtc = DateTime.UtcNow.AddMilliseconds(800);
                 _lastAppliedWasImage = false;
-                OnStatusLog?.Invoke($"已同步对端文本剪贴板 ({text.Length} 字)");
+                OnStatusLog?.Invoke(L10n.F("clip.applied_text", text.Length));
                 break;
             }
             case 1: // IMAGE
@@ -184,7 +184,7 @@ public sealed class ClipboardSyncManager
                 _postApplyCooldownUntilUtc = DateTime.UtcNow.AddSeconds(1.0);
                 _lastAppliedWasImage = true;
                 int kb = Math.Max(1, bytes.Length / 1024);
-                OnStatusLog?.Invoke($"已同步对端图片剪贴板 ({kb} KB)");
+                OnStatusLog?.Invoke(L10n.F("clip.applied_img", kb));
                 break;
             }
         }

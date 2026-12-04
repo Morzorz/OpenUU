@@ -4,7 +4,7 @@ import Foundation
 import SwiftUI
 
 enum AppVersion {
-    static let fallback = "0.7.13"
+    static let fallback = "0.7.14"
 
     static var current: String {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
@@ -50,9 +50,9 @@ enum UpdateCheckPolicy: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .launchAndDaily: return "打开时与每天自动检查（推荐）"
-        case .dailyOnly: return "每天自动检查一次"
-        case .manualOnly: return "仅手动检查"
+        case .launchAndDaily: return L10n.t("upd.policy.launch_daily")
+        case .dailyOnly: return L10n.t("upd.policy.daily")
+        case .manualOnly: return L10n.t("upd.policy.manual")
         }
     }
 }
@@ -135,9 +135,11 @@ final class AppUpdater: NSObject, ObservableObject {
 
     @Published var isChecking: Bool = false
     @Published var releaseInfo: ReleaseUpdateInfo?
-    @Published var statusSummary: String = "尚未检查更新"
+    @Published var statusSummary: String = L10n.t("upd.status.not_checked")
     @Published var showingUpdateSheet: Bool = false
     @Published var installPhase: UpdateInstallPhase = .idle
+
+    private var lastCheckErrorMessage: String?
 
     var coordURLProvider: (() -> String)?
     var onLog: ((String) -> Void)?
@@ -146,6 +148,7 @@ final class AppUpdater: NSObject, ObservableObject {
     private var dailyTimer: Timer?
     private var activeDownloadTask: URLSessionDownloadTask?
     private var downloadContinuation: CheckedContinuation<URL, Error>?
+    private var langObserver: Any?
 
     var hasAvailableUpdate: Bool {
         releaseInfo?.hasUpdate == true
@@ -153,6 +156,35 @@ final class AppUpdater: NSObject, ObservableObject {
 
     override init() {
         super.init()
+        refreshLastCheckLabel()
+        langObserver = NotificationCenter.default.addObserver(
+            forName: .openuuLanguageDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshLocalizedStatus()
+            }
+        }
+    }
+
+    func refreshLocalizedStatus() {
+        if isChecking {
+            statusSummary = L10n.t("upd.status.checking")
+            return
+        }
+        if let info = releaseInfo {
+            if info.hasUpdate {
+                statusSummary = L10n.f("upd.status.available", info.tagName, AppVersion.display)
+            } else {
+                statusSummary = L10n.f("upd.status.up_to_date", AppVersion.display)
+            }
+            return
+        }
+        if let err = lastCheckErrorMessage {
+            statusSummary = L10n.f("upd.status.failed", L10n.translateCoreMessage(err))
+            return
+        }
         refreshLastCheckLabel()
     }
 
@@ -196,27 +228,28 @@ final class AppUpdater: NSObject, ObservableObject {
     private func refreshLastCheckLabel() {
         let last = UserDefaults.standard.double(forKey: PrefKey.lastCheckEpoch)
         guard last > 0 else {
-            statusSummary = "当前版本 \(AppVersion.display)"
+            statusSummary = L10n.f("upd.status.current_ver", AppVersion.display)
             return
         }
         let fmt = DateFormatter()
         fmt.dateFormat = "MM-dd HH:mm"
-        statusSummary = "上次检查：\(fmt.string(from: Date(timeIntervalSince1970: last)))"
+        statusSummary = L10n.f("upd.status.last_checked", fmt.string(from: Date(timeIntervalSince1970: last)))
     }
 
     func skipCurrentAvailableVersion() {
         guard let latest = releaseInfo?.latestVersion, !latest.isEmpty else { return }
         UserDefaults.standard.set(latest, forKey: PrefKey.skippedVersion)
         showingUpdateSheet = false
-        onLog?("[更新] 已忽略版本 v\(latest)")
+        onLog?(L10n.f("log.upd_skipped", latest))
     }
 
     func checkForUpdates(manual: Bool) async {
         guard !isChecking else { return }
         isChecking = true
+        lastCheckErrorMessage = nil
         if manual {
             installPhase = .idle
-            statusSummary = "正在检查新版本..."
+            statusSummary = L10n.t("upd.status.checking")
         }
         defer { isChecking = false }
 
@@ -230,7 +263,7 @@ final class AppUpdater: NSObject, ObservableObject {
         }
         candidateURLs.append(Self.githubLatestAPI)
 
-        var lastError = "无法连接更新服务器"
+        var lastError = L10n.t("upd.err.unreachable")
         for urlStr in candidateURLs {
             guard let url = URL(string: urlStr) else { continue }
             var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6.5)
@@ -240,7 +273,7 @@ final class AppUpdater: NSObject, ObservableObject {
             do {
                 let (data, resp) = try await URLSession.shared.data(for: req)
                 guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                    lastError = "服务器返回异常状态"
+                    lastError = L10n.t("upd.err.bad_status")
                     continue
                 }
                 let dto = try JSONDecoder().decode(GithubReleaseDTO.self, from: data)
@@ -277,14 +310,14 @@ final class AppUpdater: NSObject, ObservableObject {
                 self.releaseInfo = info
 
                 if info.hasUpdate {
-                    statusSummary = "发现新版本 \(info.tagName)（当前 \(AppVersion.display)）"
-                    onLog?("[更新] 发现新版本 \(info.tagName)")
+                    statusSummary = L10n.f("upd.status.available", info.tagName, AppVersion.display)
+                    onLog?(L10n.f("log.upd_found", info.tagName))
                     let skipped = UserDefaults.standard.string(forKey: PrefKey.skippedVersion) ?? ""
                     if manual || skipped != info.latestVersion {
                         showingUpdateSheet = true
                     }
                 } else {
-                    statusSummary = "当前已是最新版本 (\(AppVersion.display))"
+                    statusSummary = L10n.f("upd.status.up_to_date", AppVersion.display)
                     if manual {
                         showingUpdateSheet = true
                     }
@@ -296,8 +329,9 @@ final class AppUpdater: NSObject, ObservableObject {
         }
 
         if manual {
-            statusSummary = "检查更新失败：\(lastError)"
-            onLog?("[更新] 检查更新失败: \(lastError)")
+            lastCheckErrorMessage = lastError
+            statusSummary = L10n.f("upd.status.failed", L10n.translateCoreMessage(lastError))
+            onLog?(L10n.f("log.upd_failed", lastError))
         }
     }
 
@@ -341,19 +375,19 @@ final class AppUpdater: NSObject, ObservableObject {
         }
 
         installPhase = .downloading(downloadedBytes: 0, totalBytes: info.assetSizeBytes)
-        onLog?("[更新] 开始下载更新包: \(info.assetName)")
+        onLog?(L10n.f("log.upd_downloading", info.assetName))
 
         Task { @MainActor in
             do {
                 let dmgURL = try await downloadDMGWithProgress(from: dlURL, expectedSha256: info.assetSha256)
-                installPhase = .installing("正在校验并静默挂载更新镜像...")
+                installPhase = .installing(L10n.t("upd.phase.verifying_dmg"))
                 try await applyDMGAndRelaunch(dmgURL: dmgURL, tagName: info.tagName)
             } catch is CancellationError {
                 installPhase = .idle
             } catch {
                 let msg = error.localizedDescription
-                installPhase = .failed("自动更新失败：\(msg)。你可点击右侧「浏览器下载」手动覆盖安装。")
-                onLog?("[更新] 自动更新异常: \(msg)")
+                installPhase = .failed(L10n.f("upd.phase.failed_auto", msg))
+                onLog?(L10n.f("log.upd_auto_err", msg))
             }
         }
     }
@@ -386,7 +420,7 @@ final class AppUpdater: NSObject, ObservableObject {
                 throw NSError(
                     domain: "OpenUUUpdater",
                     code: -2,
-                    userInfo: [NSLocalizedDescriptionKey: "安装包 SHA-256 校验不一致，已中止替换"]
+                    userInfo: [NSLocalizedDescriptionKey: L10n.t("upd.err.sha_mismatch")]
                 )
             }
         }
@@ -416,7 +450,7 @@ final class AppUpdater: NSObject, ObservableObject {
             throw NSError(
                 domain: "OpenUUUpdater",
                 code: Int(attachRes.0),
-                userInfo: [NSLocalizedDescriptionKey: "挂载 DMG 失败: \(attachRes.1)"]
+                userInfo: [NSLocalizedDescriptionKey: L10n.f("upd.err.dmg_mount", attachRes.1)]
             )
         }
 
@@ -426,7 +460,7 @@ final class AppUpdater: NSObject, ObservableObject {
             throw NSError(
                 domain: "OpenUUUpdater",
                 code: -3,
-                userInfo: [NSLocalizedDescriptionKey: "镜像内未找到 OpenUU.app"]
+                userInfo: [NSLocalizedDescriptionKey: L10n.t("upd.err.app_missing")]
             )
         }
 
@@ -441,14 +475,14 @@ final class AppUpdater: NSObject, ObservableObject {
         let parentDir = targetAppURL.deletingLastPathComponent().path
         if !FileManager.default.isWritableFile(atPath: parentDir) {
             // Reveal mounted DMG in Finder if target directory requires elevated permissions
-            installPhase = .installing("已挂载更新镜像，正在打开安装目录...")
+            installPhase = .installing(L10n.t("upd.phase.mounted_open"))
             NSWorkspace.shared.open(mountPoint)
             installPhase = .idle
             return
         }
 
-        installPhase = .installing("正在替换 OpenUU (\(tagName)) 并自动重启...")
-        onLog?("[更新] 校验通过，正在写入 \(tagName) 并自动重启...")
+        installPhase = .installing(L10n.f("upd.phase.replacing", tagName))
+        onLog?(L10n.f("log.upd_verified_installing", tagName))
         let pid = ProcessInfo.processInfo.processIdentifier
         let scriptURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("openuu-apply-update-\(pid).sh")
@@ -564,7 +598,7 @@ extension AppUpdater: URLSessionDownloadDelegate {
                 throw NSError(
                     domain: "OpenUUUpdater",
                     code: http.statusCode,
-                    userInfo: [NSLocalizedDescriptionKey: "下载返回 HTTP \(http.statusCode)"]
+                    userInfo: [NSLocalizedDescriptionKey: L10n.f("upd.err.http_download", http.statusCode)]
                 )
             }
             try FileManager.default.moveItem(at: location, to: safeCopy)
@@ -610,6 +644,7 @@ extension AppUpdater: URLSessionDownloadDelegate {
 
 struct SoftwareUpdateSheet: View {
     @ObservedObject var updater: AppUpdater
+    @ObservedObject private var lang = AppLanguageManager.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -625,9 +660,9 @@ struct SoftwareUpdateSheet: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
-                        Text(hasUpdate ? "发现新版本 \(info?.tagName ?? "")" : "当前已是最新版本")
+                        Text(hasUpdate ? L10n.f("upd.sheet.found_title", info?.tagName ?? "") : L10n.t("upd.sheet.latest_title"))
                             .font(.system(size: 16.5, weight: .bold))
-                        Text("当前 \(AppVersion.display)")
+                        Text(L10n.f("upd.sheet.current_badge", AppVersion.display))
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
@@ -637,8 +672,8 @@ struct SoftwareUpdateSheet: View {
 
                     if let info {
                         let meta = [
-                            !info.formattedDate.isEmpty ? "发布日期：\(info.formattedDate)" : nil,
-                            !info.formattedSize.isEmpty ? "安装包：\(info.formattedSize)" : nil,
+                            !info.formattedDate.isEmpty ? L10n.f("upd.sheet.release_date", info.formattedDate) : nil,
+                            !info.formattedSize.isEmpty ? L10n.f("upd.sheet.package_size", info.formattedSize) : nil,
                         ].compactMap { $0 }.joined(separator: "  ·  ")
                         if !meta.isEmpty {
                             Text(meta)
@@ -651,7 +686,7 @@ struct SoftwareUpdateSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("更新内容 (\(info?.tagName ?? AppVersion.display))")
+                Text(L10n.f("upd.sheet.notes_header", info?.tagName ?? AppVersion.display))
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.secondary)
 
@@ -659,7 +694,7 @@ struct SoftwareUpdateSheet: View {
                     MarkdownReleaseNotesView(
                         markdown: (info?.releaseNotes.isEmpty == false)
                             ? info!.releaseNotes
-                            : "暂无详细更新说明，可前往 GitHub Releases 页面查看完整提交记录。"
+                            : L10n.t("upd.sheet.no_notes")
                     )
                     .padding(14)
                 }
@@ -683,14 +718,14 @@ struct SoftwareUpdateSheet: View {
                         if total > 0 {
                             let totalMB = Double(total) / 1_048_576.0
                             let pct = min(100, Int(Double(done) * 100.0 / Double(total)))
-                            Text(String(format: "正在下载更新包：%.1f / %.1f MB (%d%%)", doneMB, totalMB, pct))
+                            Text(L10n.f("upd.sheet.downloading_pct", doneMB, totalMB, pct))
                                 .font(.system(size: 12, design: .monospaced))
                         } else {
-                            Text(String(format: "正在下载更新包：%.1f MB...", doneMB))
+                            Text(L10n.f("upd.sheet.downloading_mb", doneMB))
                                 .font(.system(size: 12, design: .monospaced))
                         }
                         Spacer()
-                        Button("取消下载") {
+                        Button(L10n.t("upd.sheet.cancel_dl")) {
                             updater.cancelDownload()
                         }
                         .controlSize(.mini)
@@ -731,13 +766,13 @@ struct SoftwareUpdateSheet: View {
 
             HStack(spacing: 10) {
                 if hasUpdate {
-                    Button("忽略此版本") {
+                    Button(L10n.t("upd.sheet.skip_ver")) {
                         updater.skipCurrentAvailableVersion()
                     }
                     .disabled(updater.installPhase.isBusy)
                 }
 
-                Button("前往 GitHub Releases") {
+                Button(L10n.t("upd.sheet.open_github")) {
                     if let url = URL(string: info?.htmlURL ?? AppUpdater.githubReleasesPage) {
                         NSWorkspace.shared.open(url)
                     }
@@ -745,13 +780,13 @@ struct SoftwareUpdateSheet: View {
 
                 Spacer()
 
-                Button(hasUpdate ? "稍后" : "关闭") {
+                Button(hasUpdate ? L10n.t("upd.sheet.later") : L10n.t("btn.close")) {
                     dismiss()
                 }
                 .disabled(updater.installPhase.isBusy)
 
                 if hasUpdate {
-                    Button("浏览器下载") {
+                    Button(L10n.t("upd.sheet.browser_dl")) {
                         updater.openReleaseInBrowser()
                     }
                     .disabled(updater.installPhase.isBusy)
@@ -759,7 +794,7 @@ struct SoftwareUpdateSheet: View {
                     Button {
                         updater.performOneClickUpdate()
                     } label: {
-                        Label("一键下载并重启更新", systemImage: "arrow.down.circle.fill")
+                        Label(L10n.t("upd.sheet.one_click_install"), systemImage: "arrow.down.circle.fill")
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(updater.installPhase.isBusy)
@@ -767,7 +802,7 @@ struct SoftwareUpdateSheet: View {
                     Button {
                         Task { await updater.checkForUpdates(manual: true) }
                     } label: {
-                        Label(updater.isChecking ? "正在检查..." : "重新检查", systemImage: "arrow.clockwise")
+                        Label(updater.isChecking ? L10n.t("settings.checking_btn") : L10n.t("upd.sheet.recheck"), systemImage: "arrow.clockwise")
                     }
                     .buttonStyle(.borderedProminent)
                     .disabled(updater.isChecking)
@@ -1078,7 +1113,7 @@ private struct MarkdownCodeBlockCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(language.isEmpty ? "命令 / 代码" : language)
+                Text(language.isEmpty ? L10n.t("upd.code_block_default") : language)
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -1092,7 +1127,7 @@ private struct MarkdownCodeBlockCard: View {
                         copied = false
                     }
                 } label: {
-                    Label(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc")
+                    Label(copied ? L10n.t("btn.copied") : L10n.t("btn.copy"), systemImage: copied ? "checkmark" : "doc.on.doc")
                         .font(.system(size: 10.5, weight: .medium))
                 }
                 .buttonStyle(.borderless)

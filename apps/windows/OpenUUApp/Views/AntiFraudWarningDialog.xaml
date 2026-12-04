@@ -2,7 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="防诈骗安全警示"
+        Title="{DynamicResource L_fraud_title}"
         Width="520"
         SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
@@ -83,11 +83,11 @@
                                    Margin="0,-2,0,0" />
                     </Border>
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="防诈骗安全警示"
+                        <TextBlock Text="{DynamicResource L_fraud_title}"
                                    FontSize="17"
                                    FontWeight="Bold"
                                    Foreground="#991B1B" />
-                        <TextBlock Text="开启本机被控前，请务必仔细阅读以下反诈提醒"
+                        <TextBlock Text="{DynamicResource L_fraud_subtitle}"
                                    FontSize="11.5"
                                    Foreground="#B91C1C"
                                    Margin="0,2,0,0" />
@@ -104,7 +104,7 @@
                         CornerRadius="9"
                         Padding="14,11"
                         Margin="0,0,0,14">
-                    <TextBlock Text="凡是陌生人要求您安装或使用本程序开启远程控制，100% 是电信网络诈骗！谨防受骗！"
+                    <TextBlock Text="{DynamicResource L_fraud_banner}"
                                FontSize="13.5"
                                FontWeight="Bold"
                                Foreground="{StaticResource DangerRed}"
@@ -114,12 +114,13 @@
 
                 <!-- Point 1: Public Authority Impersonation -->
                 <StackPanel Margin="0,0,0,11">
-                    <TextBlock Text="• 公检法等国家公权力机关绝不会让您使用本程序！"
+                    <TextBlock Text="{DynamicResource L_fraud_p1_title}"
                                FontSize="13"
                                FontWeight="Bold"
                                Foreground="{StaticResource TextPrimary}"
+                               TextWrapping="Wrap"
                                Margin="0,0,0,3" />
-                    <TextBlock Text="公安、检察院、法院、银保监、税务等任何机关绝不会“线上办案”，更不会以涉嫌违法、安全账户清查、征信修复等名义要求您开启屏幕共享或远程控制。"
+                    <TextBlock Text="{DynamicResource L_fraud_p1_body}"
                                FontSize="12"
                                Foreground="{StaticResource TextSecondary}"
                                TextWrapping="Wrap"
@@ -129,12 +130,13 @@
 
                 <!-- Point 2: Fake Customer Support / Refund Scams -->
                 <StackPanel Margin="0,0,0,11">
-                    <TextBlock Text="• 陌生“客服 / 理赔 / 退订扣费”引导远控统统都是骗子！"
+                    <TextBlock Text="{DynamicResource L_fraud_p2_title}"
                                FontSize="13"
                                FontWeight="Bold"
                                Foreground="{StaticResource TextPrimary}"
+                               TextWrapping="Wrap"
                                Margin="0,0,0,3" />
-                    <TextBlock Text="凡自称“关闭微信/抖音百万保障或保险自动扣费、电商快递理赔、机票退改签、网贷提额、刷单返利”并引导开启被控的，请立即挂断电话！"
+                    <TextBlock Text="{DynamicResource L_fraud_p2_body}"
                                FontSize="12"
                                Foreground="{StaticResource TextSecondary}"
                                TextWrapping="Wrap"
@@ -144,12 +146,13 @@
 
                 <!-- Point 3: Full Screen & Input Access Warning -->
                 <StackPanel Margin="0,0,0,14">
-                    <TextBlock Text="• 开启被控等同交出电脑画面与键鼠控制权"
+                    <TextBlock Text="{DynamicResource L_fraud_p3_title}"
                                FontSize="13"
                                FontWeight="Bold"
                                Foreground="{StaticResource TextPrimary}"
+                               TextWrapping="Wrap"
                                Margin="0,0,0,3" />
-                    <TextBlock Text="请仅对您本人设备或完全信任的亲友同事开启；远控期间切勿查看短信验证码，切勿输入银行卡、支付宝或微信支付密码！"
+                    <TextBlock Text="{DynamicResource L_fraud_p3_body}"
                                FontSize="12"
                                Foreground="{StaticResource TextSecondary}"
                                TextWrapping="Wrap"
@@ -164,7 +167,7 @@
                         CornerRadius="8"
                         Padding="12,8"
                         Margin="0,0,0,16">
-                    <TextBlock Text="📞 如遇他人诱导开启，请立即点击「取消开启」并拨打 96110 反诈专线核实。"
+                    <TextBlock Text="{DynamicResource L_fraud_hotline}"
                                FontSize="11.5"
                                FontWeight="Medium"
                                Foreground="#92400E"
@@ -182,7 +185,7 @@
 
                     <CheckBox x:Name="DontShowAgainCheck"
                               Grid.Column="0"
-                              Content="下次不再出现此提示"
+                              Content="{DynamicResource L_fraud_dont_show}"
                               IsChecked="False"
                               VerticalAlignment="Center"
                               FontSize="12.5"
@@ -191,7 +194,7 @@
 
                     <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
                         <Button x:Name="CancelBtn"
-                                Content="取消开启"
+                                Content="{DynamicResource L_fraud_cancel}"
                                 IsCancel="False"
                                 IsDefault="False"
                                 Style="{StaticResource SecondaryButtonStyle}"
@@ -199,8 +202,8 @@
                                 Margin="0,0,10,0"
                                 Click="CancelBtn_Click" />
                         <Button x:Name="ConfirmBtn"
-                                Content="我知道了 (3s)"
-                                Width="132"
+                                Content="{DynamicResource L_fraud_confirm}"
+                                MinWidth="148"
                                 IsEnabled="False"
                                 IsDefault="False"
                                 Style="{StaticResource AntiFraudConfirmBtnStyle}"

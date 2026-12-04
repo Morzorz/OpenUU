@@ -33,19 +33,19 @@ public static class SidebarTabExtensions
 {
     public static string GetTitle(this SidebarTab tab) => tab switch
     {
-        SidebarTab.RemoteHome => "远程控制",
-        SidebarTab.DeviceList => "设备列表",
-        SidebarTab.SecurityQuality => "安全与画质",
-        SidebarTab.NetworkLogs => "网络与日志",
-        _ => "远程控制"
+        SidebarTab.RemoteHome => L10n.T("nav.remote"),
+        SidebarTab.DeviceList => L10n.T("nav.devices"),
+        SidebarTab.SecurityQuality => L10n.T("nav.security"),
+        SidebarTab.NetworkLogs => L10n.T("nav.network"),
+        _ => L10n.T("nav.remote")
     };
 
     public static string GetSubtitle(this SidebarTab tab) => tab switch
     {
-        SidebarTab.RemoteHome => "局域网与异地自动直连 · 支持单应用无缝窗口与整屏远程桌面",
-        SidebarTab.DeviceList => "集中维护所有受控端设备与密码，支持同时连接并操控多台远端电脑",
-        SidebarTab.SecurityQuality => "配置编码帧率、后台无感捕获、跨多机剪贴板同步及系统环境",
-        SidebarTab.NetworkLogs => "配置跨网寻址与中继服务域名，查看实时分级诊断日志",
+        SidebarTab.RemoteHome => L10n.T("nav.remote_sub"),
+        SidebarTab.DeviceList => L10n.T("nav.devices_sub"),
+        SidebarTab.SecurityQuality => L10n.T("nav.security_sub"),
+        SidebarTab.NetworkLogs => L10n.T("nav.network_sub"),
         _ => ""
     };
 }
@@ -75,9 +75,9 @@ public static class StreamNetworkTierExtensions
 
     public static string GetLabel(this StreamNetworkTier tier) => tier switch
     {
-        StreamNetworkTier.WanDirect => "P2P 直连",
-        StreamNetworkTier.WanRelay => "中继保底",
-        _ => "局域网直连"
+        StreamNetworkTier.WanDirect => L10n.T("tier.p2p"),
+        StreamNetworkTier.WanRelay => L10n.T("tier.relay"),
+        _ => L10n.T("tier.lan")
     };
 
     // Default to universal H.264 on Windows Host so all Windows/Mac/iOS/Android clients decode natively

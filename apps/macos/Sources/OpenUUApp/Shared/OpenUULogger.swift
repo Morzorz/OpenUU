@@ -19,10 +19,10 @@ enum OpenUULogLevel: Int, CaseIterable, Comparable, Sendable {
 
     var label: String {
         switch self {
-        case .debug: return "全部 (DEBUG+)"
-        case .info: return "常规 (INFO+)"
-        case .warn: return "警告 (WARN+)"
-        case .error: return "仅错误 (ERROR)"
+        case .debug: return L10n.t("log.level.debug")
+        case .info: return L10n.t("log.level.info")
+        case .warn: return L10n.t("log.level.warn")
+        case .error: return L10n.t("log.level.error")
         }
     }
 

@@ -44,6 +44,15 @@ def generate() -> None:
     assets_ref_uuid = uid("FileRef::Assets.xcassets")
     assets_build_uuid = uid("BuildFile::Assets.xcassets")
 
+    infoplist_l10n_langs = ["en", "zh-Hans", "zh-Hant"]
+    infoplist_variant_uuid = uid("VariantGroup::InfoPlist.strings")
+    infoplist_build_uuid = uid("BuildFile::InfoPlist.strings")
+    infoplist_refs = [
+        (lang, uid(f"FileRef::InfoPlist.strings::{lang}"))
+        for lang in infoplist_l10n_langs
+        if (IOS_DIR / "Resources" / f"{lang}.lproj" / "InfoPlist.strings").exists()
+    ]
+
     xcfw_ref_uuid = uid("FileRef::OpenUUCore.xcframework")
     xcfw_build_uuid = uid("BuildFile::OpenUUCore.xcframework")
 
@@ -92,6 +101,8 @@ def generate() -> None:
     for rel_path, name, ref_id, build_id in swift_entries:
         lines.append(f"\t\t{build_id} /* {name} in Sources */ = {{isa = PBXBuildFile; fileRef = {ref_id} /* {name} */; }};")
     lines.append(f"\t\t{assets_build_uuid} /* Assets.xcassets in Resources */ = {{isa = PBXBuildFile; fileRef = {assets_ref_uuid} /* Assets.xcassets */; }};")
+    if infoplist_refs:
+        lines.append(f"\t\t{infoplist_build_uuid} /* InfoPlist.strings in Resources */ = {{isa = PBXBuildFile; fileRef = {infoplist_variant_uuid} /* InfoPlist.strings */; }};")
     lines.append(f"\t\t{xcfw_build_uuid} /* OpenUUCore.xcframework in Frameworks */ = {{isa = PBXBuildFile; fileRef = {xcfw_ref_uuid} /* OpenUUCore.xcframework */; }};")
     for fw_name, ref_id, build_id in sys_fw_entries:
         lines.append(f"\t\t{build_id} /* {fw_name} in Frameworks */ = {{isa = PBXBuildFile; fileRef = {ref_id} /* {fw_name} */; }};")
@@ -103,6 +114,8 @@ def generate() -> None:
     lines.append(f"\t\t{app_product_uuid} /* OpenUUMobile.app */ = {{isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OpenUUMobile.app; sourceTree = BUILT_PRODUCTS_DIR; }};")
     lines.append(f"\t\t{info_plist_uuid} /* Info.plist */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = \"<group>\"; }};")
     lines.append(f"\t\t{assets_ref_uuid} /* Assets.xcassets */ = {{isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = Resources/Assets.xcassets; sourceTree = \"<group>\"; }};")
+    for lang, ref_id in infoplist_refs:
+        lines.append(f"\t\t{ref_id} /* {lang} */ = {{isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = \"{lang}\"; path = \"Resources/{lang}.lproj/InfoPlist.strings\"; sourceTree = \"<group>\"; }};")
     lines.append(f"\t\t{xcfw_ref_uuid} /* OpenUUCore.xcframework */ = {{isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = OpenUUCore.xcframework; path = Frameworks/OpenUUCore.xcframework; sourceTree = \"<group>\"; }};")
     for fw_name, ref_id, _ in sys_fw_entries:
         lines.append(f"\t\t{ref_id} /* {fw_name} */ = {{isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = {fw_name}; path = System/Library/Frameworks/{fw_name}; sourceTree = SDKROOT; }};")
@@ -154,6 +167,8 @@ def generate() -> None:
     lines.append("\t\t\tisa = PBXGroup;")
     lines.append("\t\t\tchildren = (")
     lines.append(f"\t\t\t\t{assets_ref_uuid} /* Assets.xcassets */,")
+    if infoplist_refs:
+        lines.append(f"\t\t\t\t{infoplist_variant_uuid} /* InfoPlist.strings */,")
     lines.append("\t\t\t);")
     lines.append("\t\t\tname = Resources;")
     lines.append("\t\t\tsourceTree = \"<group>\";")
@@ -214,11 +229,12 @@ def generate() -> None:
     lines.append("\t\t\t};")
     lines.append(f"\t\t\tbuildConfigurationList = {proj_cfg_list_uuid} /* Build configuration list for PBXProject \"OpenUUMobile\" */;")
     lines.append("\t\t\tcompatibilityVersion = \"Xcode 14.0\";")
-    lines.append("\t\t\tdevelopmentRegion = \"zh-Hans\";")
+    lines.append("\t\t\tdevelopmentRegion = en;")
     lines.append("\t\t\thasScannedForEncodings = 0;")
     lines.append("\t\t\tknownRegions = (")
     lines.append("\t\t\t\ten,")
     lines.append("\t\t\t\t\"zh-Hans\",")
+    lines.append("\t\t\t\t\"zh-Hant\",")
     lines.append("\t\t\t\tBase,")
     lines.append("\t\t\t);")
     lines.append(f"\t\t\tmainGroup = {main_group_uuid};")
@@ -239,11 +255,27 @@ def generate() -> None:
     lines.append("\t\t\tbuildActionMask = 2147483647;")
     lines.append("\t\t\tfiles = (")
     lines.append(f"\t\t\t\t{assets_build_uuid} /* Assets.xcassets in Resources */,")
+    if infoplist_refs:
+        lines.append(f"\t\t\t\t{infoplist_build_uuid} /* InfoPlist.strings in Resources */,")
     lines.append("\t\t\t);")
     lines.append("\t\t\trunOnlyForDeploymentPostprocessing = 0;")
     lines.append("\t\t};")
     lines.append("/* End PBXResourcesBuildPhase section */")
     lines.append("")
+
+    if infoplist_refs:
+        lines.append("/* Begin PBXVariantGroup section */")
+        lines.append(f"\t\t{infoplist_variant_uuid} /* InfoPlist.strings */ = {{")
+        lines.append("\t\t\tisa = PBXVariantGroup;")
+        lines.append("\t\t\tchildren = (")
+        for lang, ref_id in infoplist_refs:
+            lines.append(f"\t\t\t\t{ref_id} /* {lang} */,")
+        lines.append("\t\t\t);")
+        lines.append("\t\t\tname = InfoPlist.strings;")
+        lines.append("\t\t\tsourceTree = \"<group>\";")
+        lines.append("\t\t};")
+        lines.append("/* End PBXVariantGroup section */")
+        lines.append("")
 
     # PBXSourcesBuildPhase
     lines.append("/* Begin PBXSourcesBuildPhase section */")
@@ -302,7 +334,7 @@ def generate() -> None:
 
     target_common = """\t\t\t\tASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 \t\t\t\tCODE_SIGN_STYLE = Automatic;
-\t\t\t\tCURRENT_PROJECT_VERSION = 713;
+\t\t\t\tCURRENT_PROJECT_VERSION = 714;
 \t\t\t\tENABLE_PREVIEWS = YES;
 \t\t\t\tFRAMEWORK_SEARCH_PATHS = (
 \t\t\t\t\t"$(inherited)",
@@ -315,7 +347,7 @@ def generate() -> None:
 \t\t\t\t\t"$(inherited)",
 \t\t\t\t\t"@executable_path/Frameworks",
 \t\t\t\t);
-\t\t\t\tMARKETING_VERSION = 0.7.13;
+\t\t\t\tMARKETING_VERSION = 0.7.14;
 \t\t\t\tOTHER_LDFLAGS = (
 \t\t\t\t\t"$(inherited)",
 \t\t\t\t\t"-lc++",

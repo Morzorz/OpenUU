@@ -24,11 +24,11 @@ public static class OpenUULogLevelExtensions
 
     public static string GetLabel(this OpenUULogLevel level) => level switch
     {
-        OpenUULogLevel.Debug => "全部 (DEBUG+)",
-        OpenUULogLevel.Info  => "常规 (INFO+)",
-        OpenUULogLevel.Warn  => "警告 (WARN+)",
-        OpenUULogLevel.Error => "仅错误 (ERROR)",
-        _ => "全部 (DEBUG+)"
+        OpenUULogLevel.Debug => L10n.T("log.debug"),
+        OpenUULogLevel.Info  => L10n.T("log.info"),
+        OpenUULogLevel.Warn  => L10n.T("log.warn"),
+        OpenUULogLevel.Error => L10n.T("log.error"),
+        _ => L10n.T("log.debug")
     };
 }
 

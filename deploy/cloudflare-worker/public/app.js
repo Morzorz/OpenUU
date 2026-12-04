@@ -1,24 +1,30 @@
 (() => {
-  const SELF_HOST_PROMPT = `请帮我部署一套私有的 OpenUU 跨网寻址（Coord）与打洞中继（Relay）服务器。
-开源仓库地址：https://github.com/onekb/OpenUU （请先拉取或阅读仓库下的 deploy/ 目录与 README.md）。
+  const t = (key, vars) => (window.OpenUUI18n ? window.OpenUUI18n.t(key, vars) : key);
+  const getSelfHostPrompt = () => t("self_host_prompt");
 
-部署要求：
-1. 云服务器方案请参考 \`deploy/docker-compose.yml\`、\`deploy/Dockerfile.coord\` 与 \`deploy/Caddyfile\`；零暴露公网 IP 方案请参考 \`deploy/cloudflare-worker\` 与 \`deploy/cloudflare-relay-worker\`（Cloudflare Workers + D1 + Tunnel）。
-2. 先向我确认服务器 SSH 信息与解析好的 Coord / Relay 二级域名（或是否采用纯 IP 自签证书 / Cloudflare 方案）。
-3. 自动完成容器构建启动、HTTPS 证书签发、端口放行（TCP 80/443，UDP 443/3478/7842）及中继鉴权 Bearer Token 配置，并验证 \`/health\` 接口返回正常。
-4. 部署完成后，直接输出需要填入 OpenUU「网络与日志」页面的三项配置：设备码寻址 (Coord URL)、打洞与中继 (Relay URL)、中继鉴权 Token。`;
+  let lastHealthMs = null;
+
+  function renderHealthStatus() {
+    const el = document.getElementById("footer-health");
+    if (!el) return;
+    if (lastHealthMs !== null) {
+      el.innerHTML = `<span class="live-dot"></span>${t("footer.health_ok", { ms: lastHealthMs })}`;
+    } else {
+      el.textContent = t("footer.health");
+    }
+  }
 
   // 1. Subtle footer server online status check
   async function checkHealth() {
-    const el = document.getElementById("footer-health");
     const t0 = performance.now();
     try {
       const resp = await fetch("/health", { cache: "no-store" });
       if (!resp.ok) return;
       const data = await resp.json();
       const ms = Math.max(1, Math.round(performance.now() - t0));
-      if (data && data.status === "ok" && el) {
-        el.innerHTML = `<span class="live-dot"></span>连接服务运行正常 (${ms}ms)`;
+      if (data && data.status === "ok") {
+        lastHealthMs = ms;
+        renderHealthStatus();
       }
     } catch {
       // Quiet fallback
@@ -174,7 +180,7 @@
       if (wxDropMask) wxDropMask.classList.remove("over");
       if (wxSentPhoto) wxSentPhoto.classList.remove("sent");
       if (wxSentText) wxSentText.classList.remove("sent");
-      if (wxSidebarPreview) wxSidebarPreview.textContent = "老妈: 原图发群里";
+      if (wxSidebarPreview) wxSidebarPreview.textContent = t("wx.preview_init");
       if (todoChk) todoChk.classList.remove("done");
       if (todoLine) todoLine.classList.remove("completed-line");
       if (legacyToast) legacyToast.classList.remove("show");
@@ -187,14 +193,14 @@
 
       if (ouuCodeBox) ouuCodeBox.classList.remove("typing-focus");
       if (ouuPwdBox) ouuPwdBox.classList.remove("typing-focus");
-      if (ouuCodeText) ouuCodeText.innerHTML = '<span class="ouu-placeholder">例如 996 007 886</span>';
-      if (ouuPwdText) ouuPwdText.innerHTML = '<span class="ouu-placeholder">输入访问密码</span>';
+      if (ouuCodeText) ouuCodeText.innerHTML = `<span class="ouu-placeholder">${t("ouu.code_ph")}</span>`;
+      if (ouuPwdText) ouuPwdText.innerHTML = `<span class="ouu-placeholder">${t("ouu.pwd_ph")}</span>`;
       if (ouuCodeCaret) ouuCodeCaret.style.display = "none";
       if (ouuPwdCaret) ouuPwdCaret.style.display = "none";
       if (ouuConnectBtn) ouuConnectBtn.classList.remove("pressed");
-      if (ouuConnectLabel) ouuConnectLabel.textContent = "连接设备";
+      if (ouuConnectLabel) ouuConnectLabel.textContent = t("ouu.connect_btn");
 
-      if (connectedTag) connectedTag.textContent = "OpenUU 已连 1 台电脑";
+      if (connectedTag) connectedTag.textContent = t("mac.connected_1");
       if (dockWxBtn) dockWxBtn.classList.add("dock-hidden");
       if (dockUnread) dockUnread.classList.add("cleared");
     }
@@ -257,13 +263,13 @@
       after(3900, () => {
         clickPulse();
         if (ouuConnectBtn) ouuConnectBtn.classList.add("pressed");
-        if (ouuConnectLabel) ouuConnectLabel.textContent = "正在连接家里电脑…";
+        if (ouuConnectLabel) ouuConnectLabel.textContent = t("ouu.connecting_btn");
       });
 
-      // STEP 1: Connected! Pick "微信" to pull out as an independent local window
+      // STEP 1: Connected! Pick "WeChat" to pull out as an independent local window
       after(4450, () => {
         setSingleStep(1);
-        if (connectedTag) connectedTag.textContent = "OpenUU 已连 2 台电脑";
+        if (connectedTag) connectedTag.textContent = t("mac.connected_2");
         if (ouuConnectPane) ouuConnectPane.classList.add("hidden-pane");
         if (ouuPickerPane) ouuPickerPane.classList.remove("hidden-pane");
       });
@@ -274,7 +280,6 @@
 
       after(5900, () => {
         clickPulse();
-        // OpenUU minimizes to Dock; Home Mac WeChat springs open natively + pops into Dock!
         if (winOpenUU) winOpenUU.classList.add("win-minimized");
         if (winChat) winChat.classList.remove("win-unopened");
         if (dockWxBtn) dockWxBtn.classList.remove("dock-hidden");
@@ -314,12 +319,12 @@
         if (wxDropMask) wxDropMask.classList.remove("over");
         focusWin("chat");
         if (wxSentPhoto) wxSentPhoto.classList.add("sent");
-        if (wxSidebarPreview) wxSidebarPreview.textContent = "我: [图片]";
+        if (wxSidebarPreview) wxSidebarPreview.textContent = t("wx.preview_img");
       });
 
       after(9700, () => {
         if (wxSentText) wxSentText.classList.add("sent");
-        if (wxSidebarPreview) wxSidebarPreview.textContent = "我: 刚直接拖进群里啦";
+        if (wxSidebarPreview) wxSidebarPreview.textContent = t("wx.preview_sent");
       });
 
       // STEP 3: Glide over to Local Notes and check off the todo item
@@ -356,7 +361,7 @@
 
       if (ghost) ghost.classList.remove("dragging");
       if (legacyToast) legacyToast.classList.remove("show");
-      if (activeApp) activeApp.textContent = "传统远程桌面客户端";
+      if (activeApp) activeApp.textContent = t("legacy.active_name");
       cursor.style.opacity = "1";
 
       setLegacyStep(0);
@@ -365,7 +370,7 @@
       });
       after(1000, () => {
         clickPulse();
-        showLegacyToast("整块 4K 大屏缩成 52%，小字发虚看不清", legacyTinyTarget, -18);
+        showLegacyToast(t("legacy.toast_0"), legacyTinyTarget, -18);
       });
 
       after(2800, () => {
@@ -374,7 +379,7 @@
       });
       after(3600, () => {
         clickPulse();
-        showLegacyToast("上下两排程序坞叠在一起，极易误点", legacySecondDock, -46);
+        showLegacyToast(t("legacy.toast_1"), legacySecondDock, -46);
       });
 
       after(5400, () => {
@@ -383,7 +388,7 @@
       });
       after(6200, () => {
         clickPulse();
-        showLegacyToast("大黑框挡住手头软件，也没法跨两台电脑拖文件", legacyLocalNotes, -16);
+        showLegacyToast(t("legacy.toast_2"), legacyLocalNotes, -16);
       });
 
       after(8200, runLegacyLoop);
@@ -435,7 +440,8 @@
       });
     });
 
-    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!reducedMotion) {
       runSingleLoop();
     } else {
       cursor.style.display = "none";
@@ -444,26 +450,31 @@
       if (dockWxBtn) dockWxBtn.classList.remove("dock-hidden");
       if (wxSentPhoto) wxSentPhoto.classList.add("sent");
       if (wxSentText) wxSentText.classList.add("sent");
+      focusWin("chat");
     }
+
+    window.addEventListener("openuu:langchange", () => {
+      if (!reducedMotion) {
+        if (currentMode === "single") runSingleLoop();
+        else runLegacyLoop();
+      } else {
+        if (currentMode === "legacy" && activeApp) {
+          activeApp.textContent = t("legacy.active_name");
+        } else {
+          const focused = document.querySelector(".app-win.is-focused[data-win]");
+          if (focused && activeApp) {
+            activeApp.textContent = focused.getAttribute("data-label") || "OpenUU";
+          }
+        }
+      }
+    });
   }
 
   // 3. Auto-detect visitor OS for primary download button
-  function detectOS() {
-    const ua = navigator.userAgent || "";
-    const platform = navigator.platform || "";
-    const isIOS =
-      /iPad|iPhone|iPod/i.test(ua) ||
-      (platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    const isAndroid = /Android/i.test(ua);
-    const isWindows = /Win/i.test(platform) || /Windows/i.test(ua);
-
-    let os = "macos";
-    if (isAndroid) os = "android";
-    else if (isIOS) os = "ios";
-    else if (isWindows) os = "windows";
-
+  let detectedOS = "macos";
+  function renderOSButtons() {
     document.querySelectorAll(".dl-box[data-os]").forEach((box) => {
-      const match = box.getAttribute("data-os") === os;
+      const match = box.getAttribute("data-os") === detectedOS;
       box.classList.toggle("recommended", match);
       const tag = box.querySelector(".rec-tag");
       if (tag) tag.hidden = !match;
@@ -477,23 +488,36 @@
     const heroBtn = document.getElementById("hero-dl-btn");
     const heroLabel = document.getElementById("hero-dl-label");
     if (heroBtn && heroLabel) {
-      const map = {
-        macos: "免费下载 Mac 版",
-        windows: "免费下载 Windows 版",
-        android: "免费下载安卓版",
-        ios: "下载 iPhone / iPad 版",
-      };
-      heroLabel.textContent = map[os] || map.macos;
-      heroBtn.setAttribute("data-dl-role", os);
-      const target = document.querySelector(`a[data-dl-link="${os}"]`);
+      heroLabel.textContent = t(`hero.dl.${detectedOS}`);
+      heroBtn.setAttribute("data-dl-role", detectedOS);
+      const target = document.querySelector(`a[data-dl-link="${detectedOS}"]`);
       if (target) heroBtn.href = target.href;
     }
 
     const heroMoreLink = document.getElementById("hero-more-link");
     if (heroMoreLink) {
       heroMoreLink.textContent =
-        os === "macos" || os === "windows" ? "查看全部平台与手机版 ›" : "查看 Mac / Windows 电脑版 ›";
+        detectedOS === "macos" || detectedOS === "windows"
+          ? t("hero.more.desktop")
+          : t("hero.more.mobile");
     }
+  }
+
+  function detectOS() {
+    const ua = navigator.userAgent || "";
+    const platform = navigator.platform || "";
+    const isIOS =
+      /iPad|iPhone|iPod/i.test(ua) ||
+      (platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const isAndroid = /Android/i.test(ua);
+    const isWindows = /Win/i.test(platform) || /Windows/i.test(ua);
+
+    detectedOS = "macos";
+    if (isAndroid) detectedOS = "android";
+    else if (isIOS) detectedOS = "ios";
+    else if (isWindows) detectedOS = "windows";
+
+    renderOSButtons();
   }
 
   // 4. Keep download URLs & GitHub star badge synced
@@ -531,7 +555,6 @@
           el.textContent = rel.tag_name;
         });
       }
-      const fallbackReleaseUrl = rel.html_url || "https://github.com/onekb/OpenUU/releases/latest";
       const assets = Array.isArray(rel.assets) ? rel.assets : [];
       const map = {
         macos: assets.find((a) => /\.dmg$/i.test(a.name)),
@@ -555,14 +578,15 @@
         }
       });
     } catch {
-      // Fallback to v0.7.13 built-in URLs
+      // Fallback to v0.7.14 built-in URLs
     }
   }
 
-  // 5. Simple Copy Helper
-  function bindCopy(id, getText, normalLabel, copiedLabel) {
+  // 5. Simple Copy Helper (language-aware)
+  function bindCopy(id, getText, normalKey) {
     const btn = document.getElementById(id);
     if (!btn) return;
+    let resetTimer = null;
     btn.addEventListener("click", async () => {
       const txt = getText();
       try {
@@ -577,23 +601,36 @@
         document.execCommand("copy");
         document.body.removeChild(ta);
       }
-      btn.textContent = copiedLabel;
-      setTimeout(() => {
-        btn.textContent = normalLabel;
+      btn.textContent = t("faq.copied");
+      if (resetTimer) clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => {
+        btn.textContent = t(normalKey);
+        resetTimer = null;
       }, 2000);
     });
   }
 
   document.addEventListener("DOMContentLoaded", () => {
+    if (window.OpenUUI18n) window.OpenUUI18n.init();
+
     const promptEl = document.getElementById("ai-prompt-box");
-    if (promptEl) promptEl.textContent = SELF_HOST_PROMPT;
+    const syncPrompt = () => {
+      if (promptEl) promptEl.textContent = getSelfHostPrompt();
+    };
+    syncPrompt();
 
     initDesktopStage();
     detectOS();
     checkHealth();
     syncRelease();
 
-    bindCopy("copy-xattr", () => "xattr -cr /Applications/OpenUU.app", "复制命令", "已复制");
-    bindCopy("copy-prompt", () => SELF_HOST_PROMPT, "复制一键部署提示词", "已复制");
+    bindCopy("copy-xattr", () => "xattr -cr /Applications/OpenUU.app", "faq.copy_cmd");
+    bindCopy("copy-prompt", () => getSelfHostPrompt(), "faq.copy_prompt");
+
+    window.addEventListener("openuu:langchange", () => {
+      syncPrompt();
+      renderOSButtons();
+      renderHealthStatus();
+    });
   });
 })();

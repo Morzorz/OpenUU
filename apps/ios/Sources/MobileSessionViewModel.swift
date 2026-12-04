@@ -41,8 +41,8 @@ enum TouchControlMode: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .directTouch: return "直触"
-        case .trackpad: return "触控板"
+        case .directTouch: return L10n.t("mode.direct_touch")
+        case .trackpad: return L10n.t("mode.trackpad")
         }
     }
 
@@ -62,15 +62,15 @@ enum VideoFitMode: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .fit: return "适应"
-        case .fill: return "铺满"
+        case .fit: return L10n.t("fit.short")
+        case .fill: return L10n.t("fill.short")
         }
     }
 
     var fullLabel: String {
         switch self {
-        case .fit: return "适应屏幕"
-        case .fill: return "铺满全屏"
+        case .fit: return L10n.t("fit.full")
+        case .fill: return L10n.t("fill.full")
         }
     }
 
@@ -130,7 +130,7 @@ private struct E2EConfig {
 final class MobileSessionViewModel: ObservableObject {
     @Published var selectedTab: MobileTab = .connect
     @Published var phase: MobileConnectionPhase = .idle
-    @Published var statusMessage: String = "未连接"
+    @Published var statusMessage: String = L10n.t("vm.disconnected")
     @Published var linkBadge: String = ""
     @Published var linkRttMs: UInt32 = 0
     @Published var discoveredPeers: [DiscoveredPeer] = []
@@ -269,17 +269,29 @@ final class MobileSessionViewModel: ObservableObject {
         bridge.startDiscovery()
         refreshIdentityAndDeviceBook()
         startDiscoveryPolling()
-        appendLog("OpenUU Core 已就绪 (\(finalDeviceName), \(MobileAppVersion.display))")
+        appendLog(L10n.f("vm.core_ready", finalDeviceName, MobileAppVersion.display))
 
         updater.coordURLProvider = { [weak self] in
             self?.wanConfig.coord_url ?? OpenUUConstants.defaultCoordURL
         }
         updater.onLog = { [weak self] msg in
-            self?.appendLog("[更新] \(msg)")
+            self?.appendLog(L10n.f("vm.upd_prefix", msg))
         }
         updater.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }.store(in: &updaterCancellables)
+        AppLanguageManager.shared.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }.store(in: &updaterCancellables)
+        NotificationCenter.default.addObserver(
+            forName: .openuuLanguageDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshLocalizedLinkBadge()
+            }
+        }
         updater.startScheduledChecks()
 
         checkAndStartE2EIfConfigured()
@@ -448,15 +460,15 @@ final class MobileSessionViewModel: ObservableObject {
         autoOpenDesktopOnConnect = autoOpenDesktop
         connectingStartedAt = Date()
         let pretty = DeviceCodeFormatter.formatInput(cleanTarget)
-        phase = .connecting("正在发起连接 \(pretty)...")
-        statusMessage = "正在发起连接 \(pretty)..."
-        linkBadge = "握手中..."
-        appendLog("发起智能连接: \(cleanTarget)")
+        phase = .connecting(L10n.f("vm.connecting_to", pretty))
+        statusMessage = L10n.f("vm.connecting_to", pretty)
+        linkBadge = L10n.t("vm.handshaking")
+        appendLog(L10n.f("vm.log_smart_connect", cleanTarget))
         let ok = bridge.connectSmart(target: cleanTarget, defaultPort: port, pin: pin)
         if !ok {
             connectingStartedAt = nil
-            phase = .error("连接参数无效")
-            appendLog("connectSmart 参数校验失败")
+            phase = .error(L10n.t("vm.err_invalid_params"))
+            appendLog(L10n.t("vm.log_smart_invalid"))
         }
     }
 
@@ -469,14 +481,14 @@ final class MobileSessionViewModel: ObservableObject {
         lastConnectedPin = pin
         autoOpenDesktopOnConnect = false
         connectingStartedAt = Date()
-        phase = .connecting("正在直连 \(cleanIP):\(port)...")
-        statusMessage = "正在直连 \(cleanIP):\(port)..."
-        linkBadge = "直连握手中..."
-        appendLog("发起局域网直连: \(cleanIP):\(port)")
+        phase = .connecting(L10n.f("vm.connecting_direct", cleanIP, port))
+        statusMessage = L10n.f("vm.connecting_direct", cleanIP, port)
+        linkBadge = L10n.t("vm.direct_handshaking")
+        appendLog(L10n.f("vm.log_lan_connect", cleanIP, port))
         let ok = bridge.connectClient(hostIP: cleanIP, port: port, pin: pin)
         if !ok {
             connectingStartedAt = nil
-            phase = .error("直连参数无效")
+            phase = .error(L10n.t("vm.err_invalid_direct"))
         }
     }
 
@@ -496,8 +508,8 @@ final class MobileSessionViewModel: ObservableObject {
         resetSessionState()
         connectingStartedAt = nil
         phase = .idle
-        statusMessage = "已断开连接"
-        appendLog("已主动断开连接")
+        statusMessage = L10n.t("vm.disconnected_done")
+        appendLog(L10n.t("vm.log_user_disconnect"))
     }
 
     private func clearWindowTrackingState() {
@@ -632,7 +644,7 @@ final class MobileSessionViewModel: ObservableObject {
     }
 
     func openRemoteApp(bundleID: String, appName: String) {
-        appendLog("打开远程应用: \(appName) (\(bundleID))")
+        appendLog(L10n.f("vm.log_open_app", appName, bundleID))
         userPausedAtLauncherBox.value = false
         showAppLauncher = false
         if activeWindowIDBox.value == 0 {
@@ -650,13 +662,18 @@ final class MobileSessionViewModel: ObservableObject {
         lastSentStreamQuality = resolved
         bridge.sendStreamQuality(resolved)
         appendLog(
-            "画质档位已同步: \(streamQualityPreset.shortLabel) " +
-                "(\(resolved.maxLongEdge)P · \(resolved.maxFPS)fps · \(resolved.maxBitrateKbps)kbps)"
+            L10n.f(
+                "vm.log_quality_synced",
+                streamQualityPreset.shortLabel,
+                resolved.maxLongEdge,
+                resolved.maxFPS,
+                resolved.maxBitrateKbps
+            )
         )
     }
 
     func openFullDesktop() {
-        openRemoteApp(bundleID: OpenUUConstants.fullDesktopBundleID, appName: "整台桌面")
+        openRemoteApp(bundleID: OpenUUConstants.fullDesktopBundleID, appName: L10n.t("ws.full_desktop_title"))
     }
 
     func selectWindow(_ windowID: UInt32) {
@@ -725,7 +742,7 @@ final class MobileSessionViewModel: ObservableObject {
                 drainPendingPackets(for: match.window_id, into: videoRenderer)
                 recomputeWindowBuckets(allWindows: remoteWindows, selectedID: match.window_id)
                 bridge.requestKeyframe(windowID: match.window_id)
-                showWindowSwitchNotice("返回窗口 · \(match.displayTitle)")
+                showWindowSwitchNotice(L10n.f("vm.notice_back_window", match.displayTitle))
                 return true
             }
         }
@@ -819,7 +836,7 @@ final class MobileSessionViewModel: ObservableObject {
         let winID = activeWindowIDBox.value
         guard winID != 0, width > 0, height > 0 else { return }
         bridge.sendResizeWindow(windowID: winID, width: width, height: height)
-        appendLog("已请求调整窗口尺寸: \(Int(width))×\(Int(height))")
+        appendLog(L10n.f("vm.log_resize", Int(width), Int(height)))
     }
 
     // MARK: - Input Dispatch (with Popover Hit-Testing & Drag Lock)
@@ -1099,7 +1116,7 @@ final class MobileSessionViewModel: ObservableObject {
             lastSyncedClipHash = hash
             bridge.sendClipboardText(hash: hash, text: text)
             if !silent {
-                appendLog("已同步本机剪贴板文本至 Mac (\(text.count) 字)")
+                appendLog(L10n.f("vm.log_clip_sent_text", text.count))
             }
             return
         }
@@ -1109,7 +1126,7 @@ final class MobileSessionViewModel: ObservableObject {
             lastSyncedClipHash = hash
             bridge.sendClipboardImage(hash: hash, mimeType: "image/png", data: pngData)
             if !silent {
-                appendLog("已同步本机剪贴板图片至 Mac (\(pngData.count / 1024) KB)")
+                appendLog(L10n.f("vm.log_clip_sent_img", pngData.count / 1024))
             }
         }
     }
@@ -1117,7 +1134,7 @@ final class MobileSessionViewModel: ObservableObject {
     func handlePickedFile(url: URL) {
         let winID = activeWindowIDBox.value
         guard winID != 0 else {
-            appendLog("请先打开一个远程窗口再发送文件")
+            appendLog(L10n.t("vm.log_open_win_first"))
             return
         }
         let logical = currentLogicalSize()
@@ -1141,11 +1158,11 @@ final class MobileSessionViewModel: ObservableObject {
                 try FileManager.default.copyItem(at: url, to: destURL)
                 let ok = bridgeRef.sendFileBlob(windowID: winID, x: x, y: y, fileURL: destURL)
                 await MainActor.run { [weak self] in
-                    self?.appendLog(ok ? "已发送文件至远程窗口: \(filename)" : "发送文件失败: \(filename)")
+                    self?.appendLog(ok ? L10n.f("vm.log_file_sent", filename) : L10n.f("vm.log_file_failed", filename))
                 }
             } catch {
                 await MainActor.run { [weak self] in
-                    self?.appendLog("读取所选文件失败: \(error.localizedDescription)")
+                    self?.appendLog(L10n.f("vm.log_file_read_err", error.localizedDescription))
                 }
             }
         }
@@ -1164,16 +1181,16 @@ final class MobileSessionViewModel: ObservableObject {
         if ok {
             wanConfig = cfg
             refreshIdentityAndDeviceBook()
-            appendLog("WAN 配置已保存 (\(cfg.coord_url))")
+            appendLog(L10n.f("vm.log_wan_saved", cfg.coord_url))
         } else {
-            appendLog("保存 WAN 配置失败")
+            appendLog(L10n.t("vm.log_wan_failed"))
         }
     }
 
     func removeTrustedPeer(deviceID: String) {
         if bridge.removeTrustedPeer(deviceID: deviceID) {
             refreshIdentityAndDeviceBook()
-            appendLog("已撤销信任设备: \(deviceID)")
+            appendLog(L10n.f("vm.log_revoked_trust", deviceID))
         }
     }
 
@@ -1227,7 +1244,7 @@ final class MobileSessionViewModel: ObservableObject {
         let preferences = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: targetMask)
         windowScene.requestGeometryUpdate(preferences) { [weak self] error in
             Task { @MainActor [weak self] in
-                self?.appendLog("旋转屏幕请求反馈: \(error.localizedDescription)")
+                self?.appendLog(L10n.f("vm.log_orientation_err", error.localizedDescription))
             }
         }
     }
@@ -1250,9 +1267,29 @@ final class MobileSessionViewModel: ObservableObject {
 
     // MARK: - Bridge Event Handlers
 
+    private func refreshLocalizedLinkBadge() {
+        if phase.isConnected, !currentLinkMode.isEmpty {
+            let label = localizedLinkModeLabel(currentLinkMode)
+            linkBadge = linkRttMs > 0 ? "\(label) · \(linkRttMs)ms" : label
+        } else if phase == .idle {
+            statusMessage = L10n.t("vm.disconnected")
+        }
+        objectWillChange.send()
+    }
+
+    private func localizedLinkModeLabel(_ mode: String) -> String {
+        switch mode {
+        case "lan": return L10n.t("vm.link_lan")
+        case "wan_direct": return L10n.t("vm.link_p2p")
+        case "wan_relay": return L10n.t("vm.link_relay")
+        default: return mode
+        }
+    }
+
     private func handleStatusMessage(_ msg: String) {
-        statusMessage = msg
-        appendLog(msg)
+        let localized = L10n.translateCoreMessage(msg)
+        statusMessage = localized
+        appendLog(localized)
 
         if msg.hasPrefix("connected to host:") {
             let hostName = msg
@@ -1286,12 +1323,13 @@ final class MobileSessionViewModel: ObservableObject {
                 openFullDesktop()
             }
         } else if msg.hasPrefix("connect failed:") {
-            let reason = msg.replacingOccurrences(of: "connect failed:", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawReason = msg.replacingOccurrences(of: "connect failed:", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let reason = L10n.translateCoreMessage(rawReason)
             resetSessionState()
             connectingStartedAt = nil
             phase = .error(reason)
             if e2eConfig != nil {
-                writeE2ELog("E2E_CONNECT_FAILED reason=\(reason)")
+                writeE2ELog("E2E_CONNECT_FAILED reason=\(rawReason)")
             }
         } else if msg.contains("disconnected") {
             resetSessionState()
@@ -1301,7 +1339,7 @@ final class MobileSessionViewModel: ObservableObject {
                 writeE2ELog("E2E_DISCONNECTED raw=\(msg)")
             }
         } else if phase.isConnecting {
-            phase = .connecting(msg)
+            phase = .connecting(localized)
         }
     }
 
@@ -1313,13 +1351,7 @@ final class MobileSessionViewModel: ObservableObject {
             currentLinkMode = mode
             linkRttMs = rtt
             videoRenderer.setWanJitterMode(mode != "lan")
-            let label: String
-            switch mode {
-            case "lan": label = "LAN 直连"
-            case "wan_direct": label = "P2P 直连"
-            case "wan_relay": label = "中继"
-            default: label = mode
-            }
+            let label = localizedLinkModeLabel(mode)
             linkBadge = rtt > 0 ? "\(label) · \(rtt)ms" : label
             if streamQualityPreset == .auto {
                 syncStreamQualityToHost(force: false)
@@ -1360,13 +1392,13 @@ final class MobileSessionViewModel: ObservableObject {
             if clipKind == 0, let text = evt.text, !text.isEmpty {
                 lastSyncedClipHash = hash.isEmpty ? sha256Hex(Data(text.utf8)) : hash
                 UIPasteboard.general.string = text
-                appendLog("已接收 Mac 剪贴板文本 (\(text.count) 字)")
+                appendLog(L10n.f("vm.log_clip_recv_text", text.count))
             } else if clipKind == 1, let b64 = evt.image_b64,
                       let imgData = Data(base64Encoded: b64, options: .ignoreUnknownCharacters),
                       let image = UIImage(data: imgData) {
                 lastSyncedClipHash = hash.isEmpty ? sha256Hex(imgData) : hash
                 UIPasteboard.general.image = image
-                appendLog("已接收 Mac 剪贴板图片 (\(imgData.count / 1024) KB)")
+                appendLog(L10n.f("vm.log_clip_recv_img", imgData.count / 1024))
             }
 
         case "notification":
@@ -1389,12 +1421,12 @@ final class MobileSessionViewModel: ObservableObject {
 
         case "badge_update":
             if let bid = evt.app_bundle_id, let badge = evt.badge_text {
-                appendLog("角标更新: \(bid) -> \(badge)")
+                appendLog(L10n.f("vm.log_badge_update", bid, badge))
             }
 
         case "file_drop":
             if let path = evt.local_path, !path.isEmpty {
-                appendLog("收到远程文件: \(path)")
+                appendLog(L10n.f("vm.log_file_recv", path))
             }
 
         default:
@@ -1426,7 +1458,7 @@ final class MobileSessionViewModel: ObservableObject {
                 windowHistory.append(curSelected)
             }
             selectWindow(targetNew.window_id)
-            showWindowSwitchNotice("新窗口 · \(targetNew.displayTitle)")
+            showWindowSwitchNotice(L10n.f("vm.notice_new_window", targetNew.displayTitle))
             proactiveTabRevealTick += 1
         } else if !normals.isEmpty && ((curSelected == 0 && !userPausedAtLauncherBox.value) || (curSelected != 0 && !normals.contains(where: { $0.window_id == curSelected }))) {
             var fallback: WindowTopologyItem?

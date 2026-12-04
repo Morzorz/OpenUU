@@ -26,6 +26,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import org.json.JSONArray
 import org.json.JSONObject
+import ren.onekb.openuu.L10n
 import ren.onekb.openuu.MacKeyCodes
 import ren.onekb.openuu.MacModifiers
 import ren.onekb.openuu.OpenUUConstants
@@ -536,9 +537,9 @@ object OpenUUPrivServer {
         val meta = resolvedAppsCache[canonicalBundle]
         val devLabel = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim().ifBlank { "Android" }
         val title = when {
-            isFullDesktop -> "整台手机屏幕 ($devLabel)"
+            isFullDesktop -> L10n.t("hsvc.full_phone_screen", devLabel)
             meta != null -> meta.displayName
-            userId != 0 -> "$pkg (分身)"
+            userId != 0 -> "$pkg${L10n.t("priv.clone_suffix")}"
             else -> pkg
         }
         val iconB64 = meta?.iconPngB64.orEmpty()
@@ -618,7 +619,7 @@ object OpenUUPrivServer {
         if (encoder == null || surface == null) {
             sendEventJson(JSONObject().apply {
                 put("event", "error")
-                put("message", "无法为 $title 创建硬件视频编码器（可能超出芯片并发上限）")
+                put("message", L10n.t("priv.err_encoder", title))
             })
             return
         }
@@ -635,7 +636,7 @@ object OpenUUPrivServer {
             encoder.stop()
             sendEventJson(JSONObject().apply {
                 put("event", "error")
-                put("message", "创建独立虚拟屏幕失败 ($title)")
+                put("message", L10n.t("priv.err_vd", title))
             })
             return
         }
@@ -1042,9 +1043,9 @@ object OpenUUPrivServer {
                         profileName.contains("XSpace", true) ||
                         profileName.contains("Multi", true) ||
                         profileName.contains("双开", true) ||
-                        profileName.contains("分身", true) -> " (分身)"
-                    nonZeroCount == 1 -> " (分身)"
-                    else -> " (分身 $userId)"
+                        profileName.contains("分身", true) -> L10n.t("priv.clone_suffix")
+                    nonZeroCount == 1 -> L10n.t("priv.clone_suffix")
+                    else -> L10n.t("priv.clone_suffix_id", userId)
                 }
                 val displayName = "$rawLabel$suffix"
                 val isUserApp = appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) == 0
@@ -1093,7 +1094,7 @@ object OpenUUPrivServer {
         out.put(
             JSONObject().apply {
                 put("bundle_id", OpenUUConstants.FULL_DESKTOP_BUNDLE_ID)
-                put("name", "整台手机屏幕 ($devLabel)")
+                put("name", L10n.t("hsvc.full_phone_screen", devLabel))
                 put("pid", 0)
                 put("window_count", if (OpenUUConstants.FULL_DESKTOP_BUNDLE_ID in openBundles) 1 else 0)
                 put("icon_png_b64", openuuIcon)

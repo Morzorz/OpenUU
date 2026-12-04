@@ -84,6 +84,7 @@ public partial class OpenUUApplication : System.Windows.Application
         MainWindow = _mainWindow;
 
         SetupSystemTrayIcon();
+        L10n.LanguageChanged += OnAppLanguageChanged;
         _mainWindow.Show();
 
         if (autoStartHost)
@@ -94,7 +95,7 @@ public partial class OpenUUApplication : System.Windows.Application
                 {
                     if (_state.StartHost())
                     {
-                        _state.StatusLog = "[被控端] 已以管理员权限自动恢复本机被控监听";
+                        _state.StatusLog = L10n.T("app.log_admin_restored");
                         break;
                     }
                     await Task.Delay(250);
@@ -267,6 +268,59 @@ public partial class OpenUUApplication : System.Windows.Application
         _takeoverExitEvent = null;
     }
 
+    private System.Windows.Forms.ContextMenuStrip BuildTrayContextMenu()
+    {
+        var menu = new System.Windows.Forms.ContextMenuStrip
+        {
+            ShowImageMargin = false,
+            BackColor = System.Drawing.Color.White,
+            ForeColor = System.Drawing.Color.FromArgb(15, 23, 42),
+            Font = new System.Drawing.Font("Microsoft YaHei UI", 9.25f, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point),
+            Padding = new System.Windows.Forms.Padding(5),
+            Renderer = new ModernTrayMenuRenderer()
+        };
+
+        void AddTrayItem(string label, EventHandler onClick, bool danger = false)
+        {
+            var item = new System.Windows.Forms.ToolStripMenuItem(label)
+            {
+                Padding = new System.Windows.Forms.Padding(10, 5, 10, 5),
+                ForeColor = danger ? System.Drawing.Color.FromArgb(220, 38, 38) : System.Drawing.Color.FromArgb(15, 23, 42)
+            };
+            item.Click += onClick;
+            menu.Items.Add(item);
+        }
+
+        AddTrayItem(L10n.T("tray.open_main"), (_, _) => Dispatcher.Invoke(ShowMainWindow));
+        AddTrayItem(L10n.T("tray.toggle_host"), (_, _) => Dispatcher.Invoke(() => _mainWindow?.ToggleHostWithAntiFraudCheck()));
+        if (_state != null && !_state.IsRunningAsAdministrator)
+        {
+            AddTrayItem(L10n.T("tray.relaunch_admin"), (_, _) => Dispatcher.Invoke(() => _state?.RelaunchAsAdministrator()));
+        }
+        AddTrayItem(L10n.T("tray.disconnect_all"), (_, _) => Dispatcher.Invoke(() => _state?.DisconnectAllClientSessions()));
+        menu.Items.Add(new System.Windows.Forms.ToolStripSeparator { Margin = new System.Windows.Forms.Padding(6, 3, 6, 3) });
+        AddTrayItem(L10n.T("tray.quit"), (_, _) => Dispatcher.Invoke(ShutdownCleanly), danger: true);
+        return menu;
+    }
+
+    private void OnAppLanguageChanged()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_trayIcon == null) return;
+            try
+            {
+                var oldMenu = _trayIcon.ContextMenuStrip;
+                _trayIcon.Text = L10n.T("tray.tooltip");
+                _trayIcon.ContextMenuStrip = BuildTrayContextMenu();
+                oldMenu?.Dispose();
+            }
+            catch
+            {
+            }
+        });
+    }
+
     private void SetupSystemTrayIcon()
     {
         try
@@ -280,43 +334,12 @@ public partial class OpenUUApplication : System.Windows.Application
                 winIcon = new Icon(s);
             }
 
-            var menu = new System.Windows.Forms.ContextMenuStrip
-            {
-                ShowImageMargin = false,
-                BackColor = System.Drawing.Color.White,
-                ForeColor = System.Drawing.Color.FromArgb(15, 23, 42),
-                Font = new System.Drawing.Font("Microsoft YaHei UI", 9.25f, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point),
-                Padding = new System.Windows.Forms.Padding(5),
-                Renderer = new ModernTrayMenuRenderer()
-            };
-
-            void AddTrayItem(string label, EventHandler onClick, bool danger = false)
-            {
-                var item = new System.Windows.Forms.ToolStripMenuItem(label)
-                {
-                    Padding = new System.Windows.Forms.Padding(10, 5, 10, 5),
-                    ForeColor = danger ? System.Drawing.Color.FromArgb(220, 38, 38) : System.Drawing.Color.FromArgb(15, 23, 42)
-                };
-                item.Click += onClick;
-                menu.Items.Add(item);
-            }
-
-            AddTrayItem("打开 OpenUU 主面板", (_, _) => Dispatcher.Invoke(ShowMainWindow));
-            AddTrayItem("开启 / 关闭本机被控", (_, _) => Dispatcher.Invoke(() => _mainWindow?.ToggleHostWithAntiFraudCheck()));
-            if (_state != null && !_state.IsRunningAsAdministrator)
-            {
-                AddTrayItem("以管理员权限重启 (支持操控管理员窗口)", (_, _) => Dispatcher.Invoke(() => _state?.RelaunchAsAdministrator()));
-            }
-            AddTrayItem("断开所有远控连接", (_, _) => Dispatcher.Invoke(() => _state?.DisconnectAllClientSessions()));
-            menu.Items.Add(new System.Windows.Forms.ToolStripSeparator { Margin = new System.Windows.Forms.Padding(6, 3, 6, 3) });
-            AddTrayItem("退出 OpenUU", (_, _) => Dispatcher.Invoke(ShutdownCleanly), danger: true);
-
             _trayIcon = new System.Windows.Forms.NotifyIcon
             {
                 Icon = winIcon ?? SystemIcons.Application,
-                Text = "OpenUU - 免费开源远程控制",
+                Text = L10n.T("tray.tooltip"),
                 Visible = true,
-                ContextMenuStrip = menu
+                ContextMenuStrip = BuildTrayContextMenu()
             };
             _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(ShowMainWindow);
             if (_state != null)
@@ -339,6 +362,7 @@ public partial class OpenUUApplication : System.Windows.Application
 
     public void ShutdownCleanly()
     {
+        L10n.LanguageChanged -= OnAppLanguageChanged;
         DisposeIpcListeners();
         if (_trayIcon != null)
         {

@@ -2,6 +2,19 @@
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。
 
+## [v0.7.14] - 2026-12-03
+
+### 🌐 全平台四端与官网多语言支持（简体中文 / 繁體中文 / English）
+- **macOS / Windows / Android / iOS 四端原生多语言与免重启热切换**：
+  - 全平台新增语言设置（默认 **跟随系统**，可随时手动切换 **简体中文** / **繁體中文** / **English**），系统语种自动映射 `zh-Hant`（TW/HK/MO）、`zh-Hans` 及 `en`；
+  - 切换语言即时生效，无需重启应用：实时刷新主面板、弹窗、系统菜单/托盘、前台服务通知、远端代理窗口（含 macOS 独立 Dock 代理子进程 IPC 同步）及 `openuu-core` 状态提示；
+  - 同步补齐各平台系统级本地化资源：macOS / iOS 三语 `InfoPlist.strings`、Android 三语 `strings.xml`（`values` / `values-b+zh+Hans` / `values-b+zh+Hant`）、Windows Inno Setup 繁体中文安装脚本（`ChineseTraditional.isl`）与三语快捷方式说明；
+  - 设备簿内置分组（常用 / 办公 / 家里 / 服务器）保持规范值持久化与多语言展示映射，跨语言切换与跨设备使用不产生重复分组。
+- **官网多语言上线**：
+  - [openuu.1kb.ren](https://openuu.1kb.ren) 同步支持简体中文 / 繁體中文 / English 自动识别与导航栏实时切换，覆盖交互式单窗口桌面演示、功能说明、下载引导、FAQ 与 AI 私有化部署提示词。
+
+---
+
 ## [v0.7.13] - 2026-12-03
 
 ### 🐛 根治关闭微信图片预览窗后导致后续点图失效的问题

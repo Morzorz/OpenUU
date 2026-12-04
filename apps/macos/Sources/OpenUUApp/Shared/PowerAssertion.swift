@@ -9,7 +9,7 @@ final class SleepPreventer: @unchecked Sendable {
     func setEnabled(_ enabled: Bool) {
         if enabled == isActive { return }
         if enabled {
-            let reason = "OpenUU Host 正在共享远程窗口" as CFString
+            let reason = L10n.t("power.assertion_reason") as CFString
             let status = IOPMAssertionCreateWithName(
                 kIOPMAssertionTypeNoDisplaySleep as CFString,
                 IOPMAssertionLevel(kIOPMAssertionLevelOn),

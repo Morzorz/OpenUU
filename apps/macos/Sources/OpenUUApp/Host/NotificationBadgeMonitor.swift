@@ -133,7 +133,7 @@ final class NotificationBadgeMonitor: @unchecked Sendable {
                 let lastBanner = lastBannerTimeByBundle[bundleID] ?? 0
                 if now - lastBanner > 2.5 {
                     let appName = aliases.first ?? bundleID
-                    let body = newBadge.isEmpty ? "收到新消息" : "收到新消息（当前未读: \(newBadge)）"
+                    let body = newBadge.isEmpty ? L10n.t("notif.new_message") : L10n.f("notif.new_message_unread", newBadge)
                     onNotification?(bundleID, appName, "", body)
                 }
             }

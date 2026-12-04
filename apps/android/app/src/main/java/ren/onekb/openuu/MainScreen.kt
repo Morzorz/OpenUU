@@ -239,7 +239,7 @@ private fun RemoteNotificationCard(
             IconButton(onClick = onDismiss, modifier = Modifier.size(26.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
-                    contentDescription = "关闭通知",
+                    contentDescription = tr("a11y.close_notif"),
                     tint = TextSecondary,
                     modifier = Modifier.size(16.dp)
                 )
@@ -248,9 +248,11 @@ private fun RemoteNotificationCard(
     }
 }
 
-private enum class HomeRoleTab(val label: String) {
-    CONTROLLER("控制端"),
-    HOST("被控端")
+private enum class HomeRoleTab(private val labelKey: String) {
+    CONTROLLER("role.controller"),
+    HOST("role.host");
+
+    val label: String get() = L10n.t(labelKey)
 }
 
 @Composable
@@ -294,7 +296,7 @@ private fun HostsHomeScreen(
                     (context as? Activity)?.moveTaskToBack(true)
                 } else {
                     lastRootBackPressMs = now
-                    Toast.makeText(context, "再按一次返回退到后台", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, L10n.t("home.back_exit_toast"), Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -311,7 +313,8 @@ private fun HostsHomeScreen(
         }
     }
 
-    val hostRows = remember(discoveredPeers, deviceBook, identity.trustedPeers, probeResults) {
+    val currentLang = LocalAppLanguage.current
+    val hostRows = remember(currentLang, discoveredPeers, deviceBook, identity.trustedPeers, probeResults) {
         buildUnifiedHostRows(
             lanPeers = discoveredPeers,
             deviceBook = deviceBook,
@@ -375,7 +378,7 @@ private fun HostsHomeScreen(
                         }
                         if (releaseInfo?.hasUpdate == true) {
                             Text(
-                                text = "⬆ 新版本 ${releaseInfo!!.tagName} · 点击更新",
+                                text = tr("home.new_version_pill", releaseInfo!!.tagName),
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFFFF9F0A),
@@ -395,7 +398,7 @@ private fun HostsHomeScreen(
                     if (codeText.isNotBlank()) {
                         Surface(
                             onClick = {
-                                viewModel.copyToLocalClipboard("本机设备码", codeText)
+                                viewModel.copyToLocalClipboard(L10n.t("home.local_code_label"), codeText)
                                 copiedLocalCode = true
                             },
                             color = SurfaceElevated,
@@ -403,7 +406,7 @@ private fun HostsHomeScreen(
                             border = BorderStroke(0.5.dp, BorderHairline)
                         ) {
                             Text(
-                                text = if (copiedLocalCode) "已复制 $codeText" else "本机 $codeText",
+                                text = if (copiedLocalCode) tr("home.local_code_copied", codeText) else tr("home.local_code_chip", codeText),
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.5.sp,
                                 color = if (copiedLocalCode) StatusOnline else TextPrimary,
@@ -424,7 +427,7 @@ private fun HostsHomeScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Tune,
-                                contentDescription = "设置与日志",
+                                contentDescription = tr("a11y.settings_logs"),
                                 tint = TextPrimary,
                                 modifier = Modifier.size(17.dp)
                             )
@@ -465,7 +468,7 @@ private fun HostsHomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "可用主机",
+                        text = tr("home.available_hosts"),
                         style = MaterialTheme.typography.labelMedium,
                         color = TextSecondary,
                         modifier = Modifier.padding(start = 2.dp)
@@ -480,7 +483,7 @@ private fun HostsHomeScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "探测在线状态",
+                                contentDescription = tr("a11y.probe_online"),
                                 tint = TextSecondary,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -506,7 +509,7 @@ private fun HostsHomeScreen(
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Text(
-                                    text = "添加",
+                                    text = tr("btn.add"),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = TextPrimary
@@ -536,7 +539,7 @@ private fun HostsHomeScreen(
                                 color = TextSecondary
                             )
                             Text(
-                                text = "正在扫描局域网设备，或点击右上角添加常用主机",
+                                text = tr("home.scanning_hint"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -605,7 +608,7 @@ private fun HostsHomeScreen(
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "手动连接",
+                    text = tr("home.manual_connect"),
                     style = MaterialTheme.typography.labelMedium,
                     color = TextSecondary,
                     modifier = Modifier.padding(start = 2.dp)
@@ -628,7 +631,7 @@ private fun HostsHomeScreen(
                             onValueChange = { targetField = formatTargetTextFieldValue(it, targetField.text) },
                             placeholder = {
                                 Text(
-                                    text = "9 位设备码 / IP:Port / openuu://",
+                                    text = tr("home.target_placeholder"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextMuted
                                 )
@@ -648,7 +651,7 @@ private fun HostsHomeScreen(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Close,
-                                                contentDescription = "清除",
+                                                contentDescription = tr("a11y.clear"),
                                                 tint = TextSecondary,
                                                 modifier = Modifier.size(16.dp)
                                             )
@@ -666,7 +669,7 @@ private fun HostsHomeScreen(
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                     ) {
                                         Text(
-                                            text = "粘贴",
+                                            text = tr("btn.paste"),
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Medium,
                                             color = TextPrimary
@@ -687,7 +690,7 @@ private fun HostsHomeScreen(
                                 onValueChange = { manualPin = it },
                                 placeholder = {
                                     Text(
-                                        text = "配对码（已信任可留空）",
+                                        text = tr("home.pin_placeholder"),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextMuted
                                     )
@@ -701,7 +704,7 @@ private fun HostsHomeScreen(
                                     ) {
                                         Icon(
                                             imageVector = if (showManualPin) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                            contentDescription = if (showManualPin) "隐藏密码" else "显示密码",
+                                            contentDescription = if (showManualPin) tr("a11y.hide_pw") else tr("a11y.show_pw"),
                                             tint = TextSecondary,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -742,7 +745,7 @@ private fun HostsHomeScreen(
                                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
                             ) {
                                 Text(
-                                    if (connectionPhase.isConnecting) "连接中..." else "连接",
+                                    if (connectionPhase.isConnecting) tr("btn.connecting") else tr("btn.connect"),
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 14.sp
                                 )
@@ -887,7 +890,7 @@ private fun SessionStatusBanner(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "正在远控 ${phase.hostName}",
+                            text = tr("home.controlling", phase.hostName),
                             style = MaterialTheme.typography.titleSmall,
                             color = TextPrimary,
                             maxLines = 1,
@@ -912,7 +915,7 @@ private fun SessionStatusBanner(
                         ),
                         contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)
                     ) {
-                        Text("进入画面", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tr("home.enter_screen"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                     OutlinedButton(
                         onClick = onDisconnect,
@@ -921,7 +924,7 @@ private fun SessionStatusBanner(
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = TextSecondary),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        Text("断开", fontSize = 12.sp)
+                        Text(tr("btn.disconnect"), fontSize = 12.sp)
                     }
                 }
 
@@ -949,14 +952,14 @@ private fun SessionStatusBanner(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "正在建立连接",
+                                text = tr("home.connecting_title"),
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFFFF9F0A)
                             )
                             if (elapsedSec > 0) {
                                 Text(
-                                    text = "已等待 ${elapsedSec}s",
+                                    text = tr("home.waited_sec", elapsedSec),
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 11.sp,
                                     color = TextSecondary
@@ -975,7 +978,7 @@ private fun SessionStatusBanner(
                         onClick = onDisconnect,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                     ) {
-                        Text("取消", fontSize = 12.sp, color = TextSecondary)
+                        Text(tr("btn.cancel"), fontSize = 12.sp, color = TextSecondary)
                     }
                 }
 
@@ -995,7 +998,7 @@ private fun SessionStatusBanner(
                     IconButton(onClick = onDismissError, modifier = Modifier.size(26.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "忽略",
+                            contentDescription = tr("a11y.dismiss"),
                             tint = TextSecondary,
                             modifier = Modifier.size(15.dp)
                         )
@@ -1076,7 +1079,7 @@ private fun HostListRow(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MoreHoriz,
-                        contentDescription = "更多操作",
+                        contentDescription = tr("a11y.more_actions"),
                         tint = TextSecondary,
                         modifier = Modifier.size(18.dp)
                     )
@@ -1088,31 +1091,31 @@ private fun HostListRow(
                 ) {
                     onToggleFavorite?.let { action ->
                         DropdownMenuItem(
-                            text = { Text(if (item.isFavorite) "取消置顶" else "置顶主机", color = TextPrimary) },
+                            text = { Text(if (item.isFavorite) tr("menu.unpin_host") else tr("menu.pin_host"), color = TextPrimary) },
                             onClick = { menuExpanded = false; action() }
                         )
                     }
                     onEdit?.let { action ->
                         DropdownMenuItem(
-                            text = { Text("编辑主机", color = TextPrimary) },
+                            text = { Text(tr("menu.edit_host"), color = TextPrimary) },
                             onClick = { menuExpanded = false; action() }
                         )
                     }
                     onSaveLanPeer?.let { action ->
                         DropdownMenuItem(
-                            text = { Text("保存到主机列表", color = TextPrimary) },
+                            text = { Text(tr("menu.save_to_list"), color = TextPrimary) },
                             onClick = { menuExpanded = false; action() }
                         )
                     }
                     onRevokeTrust?.let { action ->
                         DropdownMenuItem(
-                            text = { Text("撤销免密信任", color = StatusDanger) },
+                            text = { Text(tr("menu.revoke_trust"), color = StatusDanger) },
                             onClick = { menuExpanded = false; action() }
                         )
                     }
                     onDelete?.let { action ->
                         DropdownMenuItem(
-                            text = { Text("删除主机", color = StatusDanger) },
+                            text = { Text(tr("menu.delete_host"), color = StatusDanger) },
                             onClick = { menuExpanded = false; action() }
                         )
                     }
@@ -1158,9 +1161,9 @@ private fun buildUnifiedHostRows(
         book?.let { consumedBookIds.add(it.id) }
 
         val subtitle = buildString {
-            append("局域网 · ")
-            append(peer.primaryAddress.ifBlank { peer.deviceCode.ifBlank { "在线" } })
-            if (trusted != null) append(" · 已信任 · 免密")
+            append(L10n.t("home.lan_prefix"))
+            append(peer.primaryAddress.ifBlank { peer.deviceCode.ifBlank { L10n.t("online.short") } })
+            if (trusted != null) append(" · ${L10n.t("home.trusted_tag")}")
         }
         rows.add(
             HostRowItem(
@@ -1195,7 +1198,7 @@ private fun buildUnifiedHostRows(
         val subtitle = buildList {
             add(entry.displayTarget)
             if (trusted != null) {
-                add("已信任 · 免密")
+                add(L10n.t("home.trusted_tag"))
             }
             if (probe != null && probe.online) {
                 add(probe.label)
@@ -1231,7 +1234,7 @@ private fun buildUnifiedHostRows(
             HostRowItem(
                 key = "trusted_${tp.deviceId.ifBlank { tp.endpointId }}",
                 name = tp.deviceName,
-                subtitle = "$codeLabel · 已信任 · 免密",
+                subtitle = L10n.t("home.trusted_subtitle", codeLabel),
                 isOnline = false,
                 isTrusted = true,
                 isFavorite = false,
@@ -1269,7 +1272,7 @@ private fun PinPromptDialog(
         containerColor = SurfaceCard,
         title = {
             Text(
-                text = "连接至 $hostName",
+                text = tr("pin.connect_to", hostName),
                 style = MaterialTheme.typography.titleMedium,
                 color = TextPrimary
             )
@@ -1277,14 +1280,14 @@ private fun PinPromptDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "首次连接需要输入 Mac 端显示的配对码，连接成功后将自动信任免密。",
+                    text = tr("pin.prompt_desc"),
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { pin = it },
-                    placeholder = { Text("输入配对码 / 访问密码", color = TextMuted) },
+                    placeholder = { Text(tr("pin.field_placeholder"), color = TextMuted) },
                     singleLine = true,
                     visualTransformation = if (showPin) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
@@ -1294,7 +1297,7 @@ private fun PinPromptDialog(
                         ) {
                             Icon(
                                 imageVector = if (showPin) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = if (showPin) "隐藏密码" else "显示密码",
+                                contentDescription = if (showPin) tr("a11y.hide_pw") else tr("a11y.show_pw"),
                                 tint = TextSecondary,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -1315,7 +1318,7 @@ private fun PinPromptDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消", color = TextSecondary)
+                Text(tr("btn.cancel"), color = TextSecondary)
             }
         },
         confirmButton = {
@@ -1327,7 +1330,7 @@ private fun PinPromptDialog(
                     contentColor = BgObsidian
                 )
             ) {
-                Text("连接", fontWeight = FontWeight.SemiBold)
+                Text(tr("btn.connect"), fontWeight = FontWeight.SemiBold)
             }
         }
     )
@@ -1356,7 +1359,7 @@ private fun DeviceBookEditDialog(
         containerColor = SurfaceCard,
         title = {
             Text(
-                text = if (initial == null) "添加主机" else "编辑主机",
+                text = if (initial == null) tr("editor.add_title") else tr("editor.edit_title"),
                 style = MaterialTheme.typography.titleMedium,
                 color = TextPrimary
             )
@@ -1369,7 +1372,7 @@ private fun DeviceBookEditDialog(
                 OutlinedTextField(
                     value = alias,
                     onValueChange = { alias = it },
-                    label = { Text("名称 / 备注") },
+                    label = { Text(tr("editor.alias_label")) },
                     singleLine = true,
                     shape = RoundedCornerShape(9.dp),
                     modifier = Modifier.fillMaxWidth(),
@@ -1378,7 +1381,7 @@ private fun DeviceBookEditDialog(
                 OutlinedTextField(
                     value = targetField,
                     onValueChange = { targetField = formatTargetTextFieldValue(it, targetField.text) },
-                    label = { Text("9 位设备码 / IP / openuu://") },
+                    label = { Text(tr("editor.target_label")) },
                     singleLine = true,
                     shape = RoundedCornerShape(9.dp),
                     modifier = Modifier.fillMaxWidth(),
@@ -1388,7 +1391,7 @@ private fun DeviceBookEditDialog(
                     OutlinedTextField(
                         value = portText,
                         onValueChange = { portText = it.filter { ch -> ch.isDigit() } },
-                        label = { Text("端口") },
+                        label = { Text(tr("editor.port_label")) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         shape = RoundedCornerShape(9.dp),
@@ -1398,7 +1401,7 @@ private fun DeviceBookEditDialog(
                     OutlinedTextField(
                         value = savedPin,
                         onValueChange = { savedPin = it },
-                        label = { Text("配对码（可选）") },
+                        label = { Text(tr("editor.pin_label")) },
                         singleLine = true,
                         visualTransformation = if (showSavedPin) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
@@ -1408,7 +1411,7 @@ private fun DeviceBookEditDialog(
                             ) {
                                 Icon(
                                     imageVector = if (showSavedPin) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = if (showSavedPin) "隐藏密码" else "显示密码",
+                                    contentDescription = if (showSavedPin) tr("a11y.hide_pw") else tr("a11y.show_pw"),
                                     tint = TextSecondary,
                                     modifier = Modifier.size(17.dp)
                                 )
@@ -1425,14 +1428,14 @@ private fun DeviceBookEditDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("置顶显示", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                    Text(tr("editor.pin_toggle"), style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
                     Switch(checked = favorite, onCheckedChange = { favorite = it })
                 }
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消", color = TextSecondary)
+                Text(tr("btn.cancel"), color = TextSecondary)
             }
         },
         confirmButton = {
@@ -1457,7 +1460,7 @@ private fun DeviceBookEditDialog(
                     )
                 }
             ) {
-                Text("保存", fontWeight = FontWeight.SemiBold)
+                Text(tr("btn.save"), fontWeight = FontWeight.SemiBold)
             }
         }
     )
@@ -1500,17 +1503,66 @@ private fun SettingsAndLogsSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("网络配置与运行日志", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Text(tr("settings.title"), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                 IconButton(
                     onClick = { viewModel.refreshIdentityAndDeviceBook() },
                     modifier = Modifier.size(30.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "刷新",
+                        contentDescription = tr("a11y.refresh"),
                         tint = TextSecondary,
                         modifier = Modifier.size(18.dp)
                     )
+                }
+            }
+
+            // Language Selector block
+            val appLangSelection by viewModel.appLanguage.collectAsState()
+            Surface(
+                color = SurfaceElevated,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(0.5.dp, BorderHairline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(tr("lang.section_title"), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(BgObsidian)
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        AppLanguage.entries.forEach { option ->
+                            val selected = appLangSelection == option
+                            Surface(
+                                onClick = { viewModel.setAppLanguage(option) },
+                                color = if (selected) SurfaceElevated else Color.Transparent,
+                                shape = RoundedCornerShape(6.dp),
+                                border = if (selected) BorderStroke(0.5.dp, BorderHairline) else null,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 2.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = if (option == AppLanguage.SYSTEM) tr("lang.follow_system") else option.displayName,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) TextPrimary else TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1531,7 +1583,7 @@ private fun SettingsAndLogsSheet(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column {
-                            Text("本机设备码", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                            Text(tr("settings.device_code"), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                             Text(
                                 text = identity.formattedCode.ifBlank { identity.deviceCode.ifBlank { "-" } },
                                 fontFamily = FontFamily.Monospace,
@@ -1543,13 +1595,13 @@ private fun SettingsAndLogsSheet(
                         TextButton(
                             onClick = {
                                 val code = identity.formattedCode.ifBlank { identity.deviceCode }
-                                viewModel.copyToLocalClipboard("设备码", code)
+                                viewModel.copyToLocalClipboard(L10n.t("settings.device_code_clip"), code)
                             },
                             enabled = identity.deviceCode.isNotBlank()
                         ) {
                             Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("复制", fontSize = 12.sp)
+                            Text(tr("btn.copy"), fontSize = 12.sp)
                         }
                     }
                     if (identity.endpointId.isNotBlank()) {
@@ -1565,7 +1617,7 @@ private fun SettingsAndLogsSheet(
                     }
                     if (identity.coordStatus.isNotBlank()) {
                         Text(
-                            text = "协调状态: ${identity.coordStatus}",
+                            text = tr("settings.coord_status", L10n.translateCoreMessage(identity.coordStatus)),
                             fontSize = 11.sp,
                             color = TextSecondary
                         )
@@ -1596,7 +1648,7 @@ private fun SettingsAndLogsSheet(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("版本与自动更新", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                            Text(tr("settings.section_update"), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                             Text(
                                 text = "${AppUpdater.displayVersion} · $updSummary",
                                 fontSize = 12.5.sp,
@@ -1611,7 +1663,7 @@ private fun SettingsAndLogsSheet(
                             colors = ButtonDefaults.buttonColors(containerColor = TextPrimary, contentColor = BgObsidian),
                             contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)
                         ) {
-                            Text(if (updChecking) "检查中..." else "检查更新", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text(if (updChecking) tr("settings.checking") else tr("settings.check_now"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
 
@@ -1620,7 +1672,7 @@ private fun SettingsAndLogsSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("自动检查策略", fontSize = 12.sp, color = TextSecondary)
+                        Text(tr("settings.update_policy"), fontSize = 12.sp, color = TextSecondary)
                         Box {
                             OutlinedButton(
                                 onClick = { policyMenuOpen = true },
@@ -1657,7 +1709,7 @@ private fun SettingsAndLogsSheet(
                             contentPadding = PaddingValues(0.dp)
                         ) {
                             Text(
-                                text = if (updInfo?.hasUpdate == true) "查看新版本更新内容并一键安装 ➔" else "查看当前版本说明 ➔",
+                                text = if (updInfo?.hasUpdate == true) tr("settings.view_upgrade") else tr("settings.view_notes"),
                                 fontSize = 12.sp,
                                 color = if (updInfo?.hasUpdate == true) Color(0xFFFF9F0A) else TextSecondary
                             )
@@ -1677,7 +1729,7 @@ private fun SettingsAndLogsSheet(
                     modifier = Modifier.padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("默认远控画质与流畅度", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                    Text(tr("settings.default_quality"), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1720,7 +1772,7 @@ private fun SettingsAndLogsSheet(
 
             // WAN Coord & Relay Config
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("跨网协调与中继 (WAN)", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                Text(tr("settings.section_wan"), style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                 OutlinedTextField(
                     value = coordUrl,
                     onValueChange = { coordUrl = it; savedFeedback = false },
@@ -1742,7 +1794,7 @@ private fun SettingsAndLogsSheet(
                 OutlinedTextField(
                     value = relayAuthToken,
                     onValueChange = { relayAuthToken = it; savedFeedback = false },
-                    label = { Text("Relay Auth Token（可选）") },
+                    label = { Text(tr("settings.relay_token")) },
                     singleLine = true,
                     shape = RoundedCornerShape(9.dp),
                     modifier = Modifier.fillMaxWidth(),
@@ -1754,8 +1806,8 @@ private fun SettingsAndLogsSheet(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("允许回退公共中继", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-                        Text("自建节点不可达时自动回退", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        Text(tr("settings.public_fallback"), style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text(tr("settings.public_fallback_sub"), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                     }
                     Switch(
                         checked = enablePublicFallback,
@@ -1768,8 +1820,8 @@ private fun SettingsAndLogsSheet(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("允许自签名 HTTPS 证书", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
-                        Text("仅用于内网自建节点测试", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        Text(tr("settings.insecure_tls"), style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        Text(tr("settings.insecure_tls_sub"), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                     }
                     Switch(
                         checked = allowInsecureTls,
@@ -1797,7 +1849,7 @@ private fun SettingsAndLogsSheet(
                         Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(5.dp))
                     }
-                    Text(if (savedFeedback) "已保存 WAN 配置" else "保存 WAN 配置", fontWeight = FontWeight.SemiBold)
+                    Text(if (savedFeedback) tr("settings.saved_wan") else tr("settings.save_wan"), fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -1808,16 +1860,16 @@ private fun SettingsAndLogsSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("实时日志 (${logs.size})", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                    Text(tr("settings.live_logs", logs.size), style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(
-                            onClick = { viewModel.copyToLocalClipboard("运行日志", logs.joinToString("\n")) },
+                            onClick = { viewModel.copyToLocalClipboard(L10n.t("settings.logs_clip"), logs.joinToString("\n")) },
                             enabled = logs.isNotEmpty()
-                        ) { Text("复制", fontSize = 12.sp, color = TextPrimary) }
+                        ) { Text(tr("btn.copy"), fontSize = 12.sp, color = TextPrimary) }
                         TextButton(
                             onClick = { viewModel.clearLogs() },
                             enabled = logs.isNotEmpty()
-                        ) { Text("清空", fontSize = 12.sp, color = TextSecondary) }
+                        ) { Text(tr("btn.clear"), fontSize = 12.sp, color = TextSecondary) }
                     }
                 }
                 Surface(
@@ -1831,7 +1883,7 @@ private fun SettingsAndLogsSheet(
                     if (logs.isEmpty()) {
                         Box(modifier = Modifier.padding(12.dp)) {
                             Text(
-                                text = "暂无日志输出",
+                                text = tr("settings.no_logs"),
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.sp,
                                 color = TextMuted
@@ -1852,8 +1904,14 @@ private fun SettingsAndLogsSheet(
                                     fontSize = 11.sp,
                                     lineHeight = 15.sp,
                                     color = when {
-                                        line.contains("ERROR", ignoreCase = true) || line.contains("失败") -> StatusDanger
-                                        line.contains("connected", ignoreCase = true) || line.contains("已就绪") -> StatusOnline
+                                        line.contains("ERROR", ignoreCase = true) ||
+                                            line.contains("失败") ||
+                                            line.contains("失敗") ||
+                                            line.contains("failed", ignoreCase = true) -> StatusDanger
+                                        line.contains("connected", ignoreCase = true) ||
+                                            line.contains("已就绪") ||
+                                            line.contains("已就緒") ||
+                                            line.contains("Ready", ignoreCase = true) -> StatusOnline
                                         else -> Color(0xFFD4D4D8)
                                     }
                                 )
@@ -1885,12 +1943,12 @@ private fun SoftwareUpdateDialog(
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    text = if (hasUpdate) "发现新版本 ${info?.tagName.orEmpty()}" else "当前已是最新版本",
+                    text = if (hasUpdate) tr("upd.dlg.found", info?.tagName.orEmpty()) else tr("upd.dlg.latest"),
                     style = MaterialTheme.typography.titleMedium,
                     color = TextPrimary
                 )
                 val meta = listOfNotNull(
-                    "当前 ${AppUpdater.displayVersion}",
+                    tr("upd.status.current", AppUpdater.displayVersion),
                     info?.formattedDate?.takeIf { it.isNotBlank() },
                     info?.formattedSize?.takeIf { it.isNotBlank() }
                 ).joinToString(" · ")
@@ -1904,7 +1962,7 @@ private fun SoftwareUpdateDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("更新内容说明", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
+                Text(tr("upd.dlg.notes_title"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextSecondary)
                 Surface(
                     color = BgObsidian,
                     shape = RoundedCornerShape(10.dp),
@@ -1921,8 +1979,8 @@ private fun SoftwareUpdateDialog(
                         verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         val mdText = info?.releaseNotes?.ifBlank {
-                            "暂无详细更新说明，可前往 GitHub Releases 查看完整变更记录。"
-                        } ?: "暂无更新说明"
+                            tr("upd.dlg.no_notes")
+                        } ?: tr("upd.dlg.no_notes_short")
                         MarkdownReleaseNotesContent(markdown = mdText)
                     }
                 }
@@ -1940,16 +1998,16 @@ private fun SoftwareUpdateDialog(
                                 val label = if (st.totalBytes > 0L) {
                                     val totMb = st.totalBytes / 1048576.0
                                     val pct = ((st.downloadedBytes * 100L) / st.totalBytes).coerceIn(0L, 100L)
-                                    String.format("正在下载：%.1f / %.1f MB (%d%%)", doneMb, totMb, pct)
+                                    tr("upd.dlg.dl_progress", doneMb, totMb, pct)
                                 } else {
-                                    String.format("正在下载：%.1f MB...", doneMb)
+                                    tr("upd.dlg.dl_progress_unknown", doneMb)
                                 }
                                 Text(label, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, color = TextPrimary)
                                 TextButton(
                                     onClick = { updater.cancelDownload() },
                                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
                                 ) {
-                                    Text("取消", fontSize = 11.5.sp, color = TextSecondary)
+                                    Text(tr("btn.cancel"), fontSize = 11.5.sp, color = TextSecondary)
                                 }
                             }
                             if (st.totalBytes > 0L) {
@@ -1979,12 +2037,12 @@ private fun SoftwareUpdateDialog(
                             onClick = { updater.skipCurrentAvailableVersion() },
                             enabled = !installState.isBusy
                         ) {
-                            Text("忽略此版本", fontSize = 12.sp, color = TextSecondary)
+                            Text(tr("upd.dlg.skip"), fontSize = 12.sp, color = TextSecondary)
                         }
                         TextButton(
                             onClick = { updater.openReleaseInBrowser(context) }
                         ) {
-                            Text("浏览器下载", fontSize = 12.sp, color = TextSecondary)
+                            Text(tr("upd.dlg.browser"), fontSize = 12.sp, color = TextSecondary)
                         }
                     }
                 }
@@ -1995,15 +2053,15 @@ private fun SoftwareUpdateDialog(
                 onClick = onDismiss,
                 enabled = !installState.isBusy
             ) {
-                Text(if (hasUpdate) "稍后" else "关闭", color = TextSecondary)
+                Text(if (hasUpdate) tr("btn.later") else tr("btn.close"), color = TextSecondary)
             }
         },
         confirmButton = {
             if (hasUpdate) {
                 val btnText = when (installState) {
-                    is ApkInstallState.Downloading -> "下载中..."
-                    is ApkInstallState.ReadyToInstall -> "立即安装"
-                    else -> "一键下载并安装"
+                    is ApkInstallState.Downloading -> tr("upd.dlg.downloading")
+                    is ApkInstallState.ReadyToInstall -> tr("upd.dlg.install_now")
+                    else -> tr("upd.dlg.download_install")
                 }
                 Button(
                     onClick = { updater.startDownloadAndInstallApk(context) },
@@ -2020,7 +2078,7 @@ private fun SoftwareUpdateDialog(
                     shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = TextPrimary, contentColor = BgObsidian)
                 ) {
-                    Text(if (isChecking) "检查中..." else "重新检查", fontWeight = FontWeight.SemiBold)
+                    Text(if (isChecking) tr("settings.checking") else tr("upd.dlg.recheck"), fontWeight = FontWeight.SemiBold)
                 }
             }
         }

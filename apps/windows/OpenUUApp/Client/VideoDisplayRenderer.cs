@@ -272,7 +272,7 @@ public sealed class VideoDisplayRenderer : IDisposable
                         if (decoder == IntPtr.Zero)
                         {
                             if (activeCodec == 2)
-                                OpenUULogger.Shared.Warn("VIDEO", "系统缺少 HEVC 解码器扩展，建议在 Microsoft Store 安装 HEVC 视频扩展或使用 H.264 链路");
+                                OpenUULogger.Shared.Warn("VIDEO", L10n.T("video.hevc_missing"));
                             continue;
                         }
                     }

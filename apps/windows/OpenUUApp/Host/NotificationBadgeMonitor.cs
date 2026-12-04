@@ -3,6 +3,8 @@ using System.Windows.Threading;
 
 namespace OpenUU.Host;
 
+using OpenUU.Shared;
+
 /// <summary>
 /// Watches shared Windows applications' window titles for unread message badge counts
 /// (e.g. <c>微信 (3)</c>, <c>(12) Discord</c>, <c>[2] Slack</c>) and emits <c>BadgeUpdate</c> &amp; <c>NotificationEvent</c>
@@ -94,7 +96,7 @@ public sealed partial class NotificationBadgeMonitor : IDisposable
                 if (now - prevTick > 2500)
                 {
                     _lastNotifTick[appId] = now;
-                    string body = $"收到新消息（当前未读: {newBadge}）";
+                    string body = L10n.F("host.notif_unread", newBadge);
                     OnNotification?.Invoke(appId, appName, "", body);
                 }
             }

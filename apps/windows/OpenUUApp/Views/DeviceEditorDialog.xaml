@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         xmlns:views="clr-namespace:OpenUU.Views"
-        Title="管理受控端设备"
+        Title="{DynamicResource L_editor_win_title}"
         Width="496"
         SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
@@ -37,11 +37,11 @@
 
                 <StackPanel Grid.Column="0" Margin="22,15,12,13">
                     <TextBlock x:Name="DialogHeading"
-                               Text="添加受控端设备"
+                               Text="{DynamicResource L_editor_add_heading}"
                                FontSize="16.5"
                                FontWeight="Bold"
                                Foreground="{StaticResource TextPrimary}" />
-                    <TextBlock Text="保存设备代码或连接串与密码后，支持随时一键免输并发操控"
+                    <TextBlock Text="{DynamicResource L_editor_subtitle}"
                                FontSize="11.5"
                                Foreground="{StaticResource TextSecondary}"
                                Margin="0,2,0,0" />
@@ -50,7 +50,7 @@
                 <Button Grid.Column="1"
                         VerticalAlignment="Top"
                         Style="{StaticResource WindowCloseBtnStyle}"
-                        ToolTip="关闭"
+                        ToolTip="{DynamicResource L_btn_close}"
                         Click="CancelBtn_Click">
                     <Canvas Width="10" Height="10">
                         <Path Data="M 0.5,0.5 L 9.5,9.5 M 9.5,0.5 L 0.5,9.5"
@@ -64,11 +64,11 @@
 
             <!-- Form Body -->
             <StackPanel Margin="22,18,22,20">
-                <TextBlock Text="设备备注名称" FontSize="12" FontWeight="Medium" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,5" />
+                <TextBlock Text="{DynamicResource L_editor_alias_label}" FontSize="12" FontWeight="Medium" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,5" />
                 <TextBox x:Name="AliasBox"
                          Style="{StaticResource RoundedTextBoxStyle}"
-                         views:UiAssist.Placeholder="例如：家里主机 / 公司 Mac Studio / 工作室电脑"
-                         ToolTip="例如：家里主机 / 公司 Mac Studio / 工作室电脑"
+                         views:UiAssist.Placeholder="{DynamicResource L_editor_alias_ph}"
+                         ToolTip="{DynamicResource L_editor_alias_ph}"
                          Margin="0,0,0,12" />
 
                 <Grid Margin="0,0,0,12">
@@ -79,14 +79,14 @@
                     </Grid.ColumnDefinitions>
 
                     <StackPanel Grid.Column="0">
-                        <TextBlock Text="设备代码 / openuu://直连串 / IP或域名" FontSize="12" FontWeight="Medium" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,5" />
+                        <TextBlock Text="{DynamicResource L_editor_target_label}" FontSize="12" FontWeight="Medium" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,5" />
                         <views:SmartTargetTextBox x:Name="TargetBox"
                                                   Style="{StaticResource RoundedTextBoxStyle}"
-                                                  views:UiAssist.Placeholder="输入 9 位设备码或 IP" />
+                                                  views:UiAssist.Placeholder="{DynamicResource L_editor_target_ph}" />
                     </StackPanel>
 
                     <StackPanel Grid.Column="2">
-                        <TextBlock Text="端口" FontSize="12" FontWeight="Medium" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,5" />
+                        <TextBlock Text="{DynamicResource L_editor_port_label}" FontSize="12" FontWeight="Medium" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,5" />
                         <TextBox x:Name="PortBox"
                                  Text="39481"
                                  FontFamily="Consolas"
@@ -102,7 +102,7 @@
                     </Grid.ColumnDefinitions>
 
                     <StackPanel Grid.Column="0">
-                        <TextBlock Text="保存访问密码（保存后一键免输连接）" FontSize="12" FontWeight="Medium" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,5" />
+                        <TextBlock Text="{DynamicResource L_editor_pw_label}" FontSize="12" FontWeight="Medium" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,5" />
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -119,12 +119,12 @@
                                      Visibility="Collapsed"
                                      FontFamily="Consolas"
                                      Style="{StaticResource RoundedTextBoxStyle}"
-                                     views:UiAssist.Placeholder="可留空"
+                                     views:UiAssist.Placeholder="{DynamicResource L_editor_pw_ph}"
                                      TextChanged="PasswordBox_TextChanged" />
                             <Button x:Name="ToggleDialogPwEyeBtn"
                                     Grid.Column="2"
                                     Content="👁"
-                                    ToolTip="点击显示/隐藏访问密码"
+                                    ToolTip="{DynamicResource L_home_partner_pin_eye_tip}"
                                     Padding="9,5"
                                     FontSize="12"
                                     Style="{StaticResource SecondaryButtonStyle}"
@@ -133,7 +133,7 @@
                     </StackPanel>
 
                     <StackPanel Grid.Column="2">
-                        <TextBlock Text="所属分组" FontSize="12" FontWeight="Medium" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,5" />
+                        <TextBlock Text="{DynamicResource L_editor_group_label}" FontSize="12" FontWeight="Medium" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,5" />
                         <ComboBox x:Name="GroupCombo"
                                   Height="35"
                                   VerticalContentAlignment="Center"
@@ -141,15 +141,15 @@
                     </StackPanel>
                 </Grid>
 
-                <TextBlock Text="备注说明（可选）" FontSize="12" FontWeight="Medium" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,5" />
+                <TextBlock Text="{DynamicResource L_editor_notes_label}" FontSize="12" FontWeight="Medium" Foreground="{StaticResource TextSecondary}" Margin="0,0,0,5" />
                 <TextBox x:Name="NotesBox"
                          Style="{StaticResource RoundedTextBoxStyle}"
-                         views:UiAssist.Placeholder="可选备注信息"
+                         views:UiAssist.Placeholder="{DynamicResource L_editor_notes_ph}"
                          Margin="0,0,0,14" />
 
                 <CheckBox x:Name="FavoriteCheck"
                           Style="{StaticResource ModernToggleSwitchStyle}"
-                          Content="星标置顶到常用列表首位"
+                          Content="{DynamicResource L_editor_favorite_chk}"
                           Foreground="{StaticResource TextPrimary}"
                           FontSize="12.5"
                           Margin="0,0,0,18" />
@@ -157,17 +157,19 @@
                 <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,0,0,16" />
 
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                    <Button Content="取消"
+                    <Button Content="{DynamicResource L_btn_cancel}"
                             IsCancel="True"
                             Style="{StaticResource SecondaryButtonStyle}"
-                            Width="88"
+                            MinWidth="88"
+                            Padding="14,7"
                             Margin="0,0,10,0"
                             Click="CancelBtn_Click" />
                     <Button x:Name="SaveBtn"
-                            Content="保存设备"
+                            Content="{DynamicResource L_editor_save_btn}"
                             IsDefault="True"
                             Style="{StaticResource PrimaryButtonStyle}"
-                            Width="108"
+                            MinWidth="108"
+                            Padding="16,7"
                             Click="SaveBtn_Click" />
                 </StackPanel>
             </StackPanel>

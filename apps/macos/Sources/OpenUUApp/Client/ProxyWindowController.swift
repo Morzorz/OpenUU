@@ -88,6 +88,10 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
         interactiveView.updateTitle(title)
     }
 
+    func refreshLocalizedStrings() {
+        interactiveView.refreshLocalizedStrings()
+    }
+
     func closeProgrammatically() {
         isClosingProgrammatically = true
         window?.close()
@@ -423,6 +427,14 @@ final class ProxyInteractiveView: NSView, @preconcurrency NSTextInputClient, NSD
         hoverBar.setAudioMuted(muted)
     }
 
+    func refreshLocalizedStrings() {
+        hoverBar.refreshLocalizedStrings()
+        if let snap = lastTelemetry {
+            let isIdle = (CFAbsoluteTimeGetCurrent() - snap.updatedAt) >= 0.65
+            debugHUD.update(with: snap, isIdle: isIdle)
+        }
+    }
+
     func setDebugHUDVisible(_ visible: Bool) {
         isDebugHUDEnabled = visible
         let shouldShow = visible && !isFloatingPopover
@@ -597,14 +609,14 @@ final class ProxyInteractiveView: NSView, @preconcurrency NSTextInputClient, NSD
         for url in urls {
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
             if size > maxBytes {
-                onDebugLog?("跳过超大文件 (>512MB): \(url.lastPathComponent)")
+                onDebugLog?(L10n.f("log.proxy_skip_large_file", url.lastPathComponent))
                 continue
             }
             bridge.sendFileBlob(windowID: remoteWindowID, x: rx, y: ry, fileURL: url)
             sentCount += 1
         }
         if sentCount > 0 {
-            onDebugLog?("正在发送 \(sentCount) 个文件到远端窗口...")
+            onDebugLog?(L10n.f("log.proxy_sending_files", sentCount))
             return true
         }
         return false
@@ -662,7 +674,7 @@ final class ProxyInteractiveView: NSView, @preconcurrency NSTextInputClient, NSD
         activeDraggedOutBlobIDs.removeAll()
         lastDragEvent = event
         let (x, y) = remotePoint(from: event)
-        onDebugLog?(String(format: "发送点击 (%.0f, %.0f) win=%u", x, y, remoteWindowID))
+        onDebugLog?(L10n.f("log.proxy_sent_click", x, y, remoteWindowID))
         bridge.sendMouse(windowID: remoteWindowID, x: x, y: y, type: 1, button: 0, clickCount: UInt32(event.clickCount), modifiers: modifierMask(event.modifierFlags))
     }
 
@@ -757,7 +769,7 @@ final class ProxyInteractiveView: NSView, @preconcurrency NSTextInputClient, NSD
             }
         }
 
-        onDebugLog?("已接管拖出 \(dragItems.count) 个文件，可松手放到本机桌面/访达")
+        onDebugLog?(L10n.f("log.proxy_dragout_ready", dragItems.count))
         let session = beginDraggingSession(with: dragItems, event: event, source: self)
         session.animatesToStartingPositionsOnCancelOrFail = false
     }
@@ -1024,11 +1036,8 @@ private final class HoverTitlebarView: NSVisualEffectView {
 
         closeRemoteButton.bezelStyle = .inline
         closeRemoteButton.isBordered = false
-        closeRemoteButton.title = " 关对端窗"
-        closeRemoteButton.image = NSImage(systemSymbolName: "rectangle.badge.xmark", accessibilityDescription: "关闭对端软件窗口")
         closeRemoteButton.imagePosition = .imageLeading
         closeRemoteButton.font = NSFont.systemFont(ofSize: 10.5, weight: .medium)
-        closeRemoteButton.toolTip = "关闭被控端上的这个软件窗口 (⌘W)"
         closeRemoteButton.contentTintColor = .systemRed
         closeRemoteButton.refusesFirstResponder = true
         closeRemoteButton.target = self
@@ -1038,9 +1047,7 @@ private final class HoverTitlebarView: NSVisualEffectView {
         muteButton.bezelStyle = .inline
         muteButton.isBordered = false
         muteButton.title = ""
-        muteButton.image = NSImage(systemSymbolName: "speaker.wave.2.fill", accessibilityDescription: "切换远端声音")
         muteButton.imagePosition = .imageOnly
-        muteButton.toolTip = "远端声音已开启（点击静音）"
         muteButton.contentTintColor = .systemGreen
         muteButton.refusesFirstResponder = true
         muteButton.target = self
@@ -1049,16 +1056,27 @@ private final class HoverTitlebarView: NSVisualEffectView {
 
         closeButton.bezelStyle = .inline
         closeButton.isBordered = false
-        closeButton.title = " 关投屏"
-        closeButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "仅关闭本机投屏窗口")
         closeButton.imagePosition = .imageLeading
         closeButton.font = NSFont.systemFont(ofSize: 10.5, weight: .medium)
-        closeButton.toolTip = "仅关闭本机投屏窗口（不关闭被控端软件）"
         closeButton.contentTintColor = .secondaryLabelColor
         closeButton.refusesFirstResponder = true
         closeButton.target = self
         closeButton.action = #selector(handleClose)
         addSubview(closeButton)
+
+        refreshLocalizedStrings()
+    }
+
+    private var currentMuted = false
+    private var currentIsDesktop = false
+
+    func refreshLocalizedStrings() {
+        closeRemoteButton.title = L10n.t("proxy.close_remote")
+        closeRemoteButton.image = NSImage(systemSymbolName: "rectangle.badge.xmark", accessibilityDescription: L10n.t("proxy.close_remote_a11y"))
+        closeRemoteButton.toolTip = L10n.t("proxy.close_remote_tip")
+        closeButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: L10n.t("proxy.close_stream_a11y"))
+        setAudioMuted(currentMuted)
+        setFullDesktopMode(currentIsDesktop)
     }
 
     required init?(coder: NSCoder) {
@@ -1070,29 +1088,31 @@ private final class HoverTitlebarView: NSVisualEffectView {
     }
 
     func setAudioMuted(_ muted: Bool) {
+        currentMuted = muted
         muteButton.image = NSImage(
             systemSymbolName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-            accessibilityDescription: muted ? "取消静音远端声音" : "静音远端声音"
+            accessibilityDescription: muted ? L10n.t("proxy.audio_unmute_a11y") : L10n.t("proxy.audio_mute_a11y")
         )
         muteButton.contentTintColor = muted ? .secondaryLabelColor : .systemGreen
-        muteButton.toolTip = muted ? "远端声音已静音（点击开启声音）" : "远端声音已开启（点击静音）"
+        muteButton.toolTip = muted ? L10n.t("proxy.audio_off_tip") : L10n.t("proxy.audio_on_tip")
     }
 
     func setFullDesktopMode(_ isDesktop: Bool) {
+        currentIsDesktop = isDesktop
         closeRemoteButton.isHidden = isDesktop
-        closeButton.title = isDesktop ? " 退出远程" : " 关投屏"
+        closeButton.title = isDesktop ? L10n.t("proxy.exit_remote") : L10n.t("proxy.close_stream")
         closeButton.toolTip = isDesktop
-            ? "退出整台电脑远程控制（不会关闭被控端任何软件）"
-            : "仅关闭本机投屏窗口（不关闭被控端软件）"
+            ? L10n.t("proxy.exit_remote_tip")
+            : L10n.t("proxy.close_stream_tip")
         closeButton.contentTintColor = isDesktop ? .systemRed : .secondaryLabelColor
         needsLayout = true
     }
 
     override func layout() {
         super.layout()
-        let leftBtnW: CGFloat = closeRemoteButton.isHidden ? 0 : 74
+        let leftBtnW: CGFloat = closeRemoteButton.isHidden ? 0 : max(74, ceil(closeRemoteButton.fittingSize.width) + 6)
         let muteBtnW: CGFloat = 24
-        let rightBtnW: CGFloat = 64
+        let rightBtnW: CGFloat = max(64, ceil(closeButton.fittingSize.width) + 6)
         let btnH: CGFloat = 20
         if !closeRemoteButton.isHidden {
             closeRemoteButton.frame = NSRect(x: 8, y: (bounds.height - btnH) / 2, width: leftBtnW, height: btnH)
@@ -1126,7 +1146,7 @@ private final class HoverTitlebarView: NSVisualEffectView {
 /// hardware VTDecompressionSession decode latency, and burst frame skip stats.
 @MainActor
 private final class DebugStatsHUDView: NSView {
-    private let textLabel = NSTextField(labelWithString: "等待视频流...")
+    private let textLabel = NSTextField(labelWithString: L10n.t("proxy.hud_waiting"))
 
     init() {
         super.init(frame: .zero)
@@ -1157,13 +1177,13 @@ private final class DebugStatsHUDView: NSView {
     }
 
     func update(with s: VideoStreamTelemetry, isIdle: Bool) {
-        let fpsText = isIdle ? "0 FPS (静止省流)" : "收\(s.fps)/采\(s.hostFPS) FPS"
+        let fpsText = isIdle ? L10n.t("proxy.hud_fps_idle") : L10n.f("proxy.hud_fps_active", s.fps, s.hostFPS)
         let bitrateText = isIdle ? "0.00 Mbps" : String(format: "%.2f Mbps", s.bitrateMbps)
-        let gapText = isIdle ? "间隔 -" : "最大间隔 \(s.maxGapMs)ms"
-        let scaleMode = s.scaleRatio < 1.65 ? "动态加速" : "Retina超清"
+        let gapText = isIdle ? L10n.t("proxy.hud_gap_idle") : L10n.f("proxy.hud_gap_active", s.maxGapMs)
+        let scaleMode = s.scaleRatio < 1.65 ? L10n.t("proxy.hud_scale_boost") : L10n.t("proxy.hud_scale_retina")
         let line1 = "● \(fpsText) | \(bitrateText) | \(gapText)"
-        let line2 = String(
-            format: "%@: %d×%d (%.2fx %@) | 解码 %.2fms",
+        let line2 = L10n.f(
+            "proxy.hud_line2",
             s.codecName,
             s.encodedWidth,
             s.encodedHeight,
@@ -1173,8 +1193,8 @@ private final class DebugStatsHUDView: NSView {
         )
         let frameKB = max(1, s.lastFrameBytes / 1024)
         let frameKind = s.isLastKeyframe ? "IDR" : "P"
-        let line3 = String(
-            format: "逻辑: %d×%d pt | 帧: %dKB(%@)",
+        let line3 = L10n.f(
+            "proxy.hud_line3",
             s.logicalWidth,
             s.logicalHeight,
             frameKB,
@@ -1188,7 +1208,7 @@ private final class DebugStatsHUDView: NSView {
 @MainActor
 private final class FileDropOverlayView: NSView {
     private let pill = NSVisualEffectView()
-    private let label = NSTextField(labelWithString: "松手发送文件到远端窗口")
+    private let label = NSTextField(labelWithString: L10n.t("proxy.drop_default"))
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1218,8 +1238,13 @@ private final class FileDropOverlayView: NSView {
 
     func setCount(_ count: Int, targetTitle: String? = nil) {
         let trimmed = (targetTitle ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let targetDesc = trimmed.isEmpty ? "远端窗口" : "「\(trimmed)」"
-        label.stringValue = count > 1 ? "松手发送 \(count) 个文件到\(targetDesc)" : "松手发送文件到\(targetDesc)"
+        let targetDesc: String
+        if trimmed.isEmpty {
+            targetDesc = L10n.t("proxy.drop_target_fallback")
+        } else {
+            targetDesc = L10n.current == .en ? "\"\(trimmed)\"" : "「\(trimmed)」"
+        }
+        label.stringValue = count > 1 ? L10n.f("proxy.drop_multi", count, targetDesc) : L10n.f("proxy.drop_single", targetDesc)
         needsLayout = true
     }
 

@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "0.7.13"
+  #define MyAppVersion "0.7.14"
 #endif
 
 #ifndef PublishDir
@@ -45,12 +45,18 @@ CloseApplications=yes
 RestartApplications=no
 VersionInfoVersion={#MyAppVersion}.0
 VersionInfoCompany={#MyAppPublisher}
-VersionInfoDescription={#MyAppName} Windows 安装程序（控制端 & 被控端）
+VersionInfoDescription={#MyAppName} Windows Installer (Controller & Host)
 VersionInfoProductName={#MyAppName}
 
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "compiler:Default.isl,ChineseSimplified.isl"
+Name: "chinesetraditional"; MessagesFile: "compiler:Default.isl,ChineseTraditional.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[CustomMessages]
+chinesesimplified.ShortcutComment=OpenUU - 免费开源远程控制与单应用无缝窗口工具
+chinesetraditional.ShortcutComment=OpenUU - 免費開源遠端控制與單應用無縫視窗工具
+english.ShortcutComment=OpenUU - Free open-source remote control & seamless app windows
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -59,8 +65,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "OpenUU - 免费开源远程控制与单应用无缝窗口工具"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon; Comment: "OpenUU - 免费开源远程控制与单应用无缝窗口工具"
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "{cm:ShortcutComment}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon; Comment: "{cm:ShortcutComment}"
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent shellexec

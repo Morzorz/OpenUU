@@ -39,7 +39,7 @@ public partial class AntiFraudWarningDialog : Window
         Loaded += (_, _) =>
         {
             ConfirmBtn.IsEnabled = false;
-            ConfirmBtn.Content = $"我知道了 ({RequiredCountdownSeconds}s)";
+            ConfirmBtn.Content = L10n.F("fraud.confirm_countdown", RequiredCountdownSeconds);
             _stopwatch.Restart();
             _countdownTimer.Start();
         };
@@ -53,13 +53,13 @@ public partial class AntiFraudWarningDialog : Window
         if (elapsedSec >= RequiredCountdownSeconds)
         {
             _countdownTimer.Stop();
-            ConfirmBtn.Content = "我知道了";
+            ConfirmBtn.Content = L10n.T("fraud.confirm");
             ConfirmBtn.IsEnabled = true;
             return;
         }
 
         int remaining = Math.Max(1, (int)Math.Ceiling(RequiredCountdownSeconds - elapsedSec));
-        string label = $"我知道了 ({remaining}s)";
+        string label = L10n.F("fraud.confirm_countdown", remaining);
         if (!Equals(ConfirmBtn.Content, label))
         {
             ConfirmBtn.Content = label;

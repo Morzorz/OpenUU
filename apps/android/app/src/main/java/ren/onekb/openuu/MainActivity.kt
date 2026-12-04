@@ -18,6 +18,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -187,6 +188,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
         )
         super.onCreate(savedInstanceState)
+        L10n.init(applicationContext)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {
@@ -198,7 +200,9 @@ class MainActivity : ComponentActivity() {
         requestNotificationPermissionIfNeeded()
 
         setContent {
-            OpenUUTheme {
+            val resolvedLang by L10n.resolvedFlow.collectAsState()
+            CompositionLocalProvider(LocalAppLanguage provides resolvedLang) {
+                OpenUUTheme {
                 val selectedTab by viewModel.selectedTab.collectAsState()
                 val connectionPhase by viewModel.connectionPhase.collectAsState()
                 val selectedWindowId by viewModel.selectedWindowId.collectAsState()
@@ -249,6 +253,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
+            }
         }
 
         handleE2ELaunchIntent(intent)
@@ -256,6 +261,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        L10n.refreshSystemLocale()
         viewModel.refreshAccessibilityStatus()
     }
 

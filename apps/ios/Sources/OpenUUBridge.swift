@@ -255,10 +255,10 @@ struct WindowTopologyItem: Codable, Identifiable, Equatable, Hashable, Sendable 
 
     var displayTitle: String {
         if window_id == OpenUUConstants.fullDesktopWindowID {
-            return "Mac 整屏桌面"
+            return L10n.t("device.full_desktop")
         }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "窗口 #\(window_id)" : trimmed
+        return trimmed.isEmpty ? L10n.f("device.window_num", window_id) : trimmed
     }
 
     enum CodingKeys: String, CodingKey {
@@ -338,21 +338,21 @@ enum StreamQualityPreset: String, CaseIterable, Identifiable, Sendable {
 
     var shortLabel: String {
         switch self {
-        case .auto: return "自动"
-        case .high: return "原画"
-        case .balanced: return "均衡"
-        case .smooth: return "流畅"
-        case .low: return "极速"
+        case .auto: return L10n.t("quality.auto")
+        case .high: return L10n.t("quality.high")
+        case .balanced: return L10n.t("quality.balanced")
+        case .smooth: return L10n.t("quality.smooth")
+        case .low: return L10n.t("quality.low")
         }
     }
 
     var detailLabel: String {
         switch self {
-        case .auto: return "智能降画质提速（随网络延迟自动调节）"
-        case .high: return "高清锐利（最高 2560P · 60帧）"
-        case .balanced: return "清晰均衡（1080P · 45帧）"
-        case .smooth: return "降画质省流（720P · 30帧）"
-        case .low: return "弱网超低码率（540P · 24帧）"
+        case .auto: return L10n.t("quality.auto.detail")
+        case .high: return L10n.t("quality.high.detail")
+        case .balanced: return L10n.t("quality.balanced.detail")
+        case .smooth: return L10n.t("quality.smooth.detail")
+        case .low: return L10n.t("quality.low.detail")
         }
     }
 

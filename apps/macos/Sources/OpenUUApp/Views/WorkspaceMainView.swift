@@ -170,14 +170,14 @@ private struct WorkspaceBodyView: View {
                             HStack(spacing: 3) {
                                 Image(systemName: "arrow.up.circle.fill")
                                     .font(.system(size: 10))
-                                Text("新版本 \(rel.tagName) · 点击更新")
+                                Text(L10n.f("sidebar.new_version_pill", rel.tagName))
                                     .font(.system(size: 10, weight: .semibold))
                             }
                             .foregroundStyle(.orange)
                         }
                         .buttonStyle(.plain)
                     } else {
-                        Text("工作伴侣，永久免费。")
+                        Text(L10n.t("brand.tagline"))
                             .font(.system(size: 10.5))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -237,17 +237,17 @@ private struct WorkspaceBodyView: View {
                     Circle()
                         .fill(state.isHostRunning ? Color.green : Color.orange.opacity(0.85))
                         .frame(width: 7, height: 7)
-                    Text(state.isHostRunning ? "本机被控：已开启" : "本机被控：未开启")
+                    Text(state.isHostRunning ? L10n.t("sidebar.host_running") : L10n.t("sidebar.host_stopped"))
                         .font(.system(size: 11, weight: .medium))
                     Spacer(minLength: 4)
                     if state.isHostRunning {
-                        Button("关闭") {
+                        Button(L10n.t("btn.turn_off")) {
                             state.toggleHostService()
                         }
                         .controlSize(.mini)
                         .buttonStyle(.bordered)
                     } else {
-                        Button("开启") {
+                        Button(L10n.t("btn.turn_on")) {
                             state.toggleHostService()
                         }
                         .controlSize(.mini)
@@ -258,13 +258,13 @@ private struct WorkspaceBodyView: View {
                     Circle()
                         .fill(state.connectedHostCount > 0 ? Color.blue : Color.gray.opacity(0.5))
                         .frame(width: 7, height: 7)
-                    Text("并发远控：\(state.connectedHostCount) 台 · \(state.totalOpenRemoteWindows) 窗")
+                    Text(L10n.f("sidebar.concurrent_summary", state.connectedHostCount, state.totalOpenRemoteWindows))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                     Spacer()
                 }
                 if state.connectedHostCount > 0 {
-                    Button("全部断开远控") {
+                    Button(L10n.t("sidebar.disconnect_all")) {
                         state.disconnectAllClientSessions()
                     }
                     .controlSize(.mini)
@@ -296,7 +296,7 @@ private struct WorkspaceBodyView: View {
                 Button {
                     showingAddDeviceSheet = true
                 } label: {
-                    Label("添加受控设备", systemImage: "plus.circle.fill")
+                    Label(L10n.t("btn.add_device"), systemImage: "plus.circle.fill")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
@@ -307,13 +307,13 @@ private struct WorkspaceBodyView: View {
     private var headerSubtitle: String {
         switch state.selectedTab {
         case .remoteHome:
-            return "局域网与异地自动直连 · 支持单应用无缝窗口与整屏远程桌面"
+            return L10n.t("tab.remote_home.sub")
         case .deviceList:
-            return "集中维护所有受控端设备与密码，支持同时连接并操控多台远端 Mac"
+            return L10n.t("tab.device_list.sub")
         case .securityQuality:
-            return "配置编码帧率、虚拟副屏隔离、跨多机剪贴板同步及系统权限"
+            return L10n.t("tab.security_quality.sub")
         case .networkLogs:
-            return "配置跨网寻址与中继服务域名，查看实时分级诊断日志"
+            return L10n.t("tab.network_logs.sub")
         }
     }
 
@@ -327,7 +327,7 @@ private struct WorkspaceBodyView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             Spacer()
-            Button("复制诊断日志") {
+            Button(L10n.t("btn.copy_diag_logs")) {
                 state.copyDiagnosticLogs()
             }
             .controlSize(.mini)
@@ -378,7 +378,7 @@ struct RemoteControlHomeView: View {
     private var thisDeviceHostCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("允许控制本机", systemImage: "macwindow.on.rectangle")
+                Label(L10n.t("host.card_title"), systemImage: "macwindow.on.rectangle")
                     .font(.system(size: 14.5, weight: .semibold))
                 Spacer()
                 Button {
@@ -389,7 +389,7 @@ struct RemoteControlHomeView: View {
                             Circle()
                                 .fill(Color.green)
                                 .frame(width: 7, height: 7)
-                            Text("被控运行中 · 点击关闭")
+                            Text(L10n.t("host.pill_running"))
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(.green)
                         }
@@ -404,7 +404,7 @@ struct RemoteControlHomeView: View {
                         HStack(spacing: 5) {
                             Image(systemName: "power")
                                 .font(.system(size: 11, weight: .bold))
-                            Text("点击开启被控")
+                            Text(L10n.t("host.pill_start"))
                                 .font(.system(size: 12, weight: .semibold))
                         }
                         .foregroundStyle(.white)
@@ -421,7 +421,7 @@ struct RemoteControlHomeView: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 5) {
-                Text("本机设备代码")
+                Text(L10n.t("host.device_code_label"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 HStack(spacing: 10) {
@@ -433,19 +433,19 @@ struct RemoteControlHomeView: View {
                         state.copyMyDeviceCode()
                     } label: {
                         Image(systemName: "doc.on.doc")
-                            .help("复制本机 9 位设备代码")
+                            .help(L10n.t("host.copy_code_help"))
                     }
                     .buttonStyle(.borderless)
                 }
             }
 
             VStack(alignment: .leading, spacing: 5) {
-                Text("本机访问密码（验证码）")
+                Text(L10n.t("host.pin_label"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     if state.isHostPasswordRevealed {
-                        TextField("密码", text: $state.hostPIN)
+                        TextField(L10n.t("host.pin_placeholder"), text: $state.hostPIN)
                             .font(.system(size: 16, weight: .semibold, design: .monospaced))
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 136)
@@ -462,18 +462,18 @@ struct RemoteControlHomeView: View {
                         Image(systemName: state.isHostPasswordRevealed ? "eye.slash" : "eye")
                     }
                     .buttonStyle(.borderless)
-                    .help("显示/隐藏密码")
+                    .help(L10n.t("host.toggle_pin_help"))
 
                     if !state.isHostRunning {
                         Menu {
-                            Button("刷新 6 位数字验证码") { state.regenerateHostPIN(strong: false) }
-                            Button("生成 8 位高强度密码（跨网推荐）") { state.regenerateHostPIN(strong: true) }
+                            Button(L10n.t("host.pin_refresh_6")) { state.regenerateHostPIN(strong: false) }
+                            Button(L10n.t("host.pin_refresh_8")) { state.regenerateHostPIN(strong: true) }
                         } label: {
                             Image(systemName: "arrow.clockwise")
                         }
                         .menuStyle(.borderlessButton)
                         .frame(width: 26)
-                        .help("更换本机访问密码")
+                        .help(L10n.t("host.pin_change_help"))
                     }
                 }
             }
@@ -483,7 +483,7 @@ struct RemoteControlHomeView: View {
                     Button {
                         state.copyInvitationBundle()
                     } label: {
-                        Label("复制代码与密码", systemImage: "square.and.arrow.up")
+                        Label(L10n.t("host.copy_code_pin"), systemImage: "square.and.arrow.up")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
@@ -493,28 +493,28 @@ struct RemoteControlHomeView: View {
                     Button {
                         state.copyMyHostTicket()
                     } label: {
-                        Label("直连串", systemImage: "link")
+                        Label(L10n.t("host.ticket_btn"), systemImage: "link")
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.large)
-                    .help("未部署寻址服务器时，复制 openuu:// 连接串发给对方即可跨网穿透连接")
+                    .help(L10n.t("host.ticket_help"))
 
                     Button {
                         state.toggleHostService()
                     } label: {
-                        Text("关闭")
+                        Text(L10n.t("btn.turn_off"))
                     }
                     .buttonStyle(.bordered)
                     .tint(.red)
                     .controlSize(.large)
-                    .help("停止本机被控服务")
+                    .help(L10n.t("host.stop_help"))
                 }
             } else {
                 HStack(spacing: 10) {
                     Button {
                         state.requestStartHost()
                     } label: {
-                        Label("点击开启被控", systemImage: "power.circle.fill")
+                        Label(L10n.t("host.pill_start"), systemImage: "power.circle.fill")
                             .font(.system(size: 13.5, weight: .semibold))
                             .frame(maxWidth: .infinity)
                     }
@@ -524,11 +524,11 @@ struct RemoteControlHomeView: View {
                     Button {
                         state.copyInvitationBundle()
                     } label: {
-                        Label("复制邀请", systemImage: "square.and.arrow.up")
+                        Label(L10n.t("host.copy_invite"), systemImage: "square.and.arrow.up")
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.large)
-                    .help("复制本机设备代码与访问密码发送给伙伴")
+                    .help(L10n.t("host.copy_invite_help"))
                 }
             }
 
@@ -540,7 +540,7 @@ struct RemoteControlHomeView: View {
                         Image(systemName: "exclamationmark.shield.fill")
                             .font(.caption)
                             .foregroundStyle(.orange)
-                        Text("\(state.missingHostPermissionSummary) · 点击引导前往系统设置开启")
+                        Text(L10n.f("host.missing_perm_banner", state.missingHostPermissionSummary))
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(.orange)
                             .lineLimit(1)
@@ -553,7 +553,7 @@ struct RemoteControlHomeView: View {
                     Image(systemName: state.isHostRunning ? "checkmark.shield.fill" : "info.circle")
                         .font(.caption)
                         .foregroundStyle(state.isHostRunning ? .green : .secondary)
-                    Text(state.isHostRunning ? state.coordStatusText : "开启后支持异地与局域网设备连入（输错5次自动封禁防爆破）")
+                    Text(state.isHostRunning ? state.coordStatusText : L10n.t("host.idle_hint"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -583,7 +583,7 @@ struct RemoteControlHomeView: View {
     private var remoteConnectCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Label("远程控制伙伴设备", systemImage: "paperplane.fill")
+                Label(L10n.t("client.card_title"), systemImage: "paperplane.fill")
                     .font(.system(size: 14.5, weight: .semibold))
                 Spacer()
                 if !deviceBook.devices.isEmpty {
@@ -596,7 +596,7 @@ struct RemoteControlHomeView: View {
                             }
                         }
                     } label: {
-                        Label("从设备簿选择", systemImage: "clock.arrow.circlepath")
+                        Label(L10n.t("client.pick_from_book"), systemImage: "clock.arrow.circlepath")
                             .font(.caption)
                     }
                     .menuStyle(.borderlessButton)
@@ -607,11 +607,11 @@ struct RemoteControlHomeView: View {
             Divider()
 
             VStack(alignment: .leading, spacing: 5) {
-                Text("伙伴设备代码 / 跨网连接串 / IP或域名")
+                Text(L10n.t("client.target_label"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 SmartTargetTextField(
-                    placeholder: "例如：601 550 599 或 openuu://… 或 192.168.1.10",
+                    placeholder: L10n.t("client.target_placeholder"),
                     text: $state.quickConnectTarget,
                     fontSize: 14.5,
                     onSubmit: {
@@ -622,15 +622,15 @@ struct RemoteControlHomeView: View {
 
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("访问密码（已保存或已信任免填）")
+                    Text(L10n.t("client.pw_label"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     HStack(spacing: 6) {
                         Group {
                             if state.isQuickPasswordRevealed {
-                                TextField("首次连接请输入对方密码", text: $state.quickConnectPassword)
+                                TextField(L10n.t("client.pw_placeholder"), text: $state.quickConnectPassword)
                             } else {
-                                SecureField("首次连接请输入对方密码", text: $state.quickConnectPassword)
+                                SecureField(L10n.t("client.pw_placeholder"), text: $state.quickConnectPassword)
                             }
                         }
                         .font(.system(size: 13.5, design: .monospaced))
@@ -646,12 +646,12 @@ struct RemoteControlHomeView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.borderless)
-                        .help(state.isQuickPasswordRevealed ? "隐藏访问密码" : "点击显示访问密码")
+                        .help(state.isQuickPasswordRevealed ? L10n.t("client.pw_hide_help") : L10n.t("client.pw_show_help"))
                     }
                 }
 
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("直连端口")
+                    Text(L10n.t("client.port_label"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     TextField("39481", text: $state.quickConnectPort)
@@ -669,7 +669,7 @@ struct RemoteControlHomeView: View {
                 Button {
                     state.connectFromQuickInput(autoOpenDesktop: false)
                 } label: {
-                    Label(isQuickConnecting ? "正在建立连接..." : "连接并挑应用", systemImage: "macwindow.badge.plus")
+                    Label(isQuickConnecting ? L10n.t("client.connecting") : L10n.t("client.connect_pick_apps"), systemImage: "macwindow.badge.plus")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
@@ -679,12 +679,12 @@ struct RemoteControlHomeView: View {
                 Button {
                     state.connectFromQuickInput(autoOpenDesktop: true)
                 } label: {
-                    Label("直开远程桌面", systemImage: "display")
+                    Label(L10n.t("client.open_desktop"), systemImage: "display")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.large)
                 .disabled(isQuickConnecting)
-                .help("连上后立即弹出对方整台 Mac 桌面窗口")
+                .help(L10n.t("client.open_desktop_help"))
             }
 
             if let statusSession = state.quickStatusSession {
@@ -699,7 +699,7 @@ struct RemoteControlHomeView: View {
                 )
             }
 
-            Text("连接成功后将自动收录至「设备列表」，支持多台受控机同时在线操控。")
+            Text(L10n.t("client.auto_save_hint"))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -718,7 +718,7 @@ struct RemoteControlHomeView: View {
     private var lanDiscoveryStrip: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("同局域网在线设备（<2ms 极速直连）", systemImage: "bolt.horizontal.circle.fill")
+                Label(L10n.t("home.lan_devices"), systemImage: "bolt.horizontal.circle.fill")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -736,7 +736,7 @@ struct RemoteControlHomeView: View {
                                     .font(.system(size: 10.5, design: .monospaced))
                                     .foregroundStyle(.secondary)
                             }
-                            Button("连接") {
+                            Button(L10n.t("btn.connect")) {
                                 state.connectDiscoveredPeer(peer, autoOpenDesktop: false)
                             }
                             .buttonStyle(.borderedProminent)
@@ -759,10 +759,10 @@ struct RemoteControlHomeView: View {
     private var activeMultiHostDock: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("当前并行操控中的设备 (\(state.connectedSessions.count))", systemImage: "rectangle.connected.to.line.below")
+                Label(L10n.f("home.active_sessions", state.connectedSessions.count), systemImage: "rectangle.connected.to.line.below")
                     .font(.system(size: 13.5, weight: .bold))
                 Spacer()
-                Button("进入设备列表管理全部窗口 ➔") {
+                Button(L10n.t("home.manage_all_windows")) {
                     state.selectedTab = .deviceList
                 }
                 .buttonStyle(.link)
@@ -780,11 +780,11 @@ struct RemoteControlHomeView: View {
     private var quickRecentDevicesStrip: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("常用受控设备（免输一键连）", systemImage: "star.circle.fill")
+                Label(L10n.t("home.favorite_devices"), systemImage: "star.circle.fill")
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("管理全部 (\(deviceBook.devices.count))") {
+                Button(L10n.f("home.manage_all_count", deviceBook.devices.count)) {
                     state.selectedTab = .deviceList
                 }
                 .buttonStyle(.link)
@@ -806,12 +806,12 @@ struct RemoteControlHomeView: View {
                                     .font(.system(size: 10.5, design: .monospaced))
                                     .foregroundStyle(.secondary)
                             }
-                            Button("一键连") {
+                            Button(L10n.t("home.quick_connect")) {
                                 state.connectDevice(dev, autoOpenDesktop: false)
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.mini)
-                            Button("桌面") {
+                            Button(L10n.t("home.desktop_short")) {
                                 state.connectDevice(dev, autoOpenDesktop: true)
                             }
                             .buttonStyle(.bordered)
@@ -846,11 +846,11 @@ private struct QuickConnectStepBanner: View {
                         .controlSize(.small)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 6) {
-                            Text("正在建立连接 · \(session.alias)")
+                            Text(L10n.f("home.connecting_to", session.alias))
                                 .font(.system(size: 11.5, weight: .semibold))
                                 .foregroundStyle(.orange)
                             if secs > 0 {
-                                Text("已等待 \(secs)s")
+                                Text(L10n.f("home.waited_sec", secs))
                                     .font(.system(size: 10.5, design: .monospaced))
                                     .foregroundStyle(.secondary)
                             }
@@ -861,7 +861,7 @@ private struct QuickConnectStepBanner: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 4)
-                    Button("取消", action: onCancel)
+                    Button(L10n.t("btn.cancel"), action: onCancel)
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                 }
@@ -930,7 +930,7 @@ private struct ActiveSessionQuickPanel: View {
                         .foregroundStyle(.green)
                         .clipShape(Capsule())
                 }
-                Text("已打开 \(session.openWindowCount) 个窗口")
+                Text(L10n.f("session.open_windows_count", session.openWindowCount))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -938,31 +938,31 @@ private struct ActiveSessionQuickPanel: View {
                     session.isAudioMuted.toggle()
                 } label: {
                     Label(
-                        session.isAudioMuted ? "已静音" : "远端声音",
+                        session.isAudioMuted ? L10n.t("session.audio_muted") : L10n.t("session.remote_audio"),
                         systemImage: session.isAudioMuted ? "speaker.slash.fill" : "speaker.wave.2.fill"
                     )
                 }
                 .controlSize(.small)
-                .help("开关本机接收远端电脑的声音")
+                .help(L10n.t("session.audio_toggle_help"))
                 .disabled(!session.phase.isConnected)
 
-                Toggle("被控端静音", isOn: $session.muteHostSpeakers)
+                Toggle(L10n.t("session.mute_host_speakers"), isOn: $session.muteHostSpeakers)
                     .toggleStyle(.checkbox)
                     .controlSize(.small)
-                    .help("开启后远控播放声音时被控端电脑扬声器自动静音，断开后自动恢复")
+                    .help(L10n.t("session.mute_host_help"))
                     .disabled(!session.phase.isConnected || session.isAudioMuted)
 
-                Button("刷新应用") {
+                Button(L10n.t("session.refresh_apps")) {
                     session.refreshApps()
                 }
                 .controlSize(.small)
                 .disabled(!session.phase.isConnected)
-                Button("整屏桌面") {
+                Button(L10n.t("session.full_desktop")) {
                     session.openFullDesktop()
                 }
                 .controlSize(.small)
                 .disabled(!session.phase.isConnected)
-                Button(session.phase.isConnecting ? "取消连接" : "断开") {
+                Button(session.phase.isConnecting ? L10n.t("btn.cancel_connect") : L10n.t("btn.disconnect")) {
                     onDisconnect()
                 }
                 .controlSize(.small)
@@ -980,7 +980,7 @@ private struct ActiveSessionQuickPanel: View {
                             .foregroundStyle(.primary)
                         Spacer(minLength: 4)
                         if secs > 0 {
-                            Text("已用时 \(secs)s")
+                            Text(L10n.f("home.elapsed_sec", secs))
                                 .font(.system(size: 11, design: .monospaced))
                                 .foregroundStyle(.secondary)
                         }
@@ -993,7 +993,7 @@ private struct ActiveSessionQuickPanel: View {
             } else if session.remoteApps.isEmpty {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("已建立安全加密连接，正在同步远端可共享应用列表...")
+                    Text(L10n.t("session.syncing_apps"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -1052,15 +1052,15 @@ struct DeviceBookListView: View {
     var onEditDevice: (ManagedRemoteDevice) -> Void
 
     @State private var searchText: String = ""
-    @State private var selectedFilter: String = "全部"
+    @State private var selectedFilter: String = "__all__"
     @AppStorage("openuu.client.multiHostDrawerHeight") private var drawerHeight: Double = 215
     @AppStorage("openuu.client.multiHostDrawerLastExpandedHeight") private var lastExpandedDrawerHeight: Double = 215
     @State private var dragStartHeight: CGFloat?
 
     private var filterOptions: [String] {
-        var base = ["全部", "星标", "已连接"]
+        var base = ["__all__", "__starred__", "__connected__"]
         let customGroups = Set(deviceBook.devices.map(\.groupTag)).union(DeviceBookStore.defaultGroups)
-        for g in ["常用", "办公", "家里", "服务器"] where customGroups.contains(g) {
+        for g in DeviceBookStore.defaultGroups where customGroups.contains(g) {
             base.append(g)
         }
         for g in customGroups.sorted() where !base.contains(g) && !g.isEmpty {
@@ -1069,12 +1069,21 @@ struct DeviceBookListView: View {
         return base
     }
 
+    private func filterDisplayTitle(_ key: String) -> String {
+        switch key {
+        case "__all__": return L10n.t("filter.all")
+        case "__starred__": return L10n.t("filter.starred")
+        case "__connected__": return L10n.t("filter.connected")
+        default: return L10n.displayGroupTag(key)
+        }
+    }
+
     private var filteredDevices: [ManagedRemoteDevice] {
         deviceBook.devices.filter { dev in
             let matchesGroup: Bool = switch selectedFilter {
-            case "全部": true
-            case "星标": dev.isFavorite
-            case "已连接": state.sessions[dev.id]?.phase.isConnected == true
+            case "__all__": true
+            case "__starred__": dev.isFavorite
+            case "__connected__": state.sessions[dev.id]?.phase.isConnected == true
             default: dev.groupTag == selectedFilter
             }
             guard matchesGroup else { return false }
@@ -1086,7 +1095,8 @@ struct DeviceBookListView: View {
                    dev.target.lowercased().contains(qNoSpace) ||
                    dev.formattedTarget.lowercased().contains(q) ||
                    dev.notes.lowercased().contains(q) ||
-                   dev.groupTag.lowercased().contains(q)
+                   dev.groupTag.lowercased().contains(q) ||
+                   L10n.displayGroupTag(dev.groupTag).lowercased().contains(q)
         }
     }
 
@@ -1097,7 +1107,7 @@ struct DeviceBookListView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
-                    TextField("搜索备注名 / 设备码 / IP...", text: $searchText)
+                    TextField(L10n.t("devices.search_placeholder"), text: $searchText)
                         .textFieldStyle(.plain)
                         .font(.system(size: 12.5))
                 }
@@ -1115,7 +1125,7 @@ struct DeviceBookListView: View {
                             Button {
                                 selectedFilter = opt
                             } label: {
-                                Text(opt)
+                                Text(filterDisplayTitle(opt))
                                     .font(.system(size: 12, weight: active ? .semibold : .regular))
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
@@ -1133,7 +1143,7 @@ struct DeviceBookListView: View {
                 Button {
                     state.probeAllSavedDevicesNow()
                 } label: {
-                    Label("刷新在线状态", systemImage: "arrow.clockwise")
+                    Label(L10n.t("devices.refresh_status"), systemImage: "arrow.clockwise")
                 }
                 .controlSize(.small)
             }
@@ -1163,9 +1173,9 @@ struct DeviceBookListView: View {
                                 Image(systemName: "laptopcomputer.badge.plus")
                                     .font(.system(size: 40))
                                     .foregroundStyle(.secondary.opacity(0.6))
-                                Text(deviceBook.devices.isEmpty ? "尚未添加受控设备" : "没有匹配的设备")
+                                Text(deviceBook.devices.isEmpty ? L10n.t("devices.empty_title") : L10n.t("devices.no_match_title"))
                                     .font(.headline)
-                                Text("将家里、公司或服务器的 Mac 添加到设备列表，保存备注名与密码后即可随时一键并发操控。")
+                                Text(L10n.t("devices.empty_subtitle"))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .multilineTextAlignment(.center)
@@ -1173,7 +1183,7 @@ struct DeviceBookListView: View {
                                 Button {
                                     onAddDevice()
                                 } label: {
-                                    Label("添加第一台受控设备", systemImage: "plus")
+                                    Label(L10n.t("devices.add_first"), systemImage: "plus")
                                 }
                                 .buttonStyle(.borderedProminent)
                                 Spacer()
@@ -1330,7 +1340,7 @@ private struct ManagedDeviceCardView: View {
                         Text(device.alias)
                             .font(.system(size: 14.5, weight: .bold))
                             .lineLimit(1)
-                        Text(device.groupTag)
+                        Text(L10n.displayGroupTag(device.groupTag))
                             .font(.system(size: 10, weight: .medium))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)
@@ -1354,14 +1364,14 @@ private struct ManagedDeviceCardView: View {
                 .buttonStyle(.plain)
 
                 Menu {
-                    Button("编辑备注与保存密码", action: onEdit)
-                    Button("复制设备地址/代码") {
+                    Button(L10n.t("devices.menu_edit"), action: onEdit)
+                    Button(L10n.t("devices.menu_copy_addr")) {
                         let pb = NSPasteboard.general
                         pb.clearContents()
                         pb.setString(device.target, forType: .string)
                     }
                     Divider()
-                    Button("从设备列表删除", role: .destructive, action: onDelete)
+                    Button(L10n.t("devices.menu_delete"), role: .destructive, action: onDelete)
                 } label: {
                     Image(systemName: "ellipsis.circle")
                         .foregroundStyle(.secondary)
@@ -1374,7 +1384,7 @@ private struct ManagedDeviceCardView: View {
             HStack(spacing: 6) {
                 if isConnected {
                     Circle().fill(Color.green).frame(width: 7, height: 7)
-                    Text("操控中 · \(session?.linkBadge ?? "已连接")")
+                    Text(L10n.f("devices.controlling_badge", (session?.linkBadge.isEmpty == false ? session!.linkBadge : L10n.t("devices.connected"))))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.green)
                 } else if isConnecting {
@@ -1382,7 +1392,7 @@ private struct ManagedDeviceCardView: View {
                         let secs = session?.elapsedConnectingSeconds(at: context.date) ?? 0
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.mini)
-                            Text(session?.statusMessage ?? "正在建立连接...")
+                            Text(session?.statusMessage ?? L10n.t("client.connecting"))
                                 .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(.orange)
                                 .lineLimit(2)
@@ -1412,7 +1422,7 @@ private struct ManagedDeviceCardView: View {
                         .foregroundStyle(onlineState.isOnline ? .green : .secondary)
                 }
                 if !device.savedPassword.isEmpty && !isConnected && !isConnecting && session?.phase.errorReason == nil {
-                    Text("· 已记住密码")
+                    Text(L10n.t("devices.saved_pw_tag"))
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                 }
@@ -1431,37 +1441,37 @@ private struct ManagedDeviceCardView: View {
                     Button {
                         onSelectSession()
                     } label: {
-                        Label("挑应用 (\(session?.remoteApps.count ?? 0))", systemImage: "square.grid.2x2")
+                        Label(L10n.f("devices.pick_apps_count", session?.remoteApps.count ?? 0), systemImage: "square.grid.2x2")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
 
-                    Button("远程桌面", action: onConnectDesktop)
+                    Button(L10n.t("devices.remote_desktop"), action: onConnectDesktop)
                         .buttonStyle(.bordered)
                         .controlSize(.small)
 
-                    Button("断开", action: onDisconnect)
+                    Button(L10n.t("btn.disconnect"), action: onDisconnect)
                         .buttonStyle(.bordered)
                         .tint(.red)
                         .controlSize(.small)
                 } else if isConnecting {
                     Button(action: onDisconnect) {
-                        Label("取消连接", systemImage: "xmark.circle")
+                        Label(L10n.t("btn.cancel_connect"), systemImage: "xmark.circle")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
                     .tint(.red)
                     .controlSize(.small)
 
-                    Button("编辑", action: onEdit)
+                    Button(L10n.t("btn.edit"), action: onEdit)
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                 } else {
                     Button {
                         onConnectApps()
                     } label: {
-                        Label("一键连接", systemImage: "bolt.fill")
+                        Label(L10n.t("devices.one_click_connect"), systemImage: "bolt.fill")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
@@ -1470,12 +1480,12 @@ private struct ManagedDeviceCardView: View {
                     Button {
                         onConnectDesktop()
                     } label: {
-                        Label("远程桌面", systemImage: "display")
+                        Label(L10n.t("devices.remote_desktop"), systemImage: "display")
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
 
-                    Button("编辑", action: onEdit)
+                    Button(L10n.t("btn.edit"), action: onEdit)
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                 }
@@ -1550,7 +1560,7 @@ private struct DrawerResizeHandle: View {
                     onDragEnded()
                 }
         )
-        .help("上下拖拽自由调节并行操控工作台高度（双击恢复默认高度）")
+        .help(L10n.t("drawer.resize_help"))
     }
 }
 
@@ -1593,7 +1603,7 @@ private struct MultiHostAppDrawerView: View {
         VStack(alignment: .leading, spacing: 0) {
             // Multi-Host Switcher Tab Bar
             HStack(spacing: 8) {
-                Text("并行操控工作台:")
+                Text(L10n.t("drawer.title"))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 2)
@@ -1609,7 +1619,7 @@ private struct MultiHostAppDrawerView: View {
                                 onHeaderDragEnded?()
                             }
                     )
-                    .help("上下拖拽调节工作台高度")
+                    .help(L10n.t("drawer.drag_help"))
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -1644,7 +1654,7 @@ private struct MultiHostAppDrawerView: View {
                 Spacer()
 
                 if let active = activeSession, !isCollapsed {
-                    Button("刷新应用列表") {
+                    Button(L10n.t("drawer.refresh_apps")) {
                         active.refreshApps()
                     }
                     .controlSize(.mini)
@@ -1661,7 +1671,7 @@ private struct MultiHostAppDrawerView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help(isCollapsed ? "展开并行操控工作台" : "收起并行操控工作台")
+                    .help(isCollapsed ? L10n.t("drawer.expand_help") : L10n.t("drawer.collapse_help"))
                 }
             }
             .padding(.horizontal, 20)
@@ -1690,7 +1700,7 @@ private struct SessionAppGridContent: View {
             HStack(spacing: 10) {
                 Spacer()
                 ProgressView()
-                Text("正在连接 \(session.alias)：\(session.statusMessage)")
+                Text(L10n.f("drawer.connecting", session.alias, session.statusMessage))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -1699,7 +1709,7 @@ private struct SessionAppGridContent: View {
         } else if session.remoteApps.isEmpty {
             HStack {
                 Spacer()
-                Text("正在加载 \(session.alias) 上的可共享应用列表（请确保被控端已授权屏幕录制权限）...")
+                Text(L10n.f("drawer.loading_apps", session.alias))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer()
@@ -1722,12 +1732,12 @@ private struct SessionAppGridContent: View {
                                 Text(app.name)
                                     .font(.system(size: 12.5, weight: .semibold))
                                     .lineLimit(1)
-                                Text("\(app.window_count) 个窗口")
+                                Text(L10n.f("drawer.window_count", Int(app.window_count)))
                                     .font(.system(size: 10.5))
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Button("打开") {
+                            Button(L10n.t("btn.open")) {
                                 session.openApp(app)
                             }
                             .buttonStyle(.borderedProminent)
@@ -1755,6 +1765,7 @@ struct DeviceEditorSheet: View {
     let existing: ManagedRemoteDevice?
     var onSave: (_ alias: String, _ target: String, _ port: UInt16, _ password: String, _ group: String, _ isFav: Bool, _ notes: String) -> Void
 
+    @ObservedObject private var lang = AppLanguageManager.shared
     @Environment(\.dismiss) private var dismiss
     @State private var alias: String
     @State private var target: String
@@ -1782,29 +1793,29 @@ struct DeviceEditorSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(existing == nil ? "添加受控端设备" : "编辑受控端设备")
+            Text(existing == nil ? L10n.t("editor.add_title") : L10n.t("editor.edit_title"))
                 .font(.system(size: 16, weight: .bold))
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("设备备注名称")
+                Text(L10n.t("editor.alias_label"))
                     .font(.caption).foregroundStyle(.secondary)
-                TextField("例如：家里 Mac mini / 公司 MacBook Pro / 工作室主机", text: $alias)
+                TextField(L10n.t("editor.alias_placeholder"), text: $alias)
                     .textFieldStyle(.roundedBorder)
             }
 
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("设备代码 / openuu://直连串 / IP或域名")
+                    Text(L10n.t("editor.target_label"))
                         .font(.caption).foregroundStyle(.secondary)
                     SmartTargetTextField(
-                        placeholder: "例如：601 550 599 或 192.168.1.20",
+                        placeholder: L10n.t("editor.target_placeholder"),
                         text: $target,
                         fontSize: 13
                     )
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("端口")
+                    Text(L10n.t("editor.port_label"))
                         .font(.caption).foregroundStyle(.secondary)
                     TextField("39481", text: $portText)
                         .font(.system(size: 13, design: .monospaced))
@@ -1815,14 +1826,14 @@ struct DeviceEditorSheet: View {
 
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("保存访问密码（保存后一键免输连接）")
+                    Text(L10n.t("editor.pw_label"))
                         .font(.caption).foregroundStyle(.secondary)
                     HStack(spacing: 6) {
                         Group {
                             if isSavedPasswordRevealed {
-                                TextField("输入被控端访问密码 / PIN", text: $savedPassword)
+                                TextField(L10n.t("editor.pw_placeholder"), text: $savedPassword)
                             } else {
-                                SecureField("输入被控端访问密码 / PIN", text: $savedPassword)
+                                SecureField(L10n.t("editor.pw_placeholder"), text: $savedPassword)
                             }
                         }
                         .font(.system(size: 13, design: .monospaced))
@@ -1835,42 +1846,42 @@ struct DeviceEditorSheet: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.borderless)
-                        .help(isSavedPasswordRevealed ? "隐藏访问密码" : "点击显示访问密码")
+                        .help(isSavedPasswordRevealed ? L10n.t("client.pw_hide_help") : L10n.t("client.pw_show_help"))
                     }
                 }
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("所属分组")
+                    Text(L10n.t("editor.group_label"))
                         .font(.caption).foregroundStyle(.secondary)
                     Picker("", selection: $groupTag) {
                         ForEach(DeviceBookStore.defaultGroups, id: \.self) { g in
-                            Text(g).tag(g)
+                            Text(L10n.displayGroupTag(g)).tag(g)
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 100)
+                    .frame(width: 112)
                 }
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("备注说明（可选）")
+                Text(L10n.t("editor.notes_label"))
                     .font(.caption).foregroundStyle(.secondary)
-                TextField("例如：主力微信挂机 / 编译服务器", text: $notes)
+                TextField(L10n.t("editor.notes_placeholder"), text: $notes)
                     .textFieldStyle(.roundedBorder)
             }
 
-            Toggle("星标置顶到常用列表首位", isOn: $isFavorite)
+            Toggle(L10n.t("editor.favorite_toggle"), isOn: $isFavorite)
                 .toggleStyle(.checkbox)
 
             Divider()
 
             HStack {
                 Spacer()
-                Button("取消") {
+                Button(L10n.t("btn.cancel")) {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
-                Button("保存设备") {
+                Button(L10n.t("editor.save_btn")) {
                     let p = UInt16(portText) ?? 39481
                     let cleanTarget = DeviceCodeFormatter.sanitizeForUse(target)
                     onSave(alias, cleanTarget, p, savedPassword, groupTag, isFavorite, notes)
@@ -1908,9 +1919,9 @@ private struct HostAntiFraudWarningSheet: View {
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("防诈骗安全警示")
+                    Text(L10n.t("antifraud.title"))
                         .font(.system(size: 16.5, weight: .bold))
-                    Text("开启被控后远端可查看屏幕并操作本机，请务必仔细阅读以下反诈提醒")
+                    Text(L10n.t("antifraud.subtitle"))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -1922,7 +1933,7 @@ private struct HostAntiFraudWarningSheet: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Color.red)
                     .padding(.top, 1)
-                Text("凡是陌生人要求你下载或使用本程序开启被控的，100% 是电信网络诈骗！")
+                Text(L10n.t("antifraud.banner"))
                     .font(.system(size: 13.5, weight: .bold))
                     .foregroundStyle(Color.red)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1939,34 +1950,34 @@ private struct HostAntiFraudWarningSheet: View {
             VStack(alignment: .leading, spacing: 10) {
                 warningItem(
                     icon: "building.columns.fill",
-                    title: "公检法等公权力机关绝不会要求远控",
-                    detail: "公安、检察院、法院、税务、金融监管等任何国家机关，绝不会以“配合调查”“安全账户清查”“征信修复”等名义要求你使用远程控制软件。"
+                    title: L10n.t("antifraud.p1_title"),
+                    detail: L10n.t("antifraud.p1_detail")
                 )
 
                 warningItem(
                     icon: "person.wave.2.fill",
-                    title: "假冒客服指导操作均为骗局",
-                    detail: "凡是以“关闭百万保障 / 免密扣费”“机票退改签理赔”“平台客服协助退款”为由让你开启被控的，均是为了偷看验证码并转走资金。"
+                    title: L10n.t("antifraud.p2_title"),
+                    detail: L10n.t("antifraud.p2_detail")
                 )
 
                 warningItem(
                     icon: "hand.raised.fill",
-                    title: "谨防受骗，切勿向陌生人透露设备代码与密码",
-                    detail: "请仅对本人名下设备或完全信任的亲友开启被控！如遇可疑要求，请立即挂断电话并放弃开启。"
+                    title: L10n.t("antifraud.p3_title"),
+                    detail: L10n.t("antifraud.p3_detail")
                 )
             }
 
             Divider()
 
             HStack(spacing: 12) {
-                Toggle("下次不再弹出此提示", isOn: $dontShowAgain)
+                Toggle(L10n.t("antifraud.dont_show"), isOn: $dontShowAgain)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
 
                 Spacer()
 
-                Button("放弃开启") {
+                Button(L10n.t("antifraud.abort")) {
                     state.cancelAntiFraudWarning()
                 }
 
@@ -1974,7 +1985,7 @@ private struct HostAntiFraudWarningSheet: View {
                     guard remainingSeconds == 0 else { return }
                     state.confirmAntiFraudWarning(dontShowAgain: dontShowAgain)
                 } label: {
-                    Text(remainingSeconds > 0 ? "我知道了（\(remainingSeconds)s）" : "我知道了")
+                    Text(remainingSeconds > 0 ? L10n.f("antifraud.ack_countdown", remainingSeconds) : L10n.t("antifraud.ack"))
                         .font(.system(size: 13, weight: .semibold))
                         .monospacedDigit()
                         .frame(minWidth: 96)
@@ -2044,9 +2055,9 @@ private struct HostPermissionGuideSheet: View {
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("开启被控需要授予系统权限")
+                    Text(L10n.t("perm_sheet.title"))
                         .font(.system(size: 16, weight: .bold))
-                    Text("请前往 macOS「系统设置 ➔ 隐私与安全性」开启以下权限，全部就绪后将自动启动被控服务。")
+                    Text(L10n.t("perm_sheet.subtitle"))
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -2057,9 +2068,9 @@ private struct HostPermissionGuideSheet: View {
                 permissionCard(
                     granted: state.hasEffectiveScreenRecordingPermission,
                     icon: "rectangle.dashed.badge.record",
-                    title: "屏幕录制权限",
-                    subtitle: "用于捕获你共享的单个应用窗口或整屏桌面画面",
-                    actionTitle: "去系统设置开启",
+                    title: L10n.t("perm_sheet.screen_title"),
+                    subtitle: L10n.t("perm_sheet.screen_sub"),
+                    actionTitle: L10n.t("perm_sheet.open_settings"),
                     onOpenSettings: {
                         state.openScreenRecordingSettings()
                     }
@@ -2068,9 +2079,9 @@ private struct HostPermissionGuideSheet: View {
                 permissionCard(
                     granted: state.hasAccessibilityPermission,
                     icon: "cursorarrow.click.2",
-                    title: "辅助功能权限",
-                    subtitle: "用于接收控制端的鼠标点击、滚轮、快捷键与中文输入法",
-                    actionTitle: "去系统设置开启",
+                    title: L10n.t("perm_sheet.ax_title"),
+                    subtitle: L10n.t("perm_sheet.ax_sub"),
+                    actionTitle: L10n.t("perm_sheet.open_settings"),
                     onOpenSettings: {
                         state.openAccessibilitySettings()
                     }
@@ -2097,7 +2108,7 @@ private struct HostPermissionGuideSheet: View {
                     Image(systemName: "info.circle")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Text("提示：首次勾选「屏幕录制」后，若系统提示退出并重开，重启 OpenUU 即可立即生效。")
+                    Text(L10n.t("perm_sheet.tip"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -2106,12 +2117,12 @@ private struct HostPermissionGuideSheet: View {
             Divider()
 
             HStack(spacing: 10) {
-                Button("取消") {
+                Button(L10n.t("btn.cancel")) {
                     state.dismissPermissionGuide()
                 }
 
                 if !state.hasEffectiveScreenRecordingPermission && !state.permissionCheckFeedback.isEmpty {
-                    Button("重启应用生效") {
+                    Button(L10n.t("perm_sheet.relaunch")) {
                         state.relaunchApplication()
                     }
                     .buttonStyle(.bordered)
@@ -2120,7 +2131,7 @@ private struct HostPermissionGuideSheet: View {
                 Spacer()
 
                 if !state.hasAllHostPermissions {
-                    Button("打开待开启项设置") {
+                    Button(L10n.t("perm_sheet.open_pending")) {
                         state.openNextMissingPermissionSettings()
                     }
                     .buttonStyle(.bordered)
@@ -2137,7 +2148,7 @@ private struct HostPermissionGuideSheet: View {
                         if isChecking {
                             ProgressView().controlSize(.small)
                         }
-                        Text(state.pendingStartHostAfterPermission ? "我已开启，立即启动被控" : "重新检测权限")
+                        Text(state.pendingStartHostAfterPermission ? L10n.t("perm_sheet.start_now") : L10n.t("perm_sheet.recheck"))
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -2172,7 +2183,7 @@ private struct HostPermissionGuideSheet: View {
                 HStack(spacing: 6) {
                     Text(title)
                         .font(.system(size: 13.5, weight: .semibold))
-                    Text(granted ? "已开启" : "未开启")
+                    Text(granted ? L10n.t("perm_sheet.granted") : L10n.t("perm_sheet.not_granted"))
                         .font(.system(size: 10.5, weight: .semibold))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 1.5)

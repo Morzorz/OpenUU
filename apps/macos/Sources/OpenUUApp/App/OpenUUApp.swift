@@ -12,10 +12,10 @@ enum SidebarTab: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .remoteHome: return "远程控制"
-        case .deviceList: return "设备列表"
-        case .securityQuality: return "安全与画质"
-        case .networkLogs: return "网络与日志"
+        case .remoteHome: return L10n.t("tab.remote_home")
+        case .deviceList: return L10n.t("tab.device_list")
+        case .securityQuality: return L10n.t("tab.security_quality")
+        case .networkLogs: return L10n.t("tab.network_logs")
         }
     }
 
@@ -80,15 +80,15 @@ final class AppState: ObservableObject {
         var id: String { rawValue }
         var label: String {
             switch self {
-            case .mainScreen: return "方案A：主屏模式（OBS防裁剪 + 出屏自动拉入）"
-            case .virtualDisplay: return "方案C：虚拟副屏隔离（后台无感不打扰主屏）"
+            case .mainScreen: return L10n.t("settings.scheme_main")
+            case .virtualDisplay: return L10n.t("settings.scheme_virtual")
             }
         }
     }
 
     // Navigation & UI state
     @Published var selectedTab: SidebarTab = .remoteHome
-    @Published var statusLog: String = "就绪" {
+    @Published var statusLog: String = L10n.t("status.ready") {
         didSet {
             if statusLog != oldValue {
                 OpenUULogger.shared.debug("UI", statusLog)
@@ -207,9 +207,9 @@ final class AppState: ObservableObject {
     var missingHostPermissionSummary: String {
         switch (hasEffectiveScreenRecordingPermission, hasAccessibilityPermission) {
         case (true, true): return ""
-        case (false, false): return "缺少屏幕录制与辅助功能权限"
-        case (false, true): return "缺少屏幕录制权限"
-        case (true, false): return "缺少辅助功能权限"
+        case (false, false): return L10n.t("perm.missing_both")
+        case (false, true): return L10n.t("perm.missing_screen")
+        case (true, false): return L10n.t("perm.missing_ax")
         }
     }
 
@@ -243,7 +243,10 @@ final class AppState: ObservableObject {
     @Published var myFormattedDeviceCode: String = "--- --- ---"
     @Published var myRawDeviceCode: String = ""
     @Published var myHostTicket: String = ""
-    @Published var coordStatusText: String = "未开启被控监听"
+    @Published var coordStatusText: String = L10n.t("host.not_listening")
+    private var rawCoordStatus: String = ""
+    private var lastHostLinkTier: StreamNetworkTier?
+    private var lastHostLinkRTT: UInt32 = 0
     @Published var trustedPeers: [TrustedPeerModel] = []
     static let defaultRelayToken = "openuu-public-relay-fair-use"
 
@@ -311,6 +314,20 @@ final class AppState: ObservableObject {
             self?.objectWillChange.send()
         }.store(in: &updaterCancellables)
 
+        AppLanguageManager.shared.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }.store(in: &updaterCancellables)
+
+        NotificationCenter.default.addObserver(
+            forName: .openuuLanguageDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshLocalizedState()
+            }
+        }
+
         NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
             object: nil,
@@ -362,7 +379,7 @@ final class AppState: ObservableObject {
         hostBridge.onStatus = { [weak self] msg in
             Task { @MainActor in
                 guard let self else { return }
-                self.statusLog = "[被控端] \(msg)"
+                self.statusLog = L10n.f("log.host_prefix", L10n.translateCoreMessage(msg))
                 if msg.hasPrefix("client connected:") {
                     self.clientRequestedAudioEnabled = true
                     self.clientRequestedMuteHost = nil
@@ -376,6 +393,8 @@ final class AppState: ObservableObject {
                 } else if msg.contains("disconnected") {
                     self.clientRequestedAudioEnabled = true
                     self.clientRequestedMuteHost = nil
+                    self.lastHostLinkTier = nil
+                    self.lastHostLinkRTT = 0
                     self.hostLinkBadge = ""
                     self.captureManager.networkTier = .lan
                     self.captureManager.linkRTTMs = 0
@@ -399,6 +418,8 @@ final class AppState: ObservableObject {
                 Task { @MainActor in
                     self.captureManager.networkTier = tier
                     self.captureManager.linkRTTMs = rtt
+                    self.lastHostLinkTier = tier
+                    self.lastHostLinkRTT = rtt
                     self.hostLinkBadge = rtt > 0 ? "\(tier.label) · \(rtt)ms" : tier.label
                 }
             case "stream_quality":
@@ -513,7 +534,7 @@ final class AppState: ObservableObject {
             self?.inputInjector.setVirtualDisplayID(displayID)
         }
         captureManager.onStatus = { [weak self] msg in
-            self?.statusLog = "[被控端] \(msg)"
+            self?.statusLog = L10n.f("log.host_prefix", msg)
         }
         captureManager.onWindowContentInset = { [weak self] winID, inset in
             self?.inputInjector.setContentInset(for: winID, inset: inset)
@@ -553,10 +574,10 @@ final class AppState: ObservableObject {
                     sess.bridge.sendFileBlob(windowID: 0, x: 0, y: 0, fileURL: url)
                 }
             }
-            self.statusLog = "[剪贴板] 正在向已连接设备同步 \(urls.count) 个文件..."
+            self.statusLog = L10n.f("log.clipboard_syncing_files", urls.count)
         }
         clipboardSync.onStatusLog = { [weak self] msg in
-            self?.statusLog = "[剪贴板] \(msg)"
+            self?.statusLog = L10n.f("log.clipboard_prefix", msg)
         }
 
         notificationMonitor.setEnabled(notificationSyncEnabled)
@@ -574,7 +595,7 @@ final class AppState: ObservableObject {
 
         inputInjector.onDebugLog = { [weak self] msg in
             Task { @MainActor in
-                self?.statusLog = "[输入] \(msg)"
+                self?.statusLog = L10n.f("log.input_prefix", msg)
             }
         }
         inputInjector.onCursorKindChanged = { [weak self] kind in
@@ -606,7 +627,7 @@ final class AppState: ObservableObject {
                 for url in urls {
                     self.hostBridge.sendFileBlob(windowID: 0xFFFF_FFFE, x: 0, y: 0, fileURL: url)
                 }
-                self.statusLog = "[被控端] 检测到拖出 \(urls.count) 个文件，正在传给控制端..."
+                self.statusLog = L10n.f("log.host_dragout_files", urls.count)
             }
         }
 
@@ -679,7 +700,7 @@ final class AppState: ObservableObject {
     func connectFromQuickInput(autoOpenDesktop: Bool = false) {
         let rawTarget = DeviceCodeFormatter.sanitizeForUse(quickConnectTarget)
         guard !rawTarget.isEmpty else {
-            statusLog = "请输入伙伴 9 位设备代码、openuu:// 连接串或 IP/域名"
+            statusLog = L10n.t("log.enter_target")
             return
         }
         let port = UInt16(quickConnectPort) ?? 39481
@@ -744,7 +765,7 @@ final class AppState: ObservableObject {
         if !isHostRunning {
             clipboardSync.stop()
         }
-        statusLog = "已断开所有远程控制连接"
+        statusLog = L10n.t("log.disconnected_all")
         objectWillChange.send()
     }
 
@@ -761,7 +782,7 @@ final class AppState: ObservableObject {
         if selectedSessionID == device.id {
             selectedSessionID = connectedSessions.first?.id
         }
-        statusLog = "已从设备列表删除: \(device.alias)"
+        statusLog = L10n.f("log.deleted_device", device.alias)
     }
 
     private func ensureSession(for device: ManagedRemoteDevice) -> RemotePeerSession {
@@ -870,7 +891,8 @@ final class AppState: ObservableObject {
         myRawDeviceCode = snap.device_code
         myHostTicket = snap.host_ticket
         if isHostRunning {
-            coordStatusText = snap.coord_status
+            rawCoordStatus = snap.coord_status
+            coordStatusText = L10n.translateCoreMessage(snap.coord_status)
         }
         var byID: [String: TrustedPeerModel] = [:]
         for p in snap.trusted_peers {
@@ -930,8 +952,26 @@ final class AppState: ObservableObject {
         refreshIdentitySnapshot(syncWanFields: true)
         probeAllSavedDevicesNow()
         statusLog = isHostRunning
-            ? "[网络] 已保存跨网配置（重启被控服务后将向新服务器注册本机设备码）"
-            : "[网络] 已保存跨网打洞与中继配置"
+            ? L10n.t("log.wan_saved_restart")
+            : L10n.t("log.wan_saved")
+    }
+
+    func refreshLocalizedState() {
+        if isHostRunning && !rawCoordStatus.isEmpty {
+            coordStatusText = L10n.translateCoreMessage(rawCoordStatus)
+        } else if !isHostRunning {
+            coordStatusText = L10n.t("host.not_listening")
+        }
+        if let tier = lastHostLinkTier {
+            hostLinkBadge = lastHostLinkRTT > 0 ? "\(tier.label) · \(lastHostLinkRTT)ms" : tier.label
+        }
+        if statusLog == "就绪" || statusLog == "就緒" || statusLog == "Ready" {
+            statusLog = L10n.t("status.ready")
+        }
+        for sess in sessions.values {
+            sess.refreshLocalizedStrings()
+        }
+        objectWillChange.send()
     }
 
     func copyMyDeviceCode() {
@@ -939,29 +979,29 @@ final class AppState: ObservableObject {
         pb.clearContents()
         pb.setString(myFormattedDeviceCode, forType: .string)
         clipboardSync.ignoreCurrentPasteboardChange()
-        statusLog = "已复制本机设备代码: \(myFormattedDeviceCode)"
+        statusLog = L10n.f("log.copied_code", myFormattedDeviceCode)
     }
 
     func copyInvitationBundle() {
-        let invite = "【OpenUU 远程协助】\n设备代码：\(myFormattedDeviceCode)\n访问密码：\(hostPIN)"
+        let invite = L10n.f("invite.template", myFormattedDeviceCode, hostPIN)
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(invite, forType: .string)
         clipboardSync.ignoreCurrentPasteboardChange()
-        statusLog = "已复制本机设备代码与访问密码，可直接发送给伙伴"
+        statusLog = L10n.t("log.copied_invite")
     }
 
     func copyMyHostTicket() {
         refreshIdentitySnapshot()
         guard !myHostTicket.isEmpty else {
-            statusLog = "请先开启「允许控制本机」并等待 2 秒生成跨网连接串"
+            statusLog = L10n.t("log.ticket_need_host")
             return
         }
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(myHostTicket, forType: .string)
         clipboardSync.ignoreCurrentPasteboardChange()
-        statusLog = "已复制 openuu:// 免寻址跨网连接串"
+        statusLog = L10n.t("log.copied_ticket")
     }
 
     func regenerateHostPIN(strong: Bool = false) {
@@ -1008,7 +1048,7 @@ final class AppState: ObservableObject {
     func cancelAntiFraudWarning() {
         antiFraudConfirmedForCurrentAttempt = false
         showingAntiFraudSheet = false
-        statusLog = "[被控端] 已取消开启本机被控"
+        statusLog = L10n.t("log.host_cancelled")
     }
 
     private func continueStartHostAfterWarning() {
@@ -1023,7 +1063,7 @@ final class AppState: ObservableObject {
         permissionCheckFeedback = ""
         pendingStartHostAfterPermission = true
         showingPermissionGuideSheet = true
-        statusLog = "[被控端] \(missingHostPermissionSummary)，请先在系统设置中开启权限"
+        statusLog = L10n.f("log.host_need_perms", missingHostPermissionSummary)
 
         // If Screen Recording was just granted in-session and SCShareableContent already works, re-verify asynchronously.
         if !hasEffectiveScreenRecordingPermission {
@@ -1088,7 +1128,7 @@ final class AppState: ObservableObject {
                 if suppressAntiFraudWarning || antiFraudConfirmedForCurrentAttempt {
                     antiFraudConfirmedForCurrentAttempt = false
                     startHost()
-                    statusLog = "[被控端] 权限已就绪，已自动开启本机被控服务"
+                    statusLog = L10n.t("log.host_auto_started")
                 } else {
                     try? await Task.sleep(for: .milliseconds(250))
                     showingAntiFraudSheet = true
@@ -1103,11 +1143,11 @@ final class AppState: ObservableObject {
 
         switch (hasEffectiveScreenRecordingPermission, hasAccessibilityPermission) {
         case (false, false):
-            permissionCheckFeedback = "尚未检测到「屏幕录制」与「辅助功能」权限，请点击上方按钮前往系统设置勾选 OpenUU。"
+            permissionCheckFeedback = L10n.t("perm.feedback_both")
         case (false, true):
-            permissionCheckFeedback = "尚未检测到「屏幕录制」权限。若你已在系统设置中勾选 OpenUU，点击下方「重启应用生效」即可完成开启。"
+            permissionCheckFeedback = L10n.t("perm.feedback_screen")
         case (true, false):
-            permissionCheckFeedback = "尚未检测到「辅助功能」权限，请在「系统设置 ➔ 隐私与安全性 ➔ 辅助功能」中打开 OpenUU 开关。"
+            permissionCheckFeedback = L10n.t("perm.feedback_ax")
         case (true, true):
             permissionCheckFeedback = ""
         }
@@ -1171,7 +1211,7 @@ final class AppState: ObservableObject {
         refreshPermission()
         let preferred = hostPIN.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let result = hostBridge.startHost(port: hostPort, preferredPIN: preferred.isEmpty ? nil : preferred) else {
-            statusLog = "启动本机被控服务失败"
+            statusLog = L10n.t("log.host_start_failed")
             return
         }
         hostPort = result.boundPort
@@ -1192,8 +1232,11 @@ final class AppState: ObservableObject {
         inputInjector.setVirtualDisplayID(0)
         virtualDisplayManager.destroyVirtualDisplay()
         isHostRunning = false
-        coordStatusText = "未开启被控监听"
-        statusLog = "[被控端] 已停止本机被控监听"
+        rawCoordStatus = ""
+        lastHostLinkTier = nil
+        lastHostLinkRTT = 0
+        coordStatusText = L10n.t("host.not_listening")
+        statusLog = L10n.t("log.host_stopped")
     }
 
     func stopAllHostStreams() async {
@@ -1202,7 +1245,7 @@ final class AppState: ObservableObject {
         hostBridge.sendWindowTopology([])
         inputInjector.setVirtualDisplayID(0)
         virtualDisplayManager.destroyVirtualDisplay()
-        statusLog = "[被控端] 已停止所有正在共享的画面"
+        statusLog = L10n.t("log.host_streams_stopped")
     }
 
     func handleMainPanelAppear() {
@@ -1245,7 +1288,7 @@ final class AppState: ObservableObject {
             s.bridge.removeTrustedPeer(deviceID: peer.device_id)
         }
         refreshIdentitySnapshot()
-        statusLog = "已撤销信任授权: \(peer.device_name)"
+        statusLog = L10n.f("log.revoked_trust", peer.device_name)
     }
 
     // MARK: - Permissions, Display & Diagnostics
@@ -1279,8 +1322,8 @@ final class AppState: ObservableObject {
         if useVirtual {
             let ok = virtualDisplayManager.ensureVirtualDisplay()
             statusLog = ok
-                ? "[被控端] 已启用虚拟副屏隔离模式"
-                : "[被控端] 当前系统不支持 CGVirtualDisplay，已自动回退主屏模式"
+                ? L10n.t("log.virtual_display_on")
+                : L10n.t("log.virtual_display_fallback")
             if !ok {
                 captureManager.useVirtualDisplayMode = false
                 inputInjector.setVirtualDisplayID(0)
@@ -1298,7 +1341,7 @@ final class AppState: ObservableObject {
         } else {
             inputInjector.setVirtualDisplayID(0)
             virtualDisplayManager.destroyVirtualDisplay()
-            statusLog = "[被控端] 已切换为主屏模式，窗口已归位"
+            statusLog = L10n.t("log.main_display_restored")
             Task { @MainActor [weak self] in
                 await self?.captureManager.syncNow()
             }
@@ -1309,7 +1352,7 @@ final class AppState: ObservableObject {
         captureManager.isRelocationPaused = true
         inputInjector.setVirtualDisplayID(0)
         virtualDisplayManager.destroyVirtualDisplay()
-        statusLog = "[被控端] 已销毁虚拟副屏并将所有共享窗口移回主屏"
+        statusLog = L10n.t("log.virtual_display_destroyed")
     }
 
     private func enqueueClipboardFile(_ fileURL: URL) {
@@ -1339,7 +1382,7 @@ final class AppState: ObservableObject {
             pb.writeObjects(urls as [NSURL])
             self.clipboardSync.ignoreCurrentPasteboardChange(forFiles: urls)
             self.inputInjector.pasteDroppedFiles(windowID: CGWindowID(windowID), fileURLs: urls)
-            self.statusLog = "[被控端] 已接收并粘贴 \(urls.count) 个拖入文件"
+            self.statusLog = L10n.f("log.host_pasted_dropped", urls.count)
         }
     }
 
@@ -1393,12 +1436,12 @@ final class AppState: ObservableObject {
                 if lWeChat != rWeChat { return lWeChat }
                 return lhs.name < rhs.name
             }
-            let desktopIcon = NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: "整台电脑桌面")
+            let desktopIcon = NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: L10n.t("device.full_desktop_a11y"))
             let desktopB64 = IconCompositor.encodeIconToBase64PNG(desktopIcon, size: 128)
             let hostName = Host.current().localizedName ?? "Mac"
             let desktopEntry = RemoteAppSummary(
                 bundle_id: MultiWindowCaptureManager.fullDesktopBundleID,
-                name: "整台电脑桌面 (\(hostName))",
+                name: L10n.f("device.full_desktop_name", hostName),
                 pid: 0,
                 window_count: 1,
                 icon_png_b64: desktopB64
@@ -1407,7 +1450,7 @@ final class AppState: ObservableObject {
             notificationMonitor.updateWatchedApps(apps.filter { $0.bundle_id != MultiWindowCaptureManager.fullDesktopBundleID }.map { ($0.bundle_id, $0.name) })
             hostBridge.sendAppList(apps)
         } catch {
-            statusLog = "[被控端] 获取应用列表失败（请检查屏幕录制权限）: \(error.localizedDescription)"
+            statusLog = L10n.f("log.host_list_apps_failed", error.localizedDescription)
         }
     }
 
@@ -1431,7 +1474,7 @@ final class AppState: ObservableObject {
         pb.clearContents()
         pb.setString(report, forType: .string)
         clipboardSync.ignoreCurrentPasteboardChange()
-        statusLog = "[日志] 已复制诊断日志到剪贴板"
+        statusLog = L10n.t("log.copied_diag")
     }
 
     func revealLogFileInFinder() {
@@ -1446,7 +1489,7 @@ final class AppState: ObservableObject {
     func clearDiagnosticLogs() {
         OpenUULogger.shared.clear()
         logEntries.removeAll()
-        statusLog = "[日志] 已清空诊断日志"
+        statusLog = L10n.t("log.cleared_diag")
     }
 }
 
@@ -1590,6 +1633,7 @@ final class OpenUUAppDelegate: NSObject, NSApplicationDelegate {
 struct OpenUUApp: App {
     @NSApplicationDelegateAdaptor(OpenUUAppDelegate.self) var appDelegate
     @StateObject private var state = AppState()
+    @ObservedObject private var lang = AppLanguageManager.shared
     @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
@@ -1604,7 +1648,7 @@ struct OpenUUApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             CommandGroup(after: .windowArrangement) {
-                Button("打开 OpenUU 主面板") {
+                Button(L10n.t("menu.open_main_panel")) {
                     MainPanelCoordinator.shared.openMainScene = { [openWindow] in
                         openWindow(id: MainPanelCoordinator.mainPanelSceneID)
                     }

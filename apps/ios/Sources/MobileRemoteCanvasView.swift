@@ -771,7 +771,7 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
         dispatchMouse(nx: target.x, ny: target.y, type: 0, button: 1, clickCount: 0)
         dispatchMouse(nx: target.x, ny: target.y, type: 1, button: 1, clickCount: 1)
         dispatchMouse(nx: target.x, ny: target.y, type: 2, button: 1, clickCount: 1)
-        showBadge("右键", autoClearAfter: 0.55)
+        showBadge(L10n.t("badge.right_click"), autoClearAfter: 0.55)
     }
 
     // MARK: - Gesture Handlers
@@ -819,7 +819,7 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
             longPressStartLocation = gesture.location(in: self)
             longPressLastLocation = longPressStartLocation
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-            showBadge("拖拽中 / 抬起右键")
+            showBadge(L10n.t("badge.drag_or_right"))
 
         case .changed:
             guard !suppressLongPressRightClick else { return }
@@ -827,7 +827,7 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
             if !isLongPressDragging {
                 guard hypot(currentLoc.x - longPressStartLocation.x, currentLoc.y - longPressStartLocation.y) > 6.0 else { return }
                 isLongPressDragging = true
-                showBadge("左键拖拽中")
+                showBadge(L10n.t("badge.left_dragging"))
                 let startTarget: CGPoint = (touchMode == .trackpad) ? cursorPos : normalizedPoint(atSelfPoint: longPressStartLocation)
                 dispatchMouse(nx: startTarget.x, ny: startTarget.y, type: 0, button: 0, clickCount: 0)
                 dispatchMouse(nx: startTarget.x, ny: startTarget.y, type: 1, button: 0, clickCount: 1)
@@ -879,7 +879,7 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
                 isDoubleTapHoldDragging = true
                 lastSingleTapEndedAt = 0
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                showBadge("双击拖拽中")
+                showBadge(L10n.t("badge.dbl_dragging"))
                 let target: CGPoint = (touchMode == .trackpad) ? cursorPos : normalizedPoint(from: gesture)
                 dispatchMouse(nx: target.x, ny: target.y, type: 0, button: 0, clickCount: 0)
                 dispatchMouse(nx: target.x, ny: target.y, type: 1, button: 0, clickCount: 1)

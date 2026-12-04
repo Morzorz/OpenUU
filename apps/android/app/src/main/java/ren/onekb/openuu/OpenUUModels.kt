@@ -167,14 +167,18 @@ object MacKeyCodes {
     }
 }
 
-enum class TouchMode(val label: String) {
-    DIRECT_TOUCH("直触"),
-    TRACKPAD("触控板")
+enum class TouchMode(private val labelKey: String) {
+    DIRECT_TOUCH("mode.direct_touch"),
+    TRACKPAD("mode.trackpad");
+
+    val label: String get() = L10n.t(labelKey)
 }
 
-enum class VideoFitMode(val label: String) {
-    FIT("适应"),
-    FILL("铺满")
+enum class VideoFitMode(private val labelKey: String) {
+    FIT("fit.short"),
+    FILL("fill.short");
+
+    val label: String get() = L10n.t(labelKey)
 }
 
 data class ResolvedStreamQuality(
@@ -188,18 +192,21 @@ data class ResolvedStreamQuality(
 enum class StreamQualityPreset(
     val prefValue: String,
     val modeCode: Int,
-    val shortLabel: String,
-    val detailLabel: String,
+    private val shortLabelKey: String,
+    private val detailLabelKey: String,
     val maxLongEdge: Int,
     val maxFps: Int,
     val maxBitrateKbps: Int,
     val preferHevc: Boolean
 ) {
-    AUTO("auto", 0, "自动", "智能降画质提速（随网络延迟自动调节）", 0, 0, 0, true),
-    HIGH("high", 1, "原画", "高清锐利（最高 2560P · 60帧）", 2560, 60, 8500, false),
-    BALANCED("balanced", 2, "均衡", "清晰均衡（1080P · 45帧）", 1920, 45, 3400, true),
-    SMOOTH("smooth", 3, "流畅", "降画质省流（720P · 30帧）", 1280, 30, 1500, true),
-    LOW("low", 4, "极速", "弱网超低码率（540P · 24帧）", 960, 24, 780, true);
+    AUTO("auto", 0, "quality.auto", "quality.auto.detail", 0, 0, 0, true),
+    HIGH("high", 1, "quality.high", "quality.high.detail", 2560, 60, 8500, false),
+    BALANCED("balanced", 2, "quality.balanced", "quality.balanced.detail", 1920, 45, 3400, true),
+    SMOOTH("smooth", 3, "quality.smooth", "quality.smooth.detail", 1280, 30, 1500, true),
+    LOW("low", 4, "quality.low", "quality.low.detail", 960, 24, 780, true);
+
+    val shortLabel: String get() = L10n.t(shortLabelKey)
+    val detailLabel: String get() = L10n.t(detailLabelKey)
 
     fun resolveForLink(linkMode: String, rttMs: Int): ResolvedStreamQuality {
         if (this != AUTO) {
@@ -244,7 +251,7 @@ enum class StreamQualityPreset(
 
 sealed class ConnectionPhase {
     data object Idle : ConnectionPhase()
-    data class Connecting(val detail: String = "正在连接...") : ConnectionPhase()
+    data class Connecting(val detail: String = L10n.t("vm.connecting_generic")) : ConnectionPhase()
     data class Connected(val hostName: String) : ConnectionPhase()
     data class Error(val reason: String) : ConnectionPhase()
 
@@ -434,8 +441,8 @@ data class WindowTopologyItem(
     val displayTitle: String
         get() = when {
             title.isNotBlank() -> title
-            windowId == OpenUUConstants.FULL_DESKTOP_WINDOW_ID -> "整屏桌面"
-            else -> "窗口 #$unsignedWindowId"
+            windowId == OpenUUConstants.FULL_DESKTOP_WINDOW_ID -> L10n.t("device.full_desktop")
+            else -> L10n.t("device.window_num", unsignedWindowId.toString())
         }
 
     companion object {
@@ -474,9 +481,10 @@ data class DeviceBookEntry(
             }
             if (clean.startsWith("openuu://")) {
                 return if (deviceCode.length == 9) {
-                    "${deviceCode.substring(0, 3)} ${deviceCode.substring(3, 6)} ${deviceCode.substring(6, 9)} (连接串)"
+                    val formatted = "${deviceCode.substring(0, 3)} ${deviceCode.substring(3, 6)} ${deviceCode.substring(6, 9)}"
+                    L10n.t("device.ticket_with_code", formatted)
                 } else {
-                    "openuu:// 跨网连接串"
+                    L10n.t("device.ticket_only")
                 }
             }
             return if (port == OpenUUConstants.DEFAULT_PORT || clean.contains(":")) clean else "$clean:$port"
@@ -498,7 +506,7 @@ data class DeviceBookEntry(
     companion object {
         fun fromJson(obj: JSONObject): DeviceBookEntry = DeviceBookEntry(
             id = obj.optString("id", java.util.UUID.randomUUID().toString()),
-            alias = obj.optString("alias", "远程 Mac"),
+            alias = obj.optString("alias", L10n.t("device.default_mac")),
             target = obj.optString("target", ""),
             port = obj.optInt("port", OpenUUConstants.DEFAULT_PORT),
             savedPin = obj.optString("savedPin", ""),
@@ -519,9 +527,9 @@ data class DeviceProbeResult(
 ) {
     val label: String
         get() = when (via) {
-            "lan" -> "局域网在线"
-            "wan" -> "跨网在线"
-            else -> "离线"
+            "lan" -> L10n.t("online.lan")
+            "wan" -> L10n.t("online.wan")
+            else -> L10n.t("online.offline")
         }
 
     companion object {
@@ -770,10 +778,10 @@ data class LocalHostUiState(
     val boundPort: Int = OpenUUConstants.DEFAULT_PORT,
     val pin: String = "",
     val hostTicket: String = "",
-    val coordStatus: String = "未开启被控",
+    val coordStatus: String = "",
     val connectedClientName: String = "",
     val linkBadge: String = "",
-    val qualityBadge: String = "自动",
+    val qualityBadge: String = "",
     val isStreamingScreen: Boolean = false,
     val openWindowCount: Int = 0,
     val encodedFrames: Long = 0L,

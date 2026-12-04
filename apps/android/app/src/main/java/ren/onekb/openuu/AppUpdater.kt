@@ -27,10 +27,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-enum class UpdateCheckPolicy(val code: String, val label: String) {
-    LAUNCH_AND_DAILY("launch_and_daily", "打开时与每天检查"),
-    DAILY_ONLY("daily", "每天检查一次"),
-    MANUAL_ONLY("manual", "仅手动检查");
+enum class UpdateCheckPolicy(val code: String, private val labelKey: String) {
+    LAUNCH_AND_DAILY("launch_and_daily", "upd.policy.launch_daily"),
+    DAILY_ONLY("daily", "upd.policy.daily"),
+    MANUAL_ONLY("manual", "upd.policy.manual");
+
+    val label: String get() = L10n.t(labelKey)
 
     companion object {
         fun fromCode(raw: String?): UpdateCheckPolicy =
@@ -88,7 +90,7 @@ class AppUpdater(
         private const val KEY_SKIPPED_VER = "skipped_ver"
 
         val currentVersion: String
-            get() = BuildConfig.VERSION_NAME.ifBlank { "0.7.13" }
+            get() = BuildConfig.VERSION_NAME.ifBlank { "0.7.14" }
 
         val displayVersion: String
             get() = if (currentVersion.startsWith("v")) currentVersion else "v$currentVersion"
@@ -122,8 +124,10 @@ class AppUpdater(
     private val _releaseInfo = MutableStateFlow<ReleaseUpdateInfo?>(null)
     val releaseInfo: StateFlow<ReleaseUpdateInfo?> = _releaseInfo.asStateFlow()
 
-    private val _statusSummary = MutableStateFlow("当前 $displayVersion")
+    private val _statusSummary = MutableStateFlow(L10n.t("upd.status.current", displayVersion))
     val statusSummary: StateFlow<String> = _statusSummary.asStateFlow()
+
+    private var lastErrorMessage: String? = null
 
     private val _showUpdateDialog = MutableStateFlow(false)
     val showUpdateDialog: StateFlow<Boolean> = _showUpdateDialog.asStateFlow()
@@ -152,7 +156,7 @@ class AppUpdater(
         if (ver.isNotBlank()) {
             prefs.edit().putString(KEY_SKIPPED_VER, ver).apply()
             _showUpdateDialog.value = false
-            onLog("[更新] 已忽略版本 v$ver")
+            onLog(L10n.t("upd.log.skipped", ver))
         }
     }
 
@@ -186,21 +190,44 @@ class AppUpdater(
         return (nowSec - last) >= 24L * 3600L
     }
 
+    fun refreshLocalizedStatus() {
+        if (_isChecking.value) {
+            _statusSummary.value = L10n.t("upd.status.checking")
+            return
+        }
+        val info = _releaseInfo.value
+        if (info != null) {
+            _statusSummary.value = if (info.hasUpdate) {
+                L10n.t("upd.status.found", info.tagName)
+            } else {
+                L10n.t("upd.status.latest", displayVersion)
+            }
+            return
+        }
+        val err = lastErrorMessage
+        if (!err.isNullOrBlank()) {
+            _statusSummary.value = L10n.t("upd.status.failed", err)
+            return
+        }
+        refreshLastCheckLabel()
+    }
+
     private fun refreshLastCheckLabel() {
         val last = prefs.getLong(KEY_LAST_CHECK, 0L)
         if (last <= 0L) {
-            _statusSummary.value = "当前 $displayVersion"
+            _statusSummary.value = L10n.t("upd.status.current", displayVersion)
             return
         }
         val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
-        _statusSummary.value = "上次检查 ${fmt.format(Date(last * 1000L))}"
+        _statusSummary.value = L10n.t("upd.status.last_checked", fmt.format(Date(last * 1000L)))
     }
 
     fun checkForUpdates(manual: Boolean) {
         if (_isChecking.value) return
         _isChecking.value = true
+        lastErrorMessage = null
         if (manual) {
-            _statusSummary.value = "正在检查..."
+            _statusSummary.value = L10n.t("upd.status.checking")
             if (_installState.value is ApkInstallState.Failed) {
                 _installState.value = ApkInstallState.Idle
             }
@@ -214,7 +241,7 @@ class AppUpdater(
                     add(GITHUB_LATEST_API)
                 }
 
-                var lastErr = "无法连接更新服务"
+                var lastErr = L10n.t("upd.err.unreachable")
                 var resolved: ReleaseUpdateInfo? = null
 
                 for (u in urls) {
@@ -226,7 +253,7 @@ class AppUpdater(
                             break
                         }
                     } catch (e: Throwable) {
-                        lastErr = e.message ?: "网络请求异常"
+                        lastErr = e.message ?: L10n.t("upd.err.network")
                     }
                 }
 
@@ -236,21 +263,22 @@ class AppUpdater(
                     _releaseInfo.value = resolved
 
                     if (resolved.hasUpdate) {
-                        _statusSummary.value = "发现新版本 ${resolved.tagName}"
-                        onLog("[更新] 发现新版本 ${resolved.tagName}")
+                        _statusSummary.value = L10n.t("upd.status.found", resolved.tagName)
+                        onLog(L10n.t("upd.log.found", resolved.tagName))
                         val skipped = prefs.getString(KEY_SKIPPED_VER, "").orEmpty()
                         if (manual || skipped != resolved.latestVersion) {
                             _showUpdateDialog.value = true
                         }
                     } else {
-                        _statusSummary.value = "已是最新 ($displayVersion)"
+                        _statusSummary.value = L10n.t("upd.status.latest", displayVersion)
                         if (manual) {
                             _showUpdateDialog.value = true
                         }
                     }
                 } else if (manual) {
-                    _statusSummary.value = "检查失败：$lastErr"
-                    onLog("[更新] 检查更新失败: $lastErr")
+                    lastErrorMessage = lastErr
+                    _statusSummary.value = L10n.t("upd.status.failed", lastErr)
+                    onLog(L10n.t("upd.log.failed", lastErr))
                 }
             } finally {
                 _isChecking.value = false
@@ -387,7 +415,7 @@ class AppUpdater(
                     }
                     try {
                         val code = conn.responseCode
-                        if (code !in 200..299) throw IllegalStateException("下载返回 HTTP $code")
+                        if (code !in 200..299) throw IllegalStateException(L10n.t("upd.err.dl_http", code))
                         val total = conn.contentLengthLong.takeIf { it > 0L } ?: info.assetSizeBytes
                         val digest = MessageDigest.getInstance("SHA-256")
                         var downloaded = 0L
@@ -416,7 +444,7 @@ class AppUpdater(
                             val actualHex = digest.digest().joinToString("") { "%02x".format(it) }
                             if (!actualHex.equals(info.assetSha256, ignoreCase = true)) {
                                 target.delete()
-                                throw IllegalStateException("安装包 SHA-256 校验不一致")
+                                throw IllegalStateException(L10n.t("upd.err.sha"))
                             }
                         }
                         target
@@ -425,14 +453,14 @@ class AppUpdater(
                     }
                 }
 
-                _installState.value = ApkInstallState.ReadyToInstall(apkFile, "安装包已就绪，正在调起系统安装...")
+                _installState.value = ApkInstallState.ReadyToInstall(apkFile, L10n.t("upd.ready_installing"))
                 launchSystemApkInstaller(context, apkFile)
             } catch (_: CancellationException) {
                 _installState.value = ApkInstallState.Idle
             } catch (e: Throwable) {
-                val msg = e.message ?: "下载失败"
-                _installState.value = ApkInstallState.Failed("下载异常：$msg（可点击「浏览器下载」手动安装）")
-                onLog("[更新] APK 下载失败: $msg")
+                val msg = e.message ?: L10n.t("upd.err.dl_failed")
+                _installState.value = ApkInstallState.Failed(L10n.t("upd.err.dl_banner", msg))
+                onLog(L10n.t("upd.log.apk_failed", msg))
             }
         }
     }
@@ -441,7 +469,7 @@ class AppUpdater(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
             _installState.value = ApkInstallState.ReadyToInstall(
                 apkFile,
-                "安装包已下载完成！请先开启「允许安装未知应用」权限，返回后点击「立即安装」即可。"
+                L10n.t("upd.need_unknown_perm")
             )
             runCatching {
                 val permIntent = Intent(
@@ -468,7 +496,7 @@ class AppUpdater(
             }
             context.startActivity(installIntent)
         }.onFailure { e ->
-            _installState.value = ApkInstallState.Failed("调起安装器失败：${e.message}")
+            _installState.value = ApkInstallState.Failed(L10n.t("upd.err.installer", e.message ?: ""))
         }
     }
 }

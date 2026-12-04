@@ -203,7 +203,7 @@ final class MultiWindowCaptureManager {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             let mainID = CGMainDisplayID()
             guard let display = content.displays.first(where: { $0.displayID == mainID }) ?? content.displays.first else {
-                onStatus?("未找到可共享的主显示器")
+                onStatus?(L10n.t("log.host_no_main_display"))
                 return
             }
             if let existing = engines.removeValue(forKey: Self.fullDesktopWindowID) {
@@ -223,12 +223,12 @@ final class MultiWindowCaptureManager {
             publishTopology(from: lastAppWindows, force: true)
             try await engine.startDesktopCapture(display: display, windowID: Self.fullDesktopWindowID, fps: targetFPS)
             OpenUULogger.shared.info("CAPTURE", "started full_desktop display=\(display.displayID) res=\(display.width)x\(display.height) fps=\(targetFPS)")
-            onStatus?("开始传输整台电脑桌面 (\(display.width)×\(display.height))")
+            onStatus?(L10n.f("log.host_desktop_started", display.width, display.height))
         } catch {
             isSharingFullDesktop = false
             engines.removeValue(forKey: Self.fullDesktopWindowID)
             OpenUULogger.shared.error("CAPTURE", "startFullDesktopSharing failed error=\(error.localizedDescription)")
-            onStatus?("启动整屏桌面传输失败: \(error.localizedDescription)")
+            onStatus?(L10n.f("log.host_desktop_failed", error.localizedDescription))
         }
     }
 
@@ -340,7 +340,7 @@ final class MultiWindowCaptureManager {
                 await engine.stopCapture()
             }
             publishTopology(from: lastAppWindows, force: true)
-            onStatus?("已停止整台电脑桌面传输")
+            onStatus?(L10n.t("log.host_desktop_stopped"))
             return
         }
         let pidMapSnapshot = resolveSharedPIDToBundleMap()
@@ -1399,7 +1399,7 @@ final class MultiWindowCaptureManager {
                 startedAny = true
                 let appName = win.owningApplication?.applicationName ?? "App"
                 OpenUULogger.shared.info("CAPTURE", "started win=\(win.windowID) app=\(appName) layer=\(win.windowLayer) normal=\(isNormal) frame=\(Int(win.frame.origin.x)),\(Int(win.frame.origin.y)) \(Int(win.frame.width))x\(Int(win.frame.height))")
-                onStatus?("开始传输窗口: \(appName) - \(win.title ?? appName)")
+                onStatus?(L10n.f("log.host_window_started", appName, win.title ?? appName))
             } catch {
                 OpenUULogger.shared.warn("CAPTURE", "startEngine failed win=\(win.windowID) error=\(error.localizedDescription)")
             }
@@ -1478,7 +1478,7 @@ final class MultiWindowCaptureManager {
                     rel_y: 0,
                     width: Float(fullDesktopSize.width),
                     height: Float(fullDesktopSize.height),
-                    title: "远程桌面 - \(hostName)",
+                    title: L10n.f("device.remote_desktop_title", hostName),
                     icon_png_b64: nil
                 )
             )
@@ -1608,7 +1608,7 @@ final class MultiWindowCaptureManager {
            !isGenericHelperTitle(locName) {
             return locName
         }
-        return !scTitle.isEmpty ? scTitle : (appName.isEmpty ? "远程窗口" : appName)
+        return !scTitle.isEmpty ? scTitle : (appName.isEmpty ? L10n.t("device.remote_window") : appName)
     }
 
     private func currentNormalWindowZOrder() -> [UInt32: Int] {

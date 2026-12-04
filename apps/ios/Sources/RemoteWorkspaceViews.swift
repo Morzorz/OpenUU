@@ -35,7 +35,7 @@ struct RemoteWorkspaceContainer: View {
         if !viewModel.linkBadge.isEmpty {
             return viewModel.linkBadge.components(separatedBy: " ").first ?? viewModel.linkBadge
         }
-        return "在线"
+        return L10n.t("home.online_short")
     }
 
     private var videoAspectRatio: CGFloat {
@@ -348,26 +348,26 @@ struct RemoteWorkspaceContainer: View {
             .presentationDragIndicator(.visible)
         }
         .confirmationDialog(
-            "关闭「\(viewModel.normalWindows.first?.displayTitle ?? "当前窗口")」",
+            L10n.f("ws.close_dialog_title", viewModel.normalWindows.first?.displayTitle ?? L10n.t("ws.current_window")),
             isPresented: $showLastWindowDialog,
             titleVisibility: .visible
         ) {
-            Button("在 Mac 上关闭该窗口 (⌘W)") {
+            Button(L10n.t("ws.close_on_mac")) {
                 let targetID = viewModel.normalWindows.first?.window_id ?? viewModel.selectedWindowID
                 if targetID != 0 {
                     viewModel.closeRemoteWindowTab(targetID)
                 }
             }
-            Button("切换其他远程应用") {
+            Button(L10n.t("ws.switch_other_app")) {
                 viewModel.showAppLauncher = true
                 viewModel.refreshRemoteApps()
             }
-            Button("断开与 \(hostName) 的远控连接", role: .destructive) {
+            Button(L10n.f("ws.disconnect_host", hostName), role: .destructive) {
                 viewModel.disconnect()
             }
-            Button("取消", role: .cancel) {}
+            Button(L10n.t("btn.cancel"), role: .cancel) {}
         } message: {
-            Text("这是当前会话中最后一个打开的窗口，请选择操作。")
+            Text(L10n.t("ws.last_window_msg"))
         }
         .fileImporter(
             isPresented: $showFileImporter,
@@ -496,7 +496,7 @@ struct RemoteWorkspaceContainer: View {
                     Circle()
                         .fill(OpenUUTheme.liveDot)
                         .frame(width: 6, height: 6)
-                    Text("\(viewModel.normalWindows.count) 窗")
+                    Text(L10n.f("ws.win_count", viewModel.normalWindows.count))
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(OpenUUTheme.textPrimary)
                 }
@@ -514,7 +514,7 @@ struct RemoteWorkspaceContainer: View {
             Button {
                 showSessionSheet = true
             } label: {
-                Text("菜单")
+                Text(L10n.t("ws.menu"))
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(OpenUUTheme.textSecondary)
                     .padding(.leading, 8)
@@ -593,7 +593,7 @@ private struct WindowTabStrip: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("返回上一步")
+                .accessibilityLabel(L10n.t("a11y.step_back"))
 
                 // Left [应用] pill
                 if selectedWindowID != 0 {
@@ -601,7 +601,7 @@ private struct WindowTabStrip: View {
                         HStack(spacing: 4) {
                             Image(systemName: "square.grid.2x2")
                                 .font(.system(size: 11.5, weight: .semibold))
-                            Text("应用")
+                            Text(L10n.t("ws.apps"))
                                 .font(.system(size: 11.5, weight: .medium))
                         }
                         .foregroundStyle(showAppLauncher ? OpenUUTheme.background : OpenUUTheme.textPrimary)
@@ -646,7 +646,7 @@ private struct WindowTabStrip: View {
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityLabel("关闭窗口")
+                                .accessibilityLabel(L10n.t("a11y.close_window"))
                             }
                             .padding(.leading, 8)
                             .padding(.trailing, 4)
@@ -701,7 +701,7 @@ private struct WindowTabStrip: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("键盘")
+                .accessibilityLabel(L10n.t("a11y.keyboard"))
 
                 Button(action: onOpenSessionMenu) {
                     HStack(spacing: 4) {
@@ -725,7 +725,7 @@ private struct WindowTabStrip: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("会话控制菜单")
+                .accessibilityLabel(L10n.t("a11y.session_menu"))
 
                 if showCollapseButton {
                     Button(action: onCollapse) {
@@ -735,7 +735,7 @@ private struct WindowTabStrip: View {
                             .frame(width: 24, height: 26)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("收起顶部栏")
+                    .accessibilityLabel(L10n.t("a11y.collapse_bar"))
                 }
             }
             .padding(.horizontal, 6)
@@ -758,11 +758,11 @@ private struct RemoteAppSwitcherSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("切换远程应用")
+                Text(L10n.t("ws.switcher_title"))
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(OpenUUTheme.textPrimary)
                 Spacer()
-                Button("完成") {
+                Button(L10n.t("btn.done")) {
                     dismiss()
                 }
                 .font(.system(size: 13.5, weight: .medium))
@@ -799,7 +799,7 @@ private struct RemoteAppLauncherView: View {
                         Image(systemName: "magnifyingglass")
                             .font(.system(size: 13))
                             .foregroundStyle(OpenUUTheme.textSecondary)
-                        TextField("搜索远程 Mac 应用...", text: $searchText)
+                        TextField(L10n.t("ws.search_apps"), text: $searchText)
                             .font(.system(size: 14))
                             .foregroundStyle(OpenUUTheme.textPrimary)
                             .textInputAutocapitalization(.never)
@@ -851,10 +851,10 @@ private struct RemoteAppLauncherView: View {
                             .background(OpenUUTheme.keycap, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("整台桌面")
+                            Text(L10n.t("ws.full_desktop_title"))
                                 .font(.system(size: 14.5, weight: .semibold))
                                 .foregroundStyle(OpenUUTheme.textPrimary)
-                            Text("镜像完整 macOS 主显示器画面")
+                            Text(L10n.t("ws.full_desktop_sub"))
                                 .font(.system(size: 12))
                                 .foregroundStyle(OpenUUTheme.textSecondary)
                         }
@@ -874,7 +874,7 @@ private struct RemoteAppLauncherView: View {
                 .buttonStyle(.plain)
 
                 if filteredApps.isEmpty {
-                    Text(viewModel.remoteApps.isEmpty ? "正在获取 Mac 运行中的应用..." : "无匹配应用")
+                    Text(viewModel.remoteApps.isEmpty ? L10n.t("ws.loading_apps") : L10n.t("ws.no_matching_apps"))
                         .font(.system(size: 13))
                         .foregroundStyle(OpenUUTheme.textSecondary)
                         .padding(.vertical, 28)
@@ -976,7 +976,7 @@ private struct SessionControlSheet: View {
                 // Stream Quality Selector (Auto / High / Balanced / Smooth / Low)
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Text("画质与传输效率")
+                        Text(L10n.t("ws.quality_header"))
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(OpenUUTheme.textPrimary)
                         Spacer()
@@ -997,7 +997,7 @@ private struct SessionControlSheet: View {
                         }
                     }
 
-                    Picker("画质档位", selection: $viewModel.streamQualityPreset) {
+                    Picker(L10n.t("ws.quality_picker"), selection: $viewModel.streamQualityPreset) {
                         ForEach(StreamQualityPreset.allCases) { preset in
                             Text(preset.shortLabel).tag(preset)
                         }
@@ -1018,15 +1018,15 @@ private struct SessionControlSheet: View {
 
                 // Segmented Pickers: Touch Mode & Video Fit Mode
                 VStack(spacing: 10) {
-                    Picker("操控模式", selection: $viewModel.touchMode) {
-                        Text("直触").tag(TouchControlMode.directTouch)
-                        Text("触控板").tag(TouchControlMode.trackpad)
+                    Picker(L10n.t("ws.touch_picker"), selection: $viewModel.touchMode) {
+                        Text(TouchControlMode.directTouch.label).tag(TouchControlMode.directTouch)
+                        Text(TouchControlMode.trackpad.label).tag(TouchControlMode.trackpad)
                     }
                     .pickerStyle(.segmented)
 
-                    Picker("画面比例", selection: $viewModel.videoFitMode) {
-                        Text("适应屏幕").tag(VideoFitMode.fit)
-                        Text("铺满全屏").tag(VideoFitMode.fill)
+                    Picker(L10n.t("ws.fit_picker"), selection: $viewModel.videoFitMode) {
+                        Text(VideoFitMode.fit.fullLabel).tag(VideoFitMode.fit)
+                        Text(VideoFitMode.fill.fullLabel).tag(VideoFitMode.fill)
                     }
                     .pickerStyle(.segmented)
                     .onChange(of: viewModel.videoFitMode) { _, mode in
@@ -1036,7 +1036,7 @@ private struct SessionControlSheet: View {
 
                 // Zoom Stepper Row
                 HStack {
-                    Text("画面缩放")
+                    Text(L10n.t("ws.zoom_label"))
                         .font(.system(size: 13.5))
                         .foregroundStyle(OpenUUTheme.textPrimary)
                     Spacer()
@@ -1084,18 +1084,18 @@ private struct SessionControlSheet: View {
 
                 // Toggles Card
                 VStack(spacing: 0) {
-                    sheetToggleRow("接收远程电脑声音", isOn: $viewModel.remoteAudioEnabled)
+                    sheetToggleRow(L10n.t("ws.toggle_audio"), isOn: $viewModel.remoteAudioEnabled)
                     sheetDivider
-                    sheetToggleRow("远控时被控 Mac 静音", isOn: $viewModel.muteHostAudio)
+                    sheetToggleRow(L10n.t("ws.toggle_mute_host"), isOn: $viewModel.muteHostAudio)
                         .disabled(!viewModel.remoteAudioEnabled)
                     sheetDivider
-                    sheetToggleRow("固定顶部窗口栏", isOn: $viewModel.pinLandscapeTabBar)
+                    sheetToggleRow(L10n.t("ws.toggle_pin_bar"), isOn: $viewModel.pinLandscapeTabBar)
                     if !isLandscape && viewModel.selectedWindowID != 0 {
                         sheetDivider
-                        sheetToggleRow("沉浸全屏模式", isOn: $viewModel.manualFullscreen)
+                        sheetToggleRow(L10n.t("ws.toggle_fullscreen"), isOn: $viewModel.manualFullscreen)
                     }
                     sheetDivider
-                    sheetToggleRow("帧率诊断 HUD", isOn: $viewModel.showDebugHUD)
+                    sheetToggleRow(L10n.t("ws.toggle_hud"), isOn: $viewModel.showDebugHUD)
                 }
                 .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(
@@ -1105,30 +1105,30 @@ private struct SessionControlSheet: View {
 
                 // Actions Card
                 VStack(spacing: 0) {
-                    sheetActionRow(icon: "arrow.up.doc", title: "发送文件", action: onPickFile)
+                    sheetActionRow(icon: "arrow.up.doc", title: L10n.t("ws.action_send_file"), action: onPickFile)
                     sheetDivider
-                    sheetActionRow(icon: "doc.on.clipboard", title: "同步剪贴板") {
+                    sheetActionRow(icon: "doc.on.clipboard", title: L10n.t("ws.action_sync_clip")) {
                         viewModel.pushLocalClipboardToHost(silent: false)
                         dismiss()
                     }
                     if viewModel.selectedWindowID != 0 {
                         sheetDivider
-                        sheetActionRow(icon: "arrow.up.left.and.arrow.down.right", title: "调整远程窗口适应屏幕") {
+                        sheetActionRow(icon: "arrow.up.left.and.arrow.down.right", title: L10n.t("ws.action_resize_win")) {
                             let w = Float(min(max(viewportSize.width, 480), 1920))
                             let h = Float(min(max(viewportSize.height, 360), 1440))
                             viewModel.resizeActiveWindow(width: w, height: h)
                             dismiss()
                         }
                         sheetDivider
-                        sheetActionRow(icon: "arrow.clockwise", title: "刷新视频关键帧") {
+                        sheetActionRow(icon: "arrow.clockwise", title: L10n.t("ws.action_keyframe")) {
                             viewModel.requestKeyframeNow()
                             dismiss()
                         }
                     }
                     sheetDivider
-                    sheetActionRow(icon: "questionmark.circle", title: "手势操作说明", action: onOpenGestureGuide)
+                    sheetActionRow(icon: "questionmark.circle", title: L10n.t("ws.action_gestures"), action: onOpenGestureGuide)
                     sheetDivider
-                    sheetActionRow(icon: "chevron.left", title: "返回主机列表") {
+                    sheetActionRow(icon: "chevron.left", title: L10n.t("ws.action_back_hosts")) {
                         dismiss()
                         viewModel.selectedTab = .connect
                     }
@@ -1147,7 +1147,7 @@ private struct SessionControlSheet: View {
                     HStack(spacing: 7) {
                         Image(systemName: "power")
                             .font(.system(size: 13.5, weight: .semibold))
-                        Text("断开远控连接")
+                        Text(L10n.t("ws.action_disconnect"))
                             .font(.system(size: 14, weight: .semibold))
                     }
                     .foregroundStyle(OpenUUTheme.destructive)
@@ -1454,39 +1454,48 @@ private final class DirectRemoteIMETextField: UITextField, UITextFieldDelegate {
 }
 
 private enum IOSSimKeyPage: String, CaseIterable, Identifiable {
-    case main = "常用按键"
-    case combos = "组合键"
-    case fkeys = "F1-F12"
+    case main
+    case combos
+    case fkeys
 
     var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .main: return L10n.t("kbd.page_main")
+        case .combos: return L10n.t("kbd.page_combos")
+        case .fkeys: return "F1-F12"
+        }
+    }
 }
 
 private struct IOSSimComboDef: Identifiable {
     let keyHint: String
-    let subtitle: String
+    let subtitleKey: String
     let keyCode: UInt32
     let modifiers: UInt32
     var id: String { keyHint }
+    var subtitle: String { L10n.t(subtitleKey) }
 }
 
 private let IOSSimComboRows: [[IOSSimComboDef]] = [
     [
-        IOSSimComboDef(keyHint: "⌘A", subtitle: "全选", keyCode: MacKeyCodes.a, modifiers: MacModifiers.command),
-        IOSSimComboDef(keyHint: "⌘S", subtitle: "保存", keyCode: MacKeyCodes.s, modifiers: MacModifiers.command),
-        IOSSimComboDef(keyHint: "⌘F", subtitle: "查找", keyCode: MacKeyCodes.f, modifiers: MacModifiers.command),
-        IOSSimComboDef(keyHint: "⌘R", subtitle: "刷新", keyCode: MacKeyCodes.r, modifiers: MacModifiers.command),
+        IOSSimComboDef(keyHint: "⌘A", subtitleKey: "kbd.select_all", keyCode: MacKeyCodes.a, modifiers: MacModifiers.command),
+        IOSSimComboDef(keyHint: "⌘S", subtitleKey: "kbd.save", keyCode: MacKeyCodes.s, modifiers: MacModifiers.command),
+        IOSSimComboDef(keyHint: "⌘F", subtitleKey: "kbd.find", keyCode: MacKeyCodes.f, modifiers: MacModifiers.command),
+        IOSSimComboDef(keyHint: "⌘R", subtitleKey: "kbd.refresh", keyCode: MacKeyCodes.r, modifiers: MacModifiers.command),
     ],
     [
-        IOSSimComboDef(keyHint: "⌘T", subtitle: "新标签", keyCode: MacKeyCodes.t, modifiers: MacModifiers.command),
-        IOSSimComboDef(keyHint: "⌘W", subtitle: "关窗口", keyCode: MacKeyCodes.w, modifiers: MacModifiers.command),
-        IOSSimComboDef(keyHint: "⌘N", subtitle: "新建", keyCode: MacKeyCodes.n, modifiers: MacModifiers.command),
-        IOSSimComboDef(keyHint: "⌘Space", subtitle: "搜索", keyCode: MacKeyCodes.space, modifiers: MacModifiers.command),
+        IOSSimComboDef(keyHint: "⌘T", subtitleKey: "kbd.new_tab", keyCode: MacKeyCodes.t, modifiers: MacModifiers.command),
+        IOSSimComboDef(keyHint: "⌘W", subtitleKey: "kbd.close_win", keyCode: MacKeyCodes.w, modifiers: MacModifiers.command),
+        IOSSimComboDef(keyHint: "⌘N", subtitleKey: "kbd.new_doc", keyCode: MacKeyCodes.n, modifiers: MacModifiers.command),
+        IOSSimComboDef(keyHint: "⌘Space", subtitleKey: "kbd.search", keyCode: MacKeyCodes.space, modifiers: MacModifiers.command),
     ],
     [
-        IOSSimComboDef(keyHint: "⌘Tab", subtitle: "切应用", keyCode: MacKeyCodes.tab, modifiers: MacModifiers.command),
-        IOSSimComboDef(keyHint: "⌃←", subtitle: "左桌面", keyCode: MacKeyCodes.left, modifiers: MacModifiers.control),
-        IOSSimComboDef(keyHint: "⌃→", subtitle: "右桌面", keyCode: MacKeyCodes.right, modifiers: MacModifiers.control),
-        IOSSimComboDef(keyHint: "⌃↑", subtitle: "调度中心", keyCode: MacKeyCodes.up, modifiers: MacModifiers.control),
+        IOSSimComboDef(keyHint: "⌘Tab", subtitleKey: "kbd.switch_app", keyCode: MacKeyCodes.tab, modifiers: MacModifiers.command),
+        IOSSimComboDef(keyHint: "⌃←", subtitleKey: "kbd.left_space", keyCode: MacKeyCodes.left, modifiers: MacModifiers.control),
+        IOSSimComboDef(keyHint: "⌃→", subtitleKey: "kbd.right_space", keyCode: MacKeyCodes.right, modifiers: MacModifiers.control),
+        IOSSimComboDef(keyHint: "⌃↑", subtitleKey: "kbd.mission_ctrl", keyCode: MacKeyCodes.up, modifiers: MacModifiers.control),
     ],
 ]
 
@@ -1508,7 +1517,7 @@ private struct MacKeyboardAndIMEDock: View {
 
             if !isExpanded && !composingPreview.isEmpty {
                 HStack {
-                    Text("拼音: \(composingPreview)")
+                    Text(L10n.f("kbd.composing", composingPreview))
                         .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                         .foregroundStyle(OpenUUTheme.liveDot)
                         .lineLimit(1)
@@ -1582,7 +1591,7 @@ private struct MacKeyboardAndIMEDock: View {
                         }
                     } label: {
                         HStack(spacing: 2) {
-                            Text("展开")
+                            Text(L10n.t("kbd.expand"))
                                 .font(.system(size: 11.5, weight: .medium))
                             Image(systemName: "chevron.up")
                                 .font(.system(size: 10, weight: .bold))
@@ -1610,7 +1619,7 @@ private struct MacKeyboardAndIMEDock: View {
                             Button {
                                 activePage = page
                             } label: {
-                                Text(page.rawValue)
+                                Text(page.label)
                                     .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
                                     .foregroundStyle(selected ? OpenUUTheme.textPrimary : OpenUUTheme.textSecondary)
                                     .padding(.horizontal, 8)
@@ -1641,7 +1650,7 @@ private struct MacKeyboardAndIMEDock: View {
                             HStack(spacing: 3) {
                                 Image(systemName: isIMEActive ? "keyboard.chevron.compact.down" : "keyboard")
                                     .font(.system(size: 11.5, weight: .semibold))
-                                Text(isIMEActive ? "收输入法" : "输入法")
+                                Text(isIMEActive ? L10n.t("kbd.hide_ime") : L10n.t("kbd.show_ime"))
                                     .font(.system(size: 11, weight: .medium))
                             }
                             .foregroundStyle(isIMEActive ? OpenUUTheme.background : OpenUUTheme.textPrimary)
@@ -1664,7 +1673,7 @@ private struct MacKeyboardAndIMEDock: View {
                             }
                         } label: {
                             HStack(spacing: 2) {
-                                Text("收起")
+                                Text(L10n.t("kbd.collapse"))
                                     .font(.system(size: 11, weight: .medium))
                                 Image(systemName: "chevron.down")
                                     .font(.system(size: 9.5, weight: .bold))
@@ -1709,7 +1718,7 @@ private struct MacKeyboardAndIMEDock: View {
                                 }
                                 .frame(width: unit * 1.0)
 
-                                IOSSimKeyCap(label: "Space 空格", repeatable: true) { rep in
+                                IOSSimKeyCap(label: L10n.t("kbd.space"), repeatable: true) { rep in
                                     viewModel.sendKeyTap(keyCode: MacKeyCodes.space, isRepeat: rep)
                                 }
                                 .frame(width: unit * 1.85)
@@ -1724,7 +1733,7 @@ private struct MacKeyboardAndIMEDock: View {
                                 }
                                 .frame(width: unit * 0.95)
 
-                                IOSSimKeyCap(label: "⏎ 回车", emphasized: true) { rep in
+                                IOSSimKeyCap(label: L10n.t("kbd.return"), emphasized: true) { rep in
                                     viewModel.sendKeyTap(keyCode: MacKeyCodes.returnKey, isRepeat: rep)
                                 }
                                 .frame(width: unit * 1.25)
@@ -1778,16 +1787,16 @@ private struct MacKeyboardAndIMEDock: View {
 
                         // Row 3: ⌘C | ⌘V | ⌘X | ⌘Z | PgDn | ← | ↓ | → (Inverted-T arrows aligned with ↑ above!)
                         HStack(spacing: 5) {
-                            IOSSimKeyCap(label: "⌘C", subtitle: "复制") { _ in
+                            IOSSimKeyCap(label: "⌘C", subtitle: L10n.t("kbd.copy")) { _ in
                                 viewModel.sendKeyTap(keyCode: MacKeyCodes.c, explicitModifiers: MacModifiers.command)
                             }
-                            IOSSimKeyCap(label: "⌘V", subtitle: "粘贴") { _ in
+                            IOSSimKeyCap(label: "⌘V", subtitle: L10n.t("kbd.paste")) { _ in
                                 viewModel.sendKeyTap(keyCode: MacKeyCodes.v, explicitModifiers: MacModifiers.command)
                             }
-                            IOSSimKeyCap(label: "⌘X", subtitle: "剪切") { _ in
+                            IOSSimKeyCap(label: "⌘X", subtitle: L10n.t("kbd.cut")) { _ in
                                 viewModel.sendKeyTap(keyCode: MacKeyCodes.x, explicitModifiers: MacModifiers.command)
                             }
-                            IOSSimKeyCap(label: "⌘Z", subtitle: "撤销") { _ in
+                            IOSSimKeyCap(label: "⌘Z", subtitle: L10n.t("kbd.undo")) { _ in
                                 viewModel.sendKeyTap(keyCode: MacKeyCodes.z, explicitModifiers: MacModifiers.command)
                             }
                             IOSSimKeyCap(label: "PgDn", repeatable: true) { rep in
@@ -1839,19 +1848,19 @@ private struct MacKeyboardAndIMEDock: View {
                             }
                         }
                         HStack(spacing: 5) {
-                            IOSSimKeyCap(label: "⌘[", subtitle: "后退") { _ in
+                            IOSSimKeyCap(label: "⌘[", subtitle: L10n.t("kbd.back")) { _ in
                                 viewModel.sendKeyTap(keyCode: MacKeyCodes.leftBracket, explicitModifiers: MacModifiers.command)
                             }
-                            IOSSimKeyCap(label: "⌘]", subtitle: "前进") { _ in
+                            IOSSimKeyCap(label: "⌘]", subtitle: L10n.t("kbd.forward")) { _ in
                                 viewModel.sendKeyTap(keyCode: MacKeyCodes.rightBracket, explicitModifiers: MacModifiers.command)
                             }
-                            IOSSimKeyCap(label: "⌘⇧Z", subtitle: "重做") { _ in
+                            IOSSimKeyCap(label: "⌘⇧Z", subtitle: L10n.t("kbd.redo")) { _ in
                                 viewModel.sendKeyTap(
                                     keyCode: MacKeyCodes.z,
                                     explicitModifiers: MacModifiers.command | MacModifiers.shift
                                 )
                             }
-                            IOSSimKeyCap(label: "⌘Q", subtitle: "退出应用") { _ in
+                            IOSSimKeyCap(label: "⌘Q", subtitle: L10n.t("kbd.quit_app")) { _ in
                                 viewModel.sendKeyTap(keyCode: MacKeyCodes.q, explicitModifiers: MacModifiers.command)
                             }
                         }

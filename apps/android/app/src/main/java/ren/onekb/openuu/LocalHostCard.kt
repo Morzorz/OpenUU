@@ -134,7 +134,7 @@ fun LocalAndroidHostCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "允许远控本机",
+                    text = tr("host.title"),
                     style = MaterialTheme.typography.labelMedium,
                     color = SecondaryText,
                     modifier = Modifier.padding(start = 2.dp)
@@ -148,9 +148,9 @@ fun LocalAndroidHostCard(
                     )
                     Text(
                         text = if (hostState.connectedClientName.isNotBlank()) {
-                            "受控中 · ${hostState.connectedClientName}"
+                            tr("host.controlling_by", hostState.connectedClientName)
                         } else {
-                            "等待连接 · ${hostState.hostMode.label}"
+                            tr("host.waiting_mode", hostState.hostMode.label)
                         },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
@@ -209,7 +209,7 @@ fun LocalAndroidHostCard(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "设备码",
+                                text = tr("host.device_code"),
                                 fontSize = 11.sp,
                                 color = SecondaryText
                             )
@@ -222,14 +222,14 @@ fun LocalAndroidHostCard(
                             )
                             IconButton(
                                 onClick = {
-                                    viewModel.copyToLocalClipboard("本机设备码", displayCode)
-                                    copiedBanner = "已复制设备码"
+                                    viewModel.copyToLocalClipboard(L10n.t("home.local_code_label"), displayCode)
+                                    copiedBanner = L10n.t("host.copied_code")
                                 },
                                 modifier = Modifier.size(22.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.ContentCopy,
-                                    contentDescription = "复制设备码",
+                                    contentDescription = tr("host.a11y_copy_code"),
                                     tint = SecondaryText,
                                     modifier = Modifier.size(13.dp)
                                 )
@@ -241,7 +241,7 @@ fun LocalAndroidHostCard(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
-                                text = "访问码",
+                                text = tr("host.access_pin"),
                                 fontSize = 11.sp,
                                 color = SecondaryText
                             )
@@ -258,7 +258,7 @@ fun LocalAndroidHostCard(
                             ) {
                                 Icon(
                                     imageVector = if (showPinPlain) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = "显隐密码",
+                                    contentDescription = tr("host.a11y_toggle_pin"),
                                     tint = SecondaryText,
                                     modifier = Modifier.size(14.dp)
                                 )
@@ -266,13 +266,13 @@ fun LocalAndroidHostCard(
                             IconButton(
                                 onClick = {
                                     viewModel.regenerateLocalHostPin()
-                                    copiedBanner = "已刷新访问码"
+                                    copiedBanner = L10n.t("host.refreshed_pin")
                                 },
                                 modifier = Modifier.size(22.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "刷新密码",
+                                    contentDescription = tr("host.a11y_refresh_pin"),
                                     tint = SecondaryText,
                                     modifier = Modifier.size(14.dp)
                                 )
@@ -288,7 +288,7 @@ fun LocalAndroidHostCard(
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = RedDanger),
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                         ) {
-                            Text("停止被控", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text(tr("host.stop"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                         }
                     } else {
                         val needsActivateFirst =
@@ -303,7 +303,7 @@ fun LocalAndroidHostCard(
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                         ) {
                             Text(
-                                text = if (needsActivateFirst) "激活并开启" else "开启被控",
+                                text = if (needsActivateFirst) tr("host.activate_and_start") else tr("host.start"),
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -342,13 +342,15 @@ fun LocalAndroidHostCard(
                                 )
                                 Text(
                                     text = if (enhancedState.isActive) {
-                                        "${enhancedState.privilegeBadge} · 多应用多窗口"
+                                        tr("host.enhanced_active_pill", enhancedState.privilegeBadge)
                                     } else {
-                                        "一键激活多窗口引擎"
+                                        tr("host.activate_enhanced_btn")
                                     },
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = if (enhancedState.isActive) PrimaryText else AmberWarn
+                                    color = if (enhancedState.isActive) PrimaryText else AmberWarn,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -382,10 +384,12 @@ fun LocalAndroidHostCard(
                                         .background(if (isAccessibilityOn) GreenActive else AmberWarn)
                                 )
                                 Text(
-                                    text = if (isAccessibilityOn) "无障碍触控已就绪" else "开启无障碍触控",
+                                    text = if (isAccessibilityOn) tr("host.a11y_ready") else tr("host.a11y_enable"),
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = if (isAccessibilityOn) PrimaryText else AmberWarn
+                                    color = if (isAccessibilityOn) PrimaryText else AmberWarn,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -397,9 +401,9 @@ fun LocalAndroidHostCard(
                     ) {
                         Surface(
                             onClick = {
-                                val invite = "【OpenUU 远程连接】\n设备代码：$displayCode\n访问密码：$activePin"
-                                viewModel.copyToLocalClipboard("远程连接信息", invite)
-                                copiedBanner = "已复制设备码与密码"
+                                val invite = L10n.t("host.invite_text", displayCode, activePin)
+                                viewModel.copyToLocalClipboard(L10n.t("host.invite_clip_label"), invite)
+                                copiedBanner = L10n.t("host.copied_invite")
                             },
                             color = ElevatedBg,
                             shape = RoundedCornerShape(7.dp),
@@ -417,7 +421,7 @@ fun LocalAndroidHostCard(
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Text(
-                                    text = "复制信息",
+                                    text = tr("host.copy_info"),
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = PrimaryText
@@ -428,15 +432,15 @@ fun LocalAndroidHostCard(
                         if (hostState.isRunning && hostState.hostTicket.isNotBlank()) {
                             Surface(
                                 onClick = {
-                                    viewModel.copyToLocalClipboard("跨网连接串", hostState.hostTicket)
-                                    copiedBanner = "已复制 openuu:// 连接串"
+                                    viewModel.copyToLocalClipboard(L10n.t("host.ticket_clip_label"), hostState.hostTicket)
+                                    copiedBanner = L10n.t("host.copied_ticket")
                                 },
                                 color = ElevatedBg,
                                 shape = RoundedCornerShape(7.dp),
                                 border = BorderStroke(0.5.dp, BorderCol)
                             ) {
                                 Text(
-                                    text = "连接串",
+                                    text = tr("host.copy_ticket"),
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = PrimaryText,
@@ -454,7 +458,7 @@ fun LocalAndroidHostCard(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "被控传输画质",
+                        text = tr("host.quality_title"),
                         fontSize = 11.sp,
                         color = SecondaryText
                     )
@@ -495,7 +499,7 @@ fun LocalAndroidHostCard(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "虚拟窗口显示比例",
+                            text = tr("host.scale_title"),
                             fontSize = 11.sp,
                             color = SecondaryText
                         )
@@ -546,7 +550,7 @@ fun LocalAndroidHostCard(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "${hostState.connectedClientName} 正在远控本机",
+                                        text = tr("host.client_controlling", hostState.connectedClientName),
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = PrimaryText,
@@ -554,17 +558,17 @@ fun LocalAndroidHostCard(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     val streamTag = when {
-                                        !hostState.isStreamingScreen -> "待命"
+                                        !hostState.isStreamingScreen -> tr("host.stream_standby")
                                         hostState.hostMode == AndroidHostMode.ENHANCED_MULTI_WINDOW && hostState.openWindowCount > 1 ->
-                                            "并发 ${hostState.openWindowCount} 窗口推流中"
-                                        else -> "推流中"
+                                            tr("host.stream_multi", hostState.openWindowCount)
+                                        else -> tr("host.stream_active")
                                     }
                                     val sub = listOfNotNull(
                                         hostState.hostMode.label,
                                         hostState.linkBadge.takeIf { it.isNotBlank() },
                                         hostState.qualityBadge.takeIf { it.isNotBlank() },
                                         streamTag,
-                                        if (hostState.audioCaptureActive) "声音同步中" else null
+                                        if (hostState.audioCaptureActive) tr("host.audio_syncing") else null
                                     ).joinToString(" · ")
                                     Text(
                                         text = sub,
@@ -578,13 +582,13 @@ fun LocalAndroidHostCard(
                                     onClick = { viewModel.disconnectIncomingHostClient() },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                 ) {
-                                    Text("断开对方", fontSize = 11.5.sp, color = RedDanger)
+                                    Text(tr("host.kick_client"), fontSize = 11.5.sp, color = RedDanger)
                                 }
                             }
                         }
                     } else {
                         Text(
-                            text = "${hostState.hostMode.label} · 端口 ${hostState.boundPort} · ${hostState.coordStatus}",
+                            text = tr("host.status_footer", hostState.hostMode.label, hostState.boundPort, hostState.coordStatus.ifBlank { tr("hsvc.coord_off") }),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.5.sp,
                             color = MutedText,
@@ -626,9 +630,9 @@ fun LocalAndroidHostCard(
                 } else {
                     Text(
                         text = if (effectiveMode == AndroidHostMode.ENHANCED_MULTI_WINDOW) {
-                            "内置多窗口引擎：支持多应用独立虚拟屏幕并发显示、微信主号与分身独立直开、免录屏弹窗"
+                            tr("host.desc_enhanced")
                         } else {
-                            "零配置基础整屏：自动锁定整屏共享，适合快速查看与操作整台手机屏幕"
+                            tr("host.desc_basic")
                         },
                         fontSize = 11.sp,
                         lineHeight = 15.sp,
@@ -721,9 +725,9 @@ private fun HostModeSegmentedBar(
                         }
                         Text(
                             text = if (mode == AndroidHostMode.BASIC_FULLSCREEN) {
-                                "基础整屏模式"
+                                tr("host.mode_basic_full")
                             } else {
-                                "多窗口增强模式"
+                                tr("host.mode_enhanced_full")
                             },
                             fontSize = 11.5.sp,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
@@ -761,7 +765,7 @@ private fun EnhancedModeActivationDialog(
         textContentColor = SecondaryText,
         title = {
             Text(
-                text = "激活多窗口增强模式",
+                text = tr("act.title"),
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 15.5.sp
             )
@@ -772,7 +776,7 @@ private fun EnhancedModeActivationDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "无需安装第三方工具、无需连接电脑。激活一次即可在重启手机前持续使用：支持同时把多个应用投射为独立窗口、直接分别打开微信主号与分身（不再弹出选择框），且无需录屏与无障碍弹窗。",
+                    text = tr("act.desc"),
                     fontSize = 12.sp,
                     lineHeight = 17.5.sp,
                     color = PrimaryText
@@ -793,14 +797,14 @@ private fun EnhancedModeActivationDialog(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = state.statusMessage,
+                            text = state.statusMessage.ifBlank { tr("adb.inactive") },
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (state.isActive) GreenActive else PrimaryText
                         )
                         val portSummary = buildList {
-                            if (state.pairingPort > 0) add("配对端口: ${state.pairingPort}")
-                            if (state.connectPort > 0) add("调试端口: ${state.connectPort}")
+                            if (state.pairingPort > 0) add(tr("act.pairing_port", state.pairingPort))
+                            if (state.connectPort > 0) add(tr("act.connect_port", state.connectPort))
                         }.joinToString(" · ")
                         if (portSummary.isNotBlank()) {
                             Text(
@@ -832,16 +836,13 @@ private fun EnhancedModeActivationDialog(
                         verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         Text(
-                            text = "方式一：本机无线调试激活（Android 11+ 免 Root）",
+                            text = tr("act.method1_title"),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = PrimaryText
                         )
                         Text(
-                            text = "1. 点击下方按钮进入「开发者选项 -> 无线调试」并开启\n" +
-                                "2. 点击「使用配对码配对设备」（保持弹窗不关闭）\n" +
-                                "3. 直接下拉顶部通知栏，在 OpenUU 通知中填入 6 位配对码即可完成激活\n" +
-                                "提示：小米/红米请同时开启开发者选项中的「USB 调试（安全设置）」，OPPO/一加请开启底部「禁止权限监控」以允许远程点击",
+                            text = tr("act.method1_steps"),
                             fontSize = 11.5.sp,
                             lineHeight = 16.5.sp,
                             color = SecondaryText
@@ -862,7 +863,7 @@ private fun EnhancedModeActivationDialog(
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
                             ) {
-                                Text("前往无线调试设置", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(tr("act.open_wireless_btn"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                             }
 
                             OutlinedButton(
@@ -873,7 +874,7 @@ private fun EnhancedModeActivationDialog(
                                 border = BorderStroke(0.5.dp, BorderCol),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 7.dp)
                             ) {
-                                Text("已配对重连", fontSize = 12.sp, color = PrimaryText)
+                                Text(tr("act.reconnect_btn"), fontSize = 12.sp, color = PrimaryText)
                             }
                         }
 
@@ -886,7 +887,7 @@ private fun EnhancedModeActivationDialog(
                             OutlinedTextField(
                                 value = pairingCodeInput,
                                 onValueChange = { pairingCodeInput = it.filter(Char::isDigit).take(6) },
-                                label = { Text("6位配对码(分屏可填)", fontSize = 10.5.sp) },
+                                label = { Text(tr("act.code_label"), fontSize = 10.5.sp) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 modifier = Modifier.weight(1f)
@@ -896,7 +897,7 @@ private fun EnhancedModeActivationDialog(
                                 onValueChange = { manualPortInput = it.filter(Char::isDigit).take(5) },
                                 label = {
                                     Text(
-                                        if (state.pairingPort > 0) "端口(${state.pairingPort})" else "端口(自动)",
+                                        if (state.pairingPort > 0) tr("act.port_detected", state.pairingPort) else tr("act.port_auto"),
                                         fontSize = 10.5.sp
                                     )
                                 },
@@ -923,7 +924,7 @@ private fun EnhancedModeActivationDialog(
                                     contentColor = Obsidian
                                 )
                             ) {
-                                Text("立即配对并启动引擎", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Text(tr("act.pair_start_btn"), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
                             }
                         }
                     }
@@ -936,7 +937,7 @@ private fun EnhancedModeActivationDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = if (state.hasRootCandidate) "检测到本机含 Root 环境" else "方式二：已获取 Root 权限设备",
+                        text = if (state.hasRootCandidate) tr("act.method2_root_found") else tr("act.method2_root_alt"),
                         fontSize = 11.5.sp,
                         color = SecondaryText
                     )
@@ -946,14 +947,14 @@ private fun EnhancedModeActivationDialog(
                         border = BorderStroke(0.5.dp, BorderCol),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
                     ) {
-                        Text("Root 一键激活", fontSize = 11.5.sp, color = PrimaryText)
+                        Text(tr("act.root_btn"), fontSize = 11.5.sp, color = PrimaryText)
                     }
                 }
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("关闭", color = SecondaryText)
+                Text(tr("btn.close"), color = SecondaryText)
             }
         },
         confirmButton = {
@@ -965,7 +966,7 @@ private fun EnhancedModeActivationDialog(
                         contentColor = Obsidian
                     )
                 ) {
-                    Text("立即开启多窗口被控", fontWeight = FontWeight.SemiBold)
+                    Text(tr("act.start_now_btn"), fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -988,15 +989,15 @@ private fun HostSafetyConfirmDialog(
         titleContentColor = PrimaryText,
         textContentColor = SecondaryText,
         title = {
-            Text("开启本机被控安全确认", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(tr("host_confirm.title"), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = if (mode == AndroidHostMode.ENHANCED_MULTI_WINDOW) {
-                        "开启后，持有本机访问密码或已信任的设备将可通过多窗口增强模式远程打开并操作本机应用。请仅向您本人或受信任的设备提供设备码与访问密码。"
+                        tr("host_confirm.desc_enhanced")
                     } else {
-                        "开启后，持有本机访问密码或已信任的设备将可实时查看本机整屏画面（开启无障碍服务后可远程点击与输入）。请仅向您本人或受信任的设备提供设备码与访问密码。"
+                        tr("host_confirm.desc_basic")
                     },
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
@@ -1012,13 +1013,13 @@ private fun HostSafetyConfirmDialog(
                     ) {
                         Column(modifier = Modifier.padding(10.dp)) {
                             Text(
-                                text = "提示：尚未开启「OpenUU 远程触控服务」",
+                                text = tr("host_confirm.a11y_warn_title"),
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = AmberWarn
                             )
                             Text(
-                                text = "点此前往系统「无障碍」设置开启后即可远程点击与打字；不开启也可正常共享手机画面。",
+                                text = tr("host_confirm.a11y_warn_desc"),
                                 fontSize = 11.5.sp,
                                 color = SecondaryText
                             )
@@ -1034,7 +1035,7 @@ private fun HostSafetyConfirmDialog(
                         onCheckedChange = { dontAskAgain = it }
                     )
                     Text(
-                        text = "已知晓，下次不再提示",
+                        text = tr("host_confirm.dont_show"),
                         fontSize = 12.sp,
                         color = SecondaryText
                     )
@@ -1043,7 +1044,7 @@ private fun HostSafetyConfirmDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消", color = SecondaryText)
+                Text(tr("btn.cancel"), color = SecondaryText)
             }
         },
         confirmButton = {
@@ -1055,7 +1056,7 @@ private fun HostSafetyConfirmDialog(
                 )
             ) {
                 Text(
-                    text = if (mode == AndroidHostMode.ENHANCED_MULTI_WINDOW) "立即开启被控" else "继续并授权整屏共享",
+                    text = if (mode == AndroidHostMode.ENHANCED_MULTI_WINDOW) tr("host_confirm.start_enhanced") else tr("host_confirm.start_basic"),
                     fontWeight = FontWeight.SemiBold
                 )
             }

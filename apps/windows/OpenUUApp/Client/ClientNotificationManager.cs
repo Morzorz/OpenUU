@@ -6,6 +6,8 @@ using System.Windows.Threading;
 
 namespace OpenUU.Client;
 
+using OpenUU.Shared;
+
 /// <summary>
 /// Presents forwarded remote app notifications on Windows using a sleek non-activating Windows 11-style
 /// corner toast banner (plus optional System Tray balloon tip). Clicking the banner focuses or opens
@@ -37,7 +39,7 @@ public sealed class ClientNotificationManager : IDisposable
         string finalSub = !string.IsNullOrWhiteSpace(subtitle)
             ? subtitle
             : (!string.IsNullOrWhiteSpace(appName) && finalTitle != appName ? appName : "");
-        string finalBody = string.IsNullOrWhiteSpace(body) ? "收到新消息" : body;
+        string finalBody = string.IsNullOrWhiteSpace(body) ? L10n.T("client.notif_default") : body;
 
         System.Windows.Application.Current?.Dispatcher.Invoke(() =>
         {

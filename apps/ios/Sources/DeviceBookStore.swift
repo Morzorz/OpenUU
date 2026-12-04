@@ -44,9 +44,9 @@ enum DeviceOnlineState: String, Sendable {
 
     var label: String {
         switch self {
-        case .lanOnline: return "局域网在线"
-        case .wanOnline: return "远程在线"
-        case .offline: return "离线/待机"
+        case .lanOnline: return L10n.t("online.lan")
+        case .wanOnline: return L10n.t("online.wan")
+        case .offline: return L10n.t("online.offline")
         }
     }
 
@@ -80,9 +80,9 @@ struct ManagedRemoteDevice: Codable, Identifiable, Hashable, Sendable {
             if deviceCode.count == 9 {
                 let i3 = deviceCode.index(deviceCode.startIndex, offsetBy: 3)
                 let i6 = deviceCode.index(deviceCode.startIndex, offsetBy: 6)
-                return "\(deviceCode[..<i3]) \(deviceCode[i3..<i6]) \(deviceCode[i6...]) (直连串)"
+                return L10n.f("device.ticket_with_code", "\(deviceCode[..<i3]) \(deviceCode[i3..<i6]) \(deviceCode[i6...])")
             }
-            return "跨网直连串 (openuu://…)"
+            return L10n.t("device.ticket_only")
         }
         return port == OpenUUConstants.defaultPort ? clean : "\(clean):\(port)"
     }
@@ -172,7 +172,7 @@ final class DeviceBookStore: ObservableObject {
                 }
                 let imported = ManagedRemoteDevice(
                     id: UUID().uuidString,
-                    alias: tp.device_name.isEmpty ? "远程 Mac" : tp.device_name,
+                    alias: tp.device_name.isEmpty ? L10n.t("device.default_mac") : tp.device_name,
                     target: target,
                     port: OpenUUConstants.defaultPort,
                     savedPassword: "",

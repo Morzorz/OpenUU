@@ -59,7 +59,7 @@ public sealed class InputInjector : IDisposable
             Thread.Sleep(55);
             SendKeyChord(0x56 /* V */, KeyCodeMapper.ModCtrl);
             var names = string.Join(", ", filePaths.Select(System.IO.Path.GetFileName));
-            OnDebugLog?.Invoke($"已粘贴拖入文件: {names}");
+            OnDebugLog?.Invoke(L10n.F("host.input_pasted", names));
         });
     }
 
@@ -101,7 +101,7 @@ public sealed class InputInjector : IDisposable
         IntPtr hwnd = ResolveHwnd(winId);
         if (hwnd == IntPtr.Zero)
         {
-            OnDebugLog?.Invoke($"收到远程输入，但目标窗口不存在 (win={winId})");
+            OnDebugLog?.Invoke(L10n.F("host.input_no_win", winId));
             return;
         }
 
@@ -214,7 +214,7 @@ public sealed class InputInjector : IDisposable
                 if (string.IsNullOrEmpty(text)) return;
                 ActivateWindowForInput(hwnd, isPopup);
                 SendUnicodeString(text);
-                OnDebugLog?.Invoke($"已输入文本: {text}");
+                OnDebugLog?.Invoke(L10n.F("host.input_text", text));
                 break;
             }
 
@@ -298,9 +298,9 @@ public sealed class InputInjector : IDisposable
         _lastUipiWarnTickMs = now;
 
         string title = hwnd != IntPtr.Zero ? Win32Interop.GetWindowTitle(hwnd).Trim() : "";
-        string label = !string.IsNullOrEmpty(title) ? title : (pid != 0 ? $"PID {pid}" : "管理员窗口");
+        string label = !string.IsNullOrEmpty(title) ? title : (pid != 0 ? $"PID {pid}" : L10n.T("host.uipi_admin_win"));
         OpenUULogger.Shared.Warn("INPUT", $"UIPI blocked input to elevated window '{label}' (pid={pid}) while OpenUU admin=False");
-        OnDebugLog?.Invoke($"权限受限：目标窗口「{label}」正以管理员权限运行，请在被控端点击「🛡 管理员提权」");
+        OnDebugLog?.Invoke(L10n.F("host.uipi_warn", label));
     }
 
     private static void ActivateWindowForInput(IntPtr hwnd, bool isPopup)

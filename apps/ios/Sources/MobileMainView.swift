@@ -158,7 +158,7 @@ private struct RemoteNotificationBannerView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("关闭通知")
+            .accessibilityLabel(L10n.t("a11y.close_notif"))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, isCompact ? 8 : 10)
@@ -250,9 +250,9 @@ struct HostsHomeView: View {
             if let trusted { consumedTrustedIDs.insert(trusted.device_id) }
             if let book { consumedBookIDs.insert(book.id) }
 
-            var parts: [String] = ["局域网", peerIP.isEmpty ? (peerCode.isEmpty ? "在线" : peerCode) : peerIP]
+            var parts: [String] = [L10n.t("home.lan_tag"), peerIP.isEmpty ? (peerCode.isEmpty ? L10n.t("home.online_short") : peerCode) : peerIP]
             if trusted != nil {
-                parts.append("已信任 · 免密")
+                parts.append(L10n.t("home.trusted_tag"))
             }
             let displayName = (book?.alias.isEmpty == false ? book!.alias : nil)
                 ?? (peer.device_name.isEmpty ? "Mac" : peer.device_name)
@@ -290,7 +290,7 @@ struct HostsHomeView: View {
 
             var parts: [String] = [entry.formattedTarget]
             if trusted != nil {
-                parts.append("已信任 · 免密")
+                parts.append(L10n.t("home.trusted_tag"))
             }
             if let presence, presence.isOnline {
                 parts.append(presence.label)
@@ -322,7 +322,7 @@ struct HostsHomeView: View {
                 UnifiedHostRow(
                     id: "trusted_\(tp.device_id.isEmpty ? tp.endpoint_id : tp.device_id)",
                     name: tp.device_name.isEmpty ? "Mac" : tp.device_name,
-                    subtitle: "\(codeLabel) · 已信任 · 免密",
+                    subtitle: L10n.f("home.trusted_subtitle", codeLabel),
                     isOnline: false,
                     isTrusted: true,
                     isFavorite: false,
@@ -431,7 +431,7 @@ struct HostsHomeView: View {
                         Button {
                             viewModel.updater.showingUpdateSheet = true
                         } label: {
-                            Text("⬆ 新版本 \(rel.tagName) · 点击更新")
+                            Text(L10n.f("home.new_version_pill", rel.tagName))
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(OpenUUTheme.warning)
                         }
@@ -455,7 +455,7 @@ struct HostsHomeView: View {
                             }
                         }
                     } label: {
-                        Text(copiedLocalCode ? "已复制 \(localCodeText)" : "本机 \(localCodeText)")
+                        Text(copiedLocalCode ? L10n.f("home.local_copied", localCodeText) : L10n.f("home.local_code", localCodeText))
                             .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(copiedLocalCode ? OpenUUTheme.liveDot : OpenUUTheme.textPrimary)
                             .lineLimit(1)
@@ -484,7 +484,7 @@ struct HostsHomeView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("设置与日志")
+                .accessibilityLabel(L10n.t("a11y.settings_logs"))
             }
         }
     }
@@ -505,7 +505,7 @@ struct HostsHomeView: View {
                     .frame(width: 8, height: 8)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("正在远控 \(hostName)")
+                    Text(L10n.f("home.controlling", hostName))
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(OpenUUTheme.textPrimary)
                         .lineLimit(1)
@@ -518,7 +518,7 @@ struct HostsHomeView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                Button("进入画面") {
+                Button(L10n.t("home.enter_screen")) {
                     viewModel.enterRemoteWorkspace()
                 }
                 .font(.system(size: 12, weight: .semibold))
@@ -528,7 +528,7 @@ struct HostsHomeView: View {
                 .background(OpenUUTheme.primaryCTA, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .buttonStyle(.plain)
 
-                Button("断开") {
+                Button(L10n.t("btn.disconnect")) {
                     viewModel.disconnect()
                 }
                 .font(.system(size: 12, weight: .medium))
@@ -551,11 +551,11 @@ struct HostsHomeView: View {
 
                         VStack(alignment: .leading, spacing: 2.5) {
                             HStack(spacing: 6) {
-                                Text("正在建立连接")
+                                Text(L10n.t("home.connecting_title"))
                                     .font(.system(size: 11.5, weight: .semibold))
                                     .foregroundStyle(OpenUUTheme.warning)
                                 if secs > 0 {
-                                    Text("已等待 \(secs)s")
+                                    Text(L10n.f("home.waited_sec", secs))
                                         .font(.system(size: 11, design: .monospaced))
                                         .foregroundStyle(OpenUUTheme.textSecondary)
                                 }
@@ -568,7 +568,7 @@ struct HostsHomeView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                        Button("取消") {
+                        Button(L10n.t("btn.cancel")) {
                             viewModel.disconnect()
                         }
                         .font(.system(size: 12, weight: .medium))
@@ -599,7 +599,7 @@ struct HostsHomeView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("忽略错误")
+                .accessibilityLabel(L10n.t("a11y.dismiss_error"))
 
             case .idle:
                 EmptyView()
@@ -623,7 +623,7 @@ struct HostsHomeView: View {
         let rows = unifiedHostRows
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("可用主机")
+                Text(L10n.t("home.available_hosts"))
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(OpenUUTheme.textSecondary)
                     .padding(.leading, 2)
@@ -641,7 +641,7 @@ struct HostsHomeView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("探测在线状态")
+                    .accessibilityLabel(L10n.t("a11y.probe_online"))
 
                     Button {
                         editingDevice = nil
@@ -650,7 +650,7 @@ struct HostsHomeView: View {
                         HStack(spacing: 3) {
                             Image(systemName: "plus")
                                 .font(.system(size: 11, weight: .semibold))
-                            Text("添加")
+                            Text(L10n.t("btn.add"))
                                 .font(.system(size: 12, weight: .medium))
                         }
                         .foregroundStyle(OpenUUTheme.textPrimary)
@@ -672,7 +672,7 @@ struct HostsHomeView: View {
                         ProgressView()
                             .controlSize(.small)
                             .tint(OpenUUTheme.textSecondary)
-                        Text("正在扫描局域网 Mac，或点击右上角添加常用主机")
+                        Text(L10n.t("home.scanning_hint"))
                             .font(.system(size: 12.5))
                             .foregroundStyle(OpenUUTheme.textSecondary)
                         Spacer()
@@ -748,14 +748,14 @@ struct HostsHomeView: View {
                         Button {
                             deviceBook.toggleFavorite(id: entry.id)
                         } label: {
-                            Label(entry.isFavorite ? "取消置顶" : "置顶主机", systemImage: entry.isFavorite ? "star.slash" : "star")
+                            Label(entry.isFavorite ? L10n.t("menu.unpin_host") : L10n.t("menu.pin_host"), systemImage: entry.isFavorite ? "star.slash" : "star")
                         }
 
                         Button {
                             editingDevice = entry
                             showEditorSheet = true
                         } label: {
-                            Label("编辑主机", systemImage: "pencil")
+                            Label(L10n.t("menu.edit_host"), systemImage: "pencil")
                         }
                     } else if let lp = row.lanPeer {
                         Button {
@@ -767,7 +767,7 @@ struct HostsHomeView: View {
                                 savedPassword: ""
                             )
                         } label: {
-                            Label("保存到主机列表", systemImage: "plus.circle")
+                            Label(L10n.t("menu.save_to_list"), systemImage: "plus.circle")
                         }
                     }
 
@@ -775,7 +775,7 @@ struct HostsHomeView: View {
                         Button(role: .destructive) {
                             viewModel.removeTrustedPeer(deviceID: tp.device_id)
                         } label: {
-                            Label("撤销免密信任", systemImage: "lock.slash")
+                            Label(L10n.t("menu.revoke_trust"), systemImage: "lock.slash")
                         }
                     }
 
@@ -783,7 +783,7 @@ struct HostsHomeView: View {
                         Button(role: .destructive) {
                             deviceBook.removeDevice(id: entry.id)
                         } label: {
-                            Label("删除主机", systemImage: "trash")
+                            Label(L10n.t("menu.delete_host"), systemImage: "trash")
                         }
                     }
                 } label: {
@@ -794,7 +794,7 @@ struct HostsHomeView: View {
                         .contentShape(Rectangle())
                 }
                 .padding(.trailing, 6)
-                .accessibilityLabel("更多操作")
+                .accessibilityLabel(L10n.t("a11y.more_actions"))
             }
         }
     }
@@ -803,14 +803,14 @@ struct HostsHomeView: View {
 
     private var manualConnectSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("手动连接")
+            Text(L10n.t("home.manual_connect"))
                 .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(OpenUUTheme.textSecondary)
                 .padding(.leading, 2)
 
             VStack(spacing: 10) {
                 HStack(spacing: 6) {
-                    TextField("9 位设备码 / IP:Port / openuu://", text: $viewModel.targetInput)
+                    TextField(L10n.t("home.target_placeholder"), text: $viewModel.targetInput)
                         .font(.system(size: 14, design: .monospaced))
                         .foregroundStyle(OpenUUTheme.textPrimary)
                         .textInputAutocapitalization(.never)
@@ -836,10 +836,10 @@ struct HostsHomeView: View {
                                 .frame(width: 24, height: 24)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("清除")
+                        .accessibilityLabel(L10n.t("a11y.clear"))
                     }
 
-                    Button("粘贴") {
+                    Button(L10n.t("btn.paste")) {
                         if let raw = UIPasteboard.general.string {
                             let formatted = DeviceCodeFormatter.formatInput(raw)
                             if !formatted.isEmpty {
@@ -866,9 +866,9 @@ struct HostsHomeView: View {
                     HStack(spacing: 4) {
                         Group {
                             if isManualPinRevealed {
-                                TextField("配对码（已信任可留空）", text: $viewModel.pinInput)
+                                TextField(L10n.t("home.pin_placeholder"), text: $viewModel.pinInput)
                             } else {
-                                SecureField("配对码（已信任可留空）", text: $viewModel.pinInput)
+                                SecureField(L10n.t("home.pin_placeholder"), text: $viewModel.pinInput)
                             }
                         }
                         .font(.system(size: 14, design: .monospaced))
@@ -890,7 +890,7 @@ struct HostsHomeView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(isManualPinRevealed ? "隐藏密码" : "显示密码")
+                        .accessibilityLabel(isManualPinRevealed ? L10n.t("a11y.hide_pw") : L10n.t("a11y.show_pw"))
                     }
                     .padding(.leading, 12)
                     .padding(.trailing, 6)
@@ -901,7 +901,7 @@ struct HostsHomeView: View {
                             .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
                     )
 
-                    Button(viewModel.phase.isConnecting ? "连接中..." : "连接") {
+                    Button(viewModel.phase.isConnecting ? L10n.t("btn.connecting") : L10n.t("btn.connect")) {
                         viewModel.connectFromForm()
                     }
                     .font(.system(size: 14, weight: .semibold))

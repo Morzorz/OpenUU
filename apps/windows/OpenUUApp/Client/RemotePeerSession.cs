@@ -85,7 +85,9 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
         private set => SetField(ref _linkBadge, value);
     }
 
-    private string _statusMessage = "未连接";
+    private string _statusMessage = L10n.T("sess.disconnected");
+    private StreamNetworkTier? _lastLinkTier;
+    private uint _lastLinkRttMs;
     public string StatusMessage
     {
         get => _statusMessage;
@@ -209,14 +211,27 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
 
     public string CompositeKey(string subKey) => $"{Id}::{subKey}";
 
+    public void RefreshLocalizedState()
+    {
+        if (Phase == RemoteSessionPhase.Idle)
+            StatusMessage = L10n.T("sess.disconnected");
+        if (_lastLinkTier is { } tier && IsConnected)
+            LinkBadge = _lastLinkRttMs > 0 ? $"{tier.GetLabel()} · {_lastLinkRttMs}ms" : tier.GetLabel();
+        else if (IsConnecting)
+            LinkBadge = L10n.T("sess.handshaking");
+        foreach (var pw in _proxyWindows.Values)
+            pw.RefreshLocalizedUi();
+    }
+
     private void SetupCallbacks()
     {
         Bridge.OnStatus = msg =>
         {
             System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
             {
-                StatusMessage = msg;
-                OnStatusLog?.Invoke($"[{Alias}] {msg}");
+                string localizedMsg = L10n.TranslateCoreMessage(msg);
+                StatusMessage = localizedMsg;
+                OnStatusLog?.Invoke($"[{Alias}] {localizedMsg}");
                 OpenUULogger.Shared.Info("CLIENT", $"[{Alias}] {msg}");
 
                 if (msg.StartsWith("connected to host:", StringComparison.OrdinalIgnoreCase))
@@ -244,7 +259,7 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
                 }
                 else if (msg.StartsWith("connect failed:", StringComparison.OrdinalIgnoreCase))
                 {
-                    string reason = msg["connect failed:".Length..].Trim();
+                    string reason = L10n.TranslateCoreMessage(msg["connect failed:".Length..].Trim());
                     CleanupSessionWindows();
                     ConnectingStartedAtUtc = null;
                     ErrorMessage = reason;
@@ -255,6 +270,8 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
                 {
                     CleanupSessionWindows();
                     ConnectingStartedAtUtc = null;
+                    _lastLinkTier = null;
+                    _lastLinkRttMs = 0;
                     Phase = RemoteSessionPhase.Idle;
                     OnStateMutated?.Invoke();
                 }
@@ -275,6 +292,8 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
                     {
                         var tier = StreamNetworkTierExtensions.Parse(evt.LinkMode);
                         uint rtt = evt.RttMs ?? 0;
+                        _lastLinkTier = tier;
+                        _lastLinkRttMs = rtt;
                         VideoRouter.SetWanJitterMode(tier != StreamNetworkTier.Lan);
                         LinkBadge = rtt > 0 ? $"{tier.GetLabel()} · {rtt}ms" : tier.GetLabel();
                         OnStateMutated?.Invoke();
@@ -480,8 +499,8 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
         ConnectingStartedAtUtc = DateTime.UtcNow;
         Phase = RemoteSessionPhase.Connecting;
         ErrorMessage = "";
-        StatusMessage = $"正在发起连接 {DeviceCodeFormatter.FormatInput(Target)}...";
-        LinkBadge = "正在握手...";
+        StatusMessage = L10n.F("sess.connecting_to", DeviceCodeFormatter.FormatInput(Target));
+        LinkBadge = L10n.T("sess.handshaking");
         OnStateMutated?.Invoke();
         Bridge.ConnectSmart(Target, Port, password);
     }
@@ -491,9 +510,11 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
         Bridge.Disconnect();
         CleanupSessionWindows();
         ConnectingStartedAtUtc = null;
+        _lastLinkTier = null;
+        _lastLinkRttMs = 0;
         Phase = RemoteSessionPhase.Idle;
         LinkBadge = "";
-        OnStatusLog?.Invoke($"[{Alias}] 已断开远程连接");
+        OnStatusLog?.Invoke(L10n.F("sess.log_disconnected", Alias));
     }
 
     public void ClearError()
@@ -518,7 +539,7 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
             _compositedIcons[app.BundleId] = IconCompositor.CompositeWithOpenUUBadge(app.IconPngB64);
 
         Bridge.StartRemoteSession(app.BundleId, 0);
-        OnStatusLog?.Invoke($"[{Alias}] 正在打开远程应用: {app.Name}...");
+        OnStatusLog?.Invoke(L10n.F("sess.log_opening_app", Alias, app.Name));
     }
 
     public void OpenFullDesktop()
@@ -527,7 +548,7 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
             ?? new RemoteAppSummary
             {
                 BundleId = MultiWindowCaptureManager.FullDesktopBundleId,
-                Name = $"整台桌面 ({Alias})",
+                Name = L10n.F("sess.full_desktop_alias", Alias),
                 Pid = 0,
                 WindowCount = 1,
                 IconPngB64 = IconCompositor.GenerateDesktopIconBase64()
@@ -663,7 +684,7 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
             origin = new System.Windows.Point(parentWin.Left + info.RelX, parentWin.Top + info.RelY);
         }
 
-        string title = string.IsNullOrWhiteSpace(info?.Title) ? "远程窗口" : info!.Title;
+        string title = string.IsNullOrWhiteSpace(info?.Title) ? L10n.T("proxy.default_title") : info!.Title;
         string subId = _windowToBundleId.TryGetValue(windowId, out var bid) ? bid : $"win-{windowId}";
         string appUserModelId = $"ren.onekb.openuu.proxy.{Id}.{subId}.{windowId}";
         var icon = info != null ? ResolveCompositedIcon(info) : (_compositedIcons.Values.FirstOrDefault() ?? IconCompositor.CompositeWithOpenUUBadge(null));

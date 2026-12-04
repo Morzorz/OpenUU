@@ -16,9 +16,9 @@ enum StreamNetworkTier: String, Sendable {
 
     var label: String {
         switch self {
-        case .lan: return "局域网直连"
-        case .wanDirect: return "P2P 直连"
-        case .wanRelay: return "中继保底"
+        case .lan: return L10n.t("tier.lan")
+        case .wanDirect: return L10n.t("tier.wan_direct")
+        case .wanRelay: return L10n.t("tier.wan_relay")
         }
     }
 }

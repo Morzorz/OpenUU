@@ -15,23 +15,17 @@ using OpenUU.Shared;
 public partial class MainWindow : Window
 {
     public const string GithubRepoUrl = "https://github.com/onekb/OpenUU";
-    public const string SelfHostAiPrompt =
-        """
-        请帮我部署一套私有的 OpenUU 跨网寻址（Coord）与打洞中继（Relay）服务器。
-        开源仓库地址：https://github.com/onekb/OpenUU （请先拉取或阅读仓库下的 deploy/ 目录与 README.md）。
+    public static string SelfHostAiPrompt => L10n.T("net.selfhost_prompt");
 
-        部署要求：
-        1. 云服务器方案请参考 `deploy/docker-compose.yml`、`deploy/Dockerfile.coord` 与 `deploy/Caddyfile`；零暴露公网 IP 方案请参考 `deploy/cloudflare-worker` 与 `deploy/cloudflare-relay-worker`（Cloudflare Workers + D1 + Tunnel）。
-        2. 先向我确认服务器 SSH 信息与解析好的 Coord / Relay 二级域名（或是否采用纯 IP 自签证书 / Cloudflare 方案）。
-        3. 自动完成容器构建启动、HTTPS 证书签发、端口放行（TCP 80/443，UDP 443/3478/7842）及中继鉴权 Bearer Token 配置，并验证 `/health` 接口返回正常。
-        4. 部署完成后，直接输出需要填入 OpenUU「网络与日志」页面的三项配置：设备码寻址 (Coord URL)、打洞与中继 (Relay URL)、中继鉴权 Token。
-        """;
+    private const string FilterAll = "__all__";
+    private const string FilterStarred = "__starred__";
+    private const string FilterConnected = "__connected__";
 
     private readonly AppState _state;
     private readonly System.Windows.Threading.DispatcherTimer _connectingTickTimer;
     private SoftwareUpdateDialog? _activeUpdateDialog;
     private bool _syncingUi;
-    private string _selectedGroupFilter = "全部";
+    private string _selectedGroupFilter = FilterAll;
     private bool _isDrawerCollapsed;
     private bool _isShowingAntiFraudDialog;
     public bool AllowTrueClose { get; set; }
@@ -62,17 +56,9 @@ public partial class MainWindow : Window
 
         DeployPromptText.Text = SelfHostAiPrompt;
 
-        _syncingUi = true;
-        foreach (var level in Enum.GetValues<OpenUULogLevel>())
-            LogLevelCombo.Items.Add(level.GetLabel());
-        LogLevelCombo.SelectedIndex = (int)_state.SelectedLogLevel;
-
-        foreach (var pol in Enum.GetValues<UpdateCheckPolicy>())
-            UpdatePolicyCombo.Items.Add(pol.GetLabel());
-        UpdatePolicyCombo.SelectedIndex = (int)_state.Updater.Policy;
+        RebuildLocalizedCombos();
         SidebarVersionText.Text = AppVersion.Display;
-        SettingsCurrentVerText.Text = $"当前客户端版本：{AppVersion.Display}";
-        _syncingUi = false;
+        SettingsCurrentVerText.Text = L10n.F("upd.current_ver_full", AppVersion.Display);
 
         _state.Updater.OnShowUpdateDialogRequested = _ =>
         {
@@ -126,11 +112,46 @@ public partial class MainWindow : Window
         };
 
         Closing += OnMainWindowClosing;
+        Closed += (_, _) => L10n.LanguageChanged -= OnLanguageChanged;
 
+        L10n.LanguageChanged += OnLanguageChanged;
         _state.PropertyChanged += (_, _) => Dispatcher.BeginInvoke(SyncAllFromState);
         _state.StateMutated += () => Dispatcher.BeginInvoke(SyncAllFromState);
         _state.DeviceBook.DevicesChanged += () => Dispatcher.BeginInvoke(SyncAllFromState);
         _state.LogEntries.CollectionChanged += OnLogEntriesChanged;
+    }
+
+    private void RebuildLocalizedCombos()
+    {
+        bool prevSync = _syncingUi;
+        _syncingUi = true;
+        try
+        {
+            LogLevelCombo.Items.Clear();
+            foreach (var level in Enum.GetValues<OpenUULogLevel>())
+                LogLevelCombo.Items.Add(level.GetLabel());
+            LogLevelCombo.SelectedIndex = (int)_state.SelectedLogLevel;
+
+            UpdatePolicyCombo.Items.Clear();
+            foreach (var pol in Enum.GetValues<UpdateCheckPolicy>())
+                UpdatePolicyCombo.Items.Add(pol.GetLabel());
+            UpdatePolicyCombo.SelectedIndex = (int)_state.Updater.Policy;
+        }
+        finally
+        {
+            _syncingUi = prevSync;
+        }
+    }
+
+    private void OnLanguageChanged()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            DeployPromptText.Text = SelfHostAiPrompt;
+            SettingsCurrentVerText.Text = L10n.F("upd.current_ver_full", AppVersion.Display);
+            RebuildLocalizedCombos();
+            SyncAllFromState();
+        });
     }
 
     private void OnMainWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
@@ -141,7 +162,7 @@ public partial class MainWindow : Window
         {
             e.Cancel = true;
             Hide();
-            _state.StatusLog = "OpenUU 已最小化到系统托盘继续运行";
+            _state.StatusLog = L10n.T("tray.minimized_log");
         }
     }
 
@@ -193,8 +214,8 @@ public partial class MainWindow : Window
             SidebarHostDot.Fill = _state.IsHostRunning
                 ? (SolidColorBrush)FindResource("OnlineGreen")
                 : new SolidColorBrush(System.Windows.Media.Color.FromRgb(245, 158, 11));
-            SidebarHostLabel.Text = _state.IsHostRunning ? "本机被控：已开启" : "本机被控：未开启";
-            SidebarHostToggleBtn.Content = _state.IsHostRunning ? "关闭" : "开启";
+            SidebarHostLabel.Text = _state.IsHostRunning ? L10n.T("sidebar.host_on") : L10n.T("sidebar.host_off");
+            SidebarHostToggleBtn.Content = _state.IsHostRunning ? L10n.T("sidebar.stop") : L10n.T("sidebar.start");
             SidebarHostToggleBtn.Style = (Style)FindResource(_state.IsHostRunning ? "SecondaryButtonStyle" : "PrimaryButtonStyle");
 
             SidebarClientDot.Fill = _state.ConnectedHostCount > 0
@@ -220,7 +241,7 @@ public partial class MainWindow : Window
             TogglePinEyeBtn.Content = _state.IsHostPasswordRevealed ? "🙈" : "👁";
             RegenPinBtn.Visibility = _state.IsHostRunning ? Visibility.Collapsed : Visibility.Visible;
 
-            HeroHostPillBtn.Content = _state.IsHostRunning ? "● 被控运行中 · 点击关闭" : "⚡ 点击开启被控";
+            HeroHostPillBtn.Content = _state.IsHostRunning ? L10n.T("home.host_running_btn") : L10n.T("home.host_start_btn");
             HeroHostPillBtn.Style = (Style)FindResource(_state.IsHostRunning ? "GreenButtonStyle" : "PrimaryButtonStyle");
             HostHeroCard.BorderBrush = _state.IsHostRunning
                 ? (SolidColorBrush)FindResource("OnlineGreen")
@@ -230,7 +251,7 @@ public partial class MainWindow : Window
 
             string coordText = _state.IsHostRunning
                 ? _state.CoordStatusText
-                : "开启后支持异地与局域网设备连入（输错5次自动封禁防爆破）";
+                : L10n.T("home.host_idle_hint");
             if (!string.IsNullOrEmpty(_state.HostLinkBadge))
                 coordText += $" · {_state.HostLinkBadge}";
             HostCoordStatusLabel.Text = coordText;
@@ -265,6 +286,11 @@ public partial class MainWindow : Window
             }
 
             // Security & Quality Page
+            LangSystemBtn.Style = (Style)FindResource(_state.SelectedLanguage == AppLanguage.System ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
+            LangZhHansBtn.Style = (Style)FindResource(_state.SelectedLanguage == AppLanguage.ZhHans ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
+            LangZhHantBtn.Style = (Style)FindResource(_state.SelectedLanguage == AppLanguage.ZhHant ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
+            LangEnBtn.Style = (Style)FindResource(_state.SelectedLanguage == AppLanguage.En ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
+
             Fps30Btn.Style = (Style)FindResource(_state.TargetFps == 30 ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
             Fps45Btn.Style = (Style)FindResource(_state.TargetFps == 45 ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
             Fps60Btn.Style = (Style)FindResource(_state.TargetFps == 60 ? "PrimaryButtonStyle" : "SecondaryButtonStyle");
@@ -283,7 +309,7 @@ public partial class MainWindow : Window
 
             if (_state.IsRunningAsAdministrator)
             {
-                AdminStatusText.Text = "✅  管理员窗口控制权限 (UIPI)：已处于管理员权限（可操控本机所有管理员窗口与系统工具）";
+                AdminStatusText.Text = L10n.T("sec.env_uipi_admin");
                 AdminStatusText.Foreground = (SolidColorBrush)FindResource("OnlineGreen");
                 RelaunchAdminBtn.Visibility = Visibility.Collapsed;
                 HomeAdminBadge.Visibility = Visibility.Visible;
@@ -291,6 +317,8 @@ public partial class MainWindow : Window
             }
             else
             {
+                AdminStatusText.Text = L10n.T("sec.env_uipi_std");
+                AdminStatusText.Foreground = (SolidColorBrush)FindResource("TextSecondary");
                 RelaunchAdminBtn.Visibility = Visibility.Visible;
                 HomeAdminBadge.Visibility = Visibility.Collapsed;
                 HomeElevateBtn.Visibility = Visibility.Visible;
@@ -303,15 +331,15 @@ public partial class MainWindow : Window
             SidebarBrandSubText.Visibility = hasUpd ? Visibility.Collapsed : Visibility.Visible;
             SidebarUpdatePillBtn.Visibility = hasUpd ? Visibility.Visible : Visibility.Collapsed;
             if (hasUpd && _state.Updater.ReleaseInfo != null)
-                SidebarUpdatePillBtn.Content = $"⬆ 新版本 {_state.Updater.ReleaseInfo.TagName} · 点击更新";
+                SidebarUpdatePillBtn.Content = L10n.F("sidebar.update_pill", _state.Updater.ReleaseInfo.TagName);
 
             SettingsUpdateSummaryText.Text = $"  ·  {_state.Updater.StatusSummary}";
             SettingsUpdateSummaryText.Foreground = hasUpd
                 ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(217, 119, 6))
                 : (SolidColorBrush)FindResource("TextSecondary");
             ViewReleaseNotesBtn.Visibility = _state.Updater.ReleaseInfo != null ? Visibility.Visible : Visibility.Collapsed;
-            ViewReleaseNotesBtn.Content = hasUpd ? "查看更新内容 / 一键更新" : "查看版本说明";
-            CheckUpdatesNowBtn.Content = _state.Updater.IsChecking ? "正在检查..." : "立即检查更新";
+            ViewReleaseNotesBtn.Content = hasUpd ? L10n.T("upd.btn.view_upgrade") : L10n.T("upd.btn.view_notes");
+            CheckUpdatesNowBtn.Content = _state.Updater.IsChecking ? L10n.T("upd.btn.checking") : L10n.T("upd.btn.check_now");
             CheckUpdatesNowBtn.IsEnabled = !_state.Updater.IsChecking;
             UpdatePolicyCombo.SelectedIndex = (int)_state.Updater.Policy;
 
@@ -343,7 +371,7 @@ public partial class MainWindow : Window
     {
         var statusSess = _state.QuickStatusSession;
         bool isQuickConnecting = statusSess?.IsConnecting == true;
-        QuickConnectAppsBtn.Content = isQuickConnecting ? "⏳ 正在建立连接..." : "连接并挑应用";
+        QuickConnectAppsBtn.Content = isQuickConnecting ? L10n.T("home.connecting_dots") : L10n.T("home.connect_pick_apps");
         QuickConnectAppsBtn.IsEnabled = !isQuickConnecting;
         QuickConnectDesktopBtn.IsEnabled = !isQuickConnecting;
 
@@ -372,8 +400,8 @@ public partial class MainWindow : Window
 
             var leftCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
             string header = secs > 0
-                ? $"⏳ 正在建立连接 · {statusSess.Alias}   (已等待 {secs}s)"
-                : $"⏳ 正在建立连接 · {statusSess.Alias}";
+                ? L10n.F("home.connecting_header_sec", statusSess.Alias, secs)
+                : L10n.F("home.connecting_header", statusSess.Alias);
             leftCol.Children.Add(new TextBlock
             {
                 Text = header,
@@ -394,7 +422,7 @@ public partial class MainWindow : Window
 
             var cancelBtn = new System.Windows.Controls.Button
             {
-                Content = "取消",
+                Content = L10n.T("btn.cancel"),
                 Padding = new Thickness(10, 4, 10, 4),
                 FontSize = 11.5,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -505,7 +533,7 @@ public partial class MainWindow : Window
 
             var connBtn = new System.Windows.Controls.Button
             {
-                Content = "连接",
+                Content = L10n.T("btn.connect"),
                 Padding = new Thickness(10, 4, 10, 4),
                 FontSize = 11.5,
                 Style = (Style)FindResource("PrimaryButtonStyle")
@@ -528,7 +556,7 @@ public partial class MainWindow : Window
         {
             ActiveSessionsHomeSection.Visibility = Visibility.Visible;
             RecentDevicesHomeSection.Visibility = Visibility.Collapsed;
-            ActiveSessionsHomeHeading.Text = $"当前并行操控中的设备 ({_state.ConnectedSessions.Count})";
+            ActiveSessionsHomeHeading.Text = L10n.F("home.active_sessions_heading", _state.ConnectedSessions.Count);
 
             foreach (var sess in _state.ConnectedSessions)
             {
@@ -541,7 +569,7 @@ public partial class MainWindow : Window
             if (_state.DeviceBook.Devices.Count > 0)
             {
                 RecentDevicesHomeSection.Visibility = Visibility.Visible;
-                ManageAllDevicesLinkBtn.Content = $"管理全部 ({_state.DeviceBook.Devices.Count})";
+                ManageAllDevicesLinkBtn.Content = L10n.F("home.manage_all_count", _state.DeviceBook.Devices.Count);
 
                 foreach (var dev in _state.DeviceBook.Devices.Take(6))
                 {
@@ -581,7 +609,7 @@ public partial class MainWindow : Window
                     var capturedDev = dev;
                     var btnApps = new System.Windows.Controls.Button
                     {
-                        Content = "一键连",
+                        Content = L10n.T("home.quick_connect_btn"),
                         Padding = new Thickness(10, 4, 10, 4),
                         FontSize = 11.5,
                         Margin = new Thickness(0, 0, 6, 0),
@@ -591,7 +619,7 @@ public partial class MainWindow : Window
 
                     var btnDesk = new System.Windows.Controls.Button
                     {
-                        Content = "桌面",
+                        Content = L10n.T("home.desktop_short"),
                         Padding = new Thickness(8, 4, 8, 4),
                         FontSize = 11.5,
                         Style = (Style)FindResource("SecondaryButtonStyle")
@@ -662,7 +690,7 @@ public partial class MainWindow : Window
         }
         leftStack.Children.Add(new TextBlock
         {
-            Text = $"已打开 {sess.OpenWindowCount} 个窗口",
+            Text = L10n.F("home.open_win_count", sess.OpenWindowCount),
             FontSize = 11.5,
             Foreground = (SolidColorBrush)FindResource("TextSecondary"),
             VerticalAlignment = VerticalAlignment.Center
@@ -673,8 +701,8 @@ public partial class MainWindow : Window
         var rightStack = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
         var btnAudio = new System.Windows.Controls.Button
         {
-            Content = sess.IsAudioMuted ? "🔇 已静音" : "🔊 远端声音",
-            ToolTip = "开关本机接收远端电脑的声音",
+            Content = sess.IsAudioMuted ? L10n.T("home.audio_muted") : L10n.T("home.audio_on"),
+            ToolTip = L10n.T("home.audio_tip"),
             Padding = new Thickness(9, 4, 9, 4),
             FontSize = 11.5,
             Margin = new Thickness(0, 0, 8, 0),
@@ -685,8 +713,8 @@ public partial class MainWindow : Window
 
         var chkMuteHost = new System.Windows.Controls.CheckBox
         {
-            Content = "被控端静音",
-            ToolTip = "开启后远控播放声音时被控端电脑扬声器自动静音，断开后自动恢复",
+            Content = L10n.T("home.mute_host_chk"),
+            ToolTip = L10n.T("home.mute_host_tip"),
             IsChecked = sess.MuteHostSpeakers,
             IsEnabled = sess.IsConnected && !sess.IsAudioMuted,
             VerticalAlignment = VerticalAlignment.Center,
@@ -698,7 +726,7 @@ public partial class MainWindow : Window
 
         var btnRefresh = new System.Windows.Controls.Button
         {
-            Content = "刷新应用",
+            Content = L10n.T("home.refresh_apps"),
             Padding = new Thickness(10, 4, 10, 4),
             FontSize = 11.5,
             Margin = new Thickness(0, 0, 6, 0),
@@ -709,7 +737,7 @@ public partial class MainWindow : Window
 
         var btnDesk = new System.Windows.Controls.Button
         {
-            Content = "整屏桌面",
+            Content = L10n.T("home.full_desktop"),
             Padding = new Thickness(10, 4, 10, 4),
             FontSize = 11.5,
             Margin = new Thickness(0, 0, 6, 0),
@@ -720,7 +748,7 @@ public partial class MainWindow : Window
 
         var btnDisc = new System.Windows.Controls.Button
         {
-            Content = sess.IsConnecting ? "取消连接" : "断开",
+            Content = sess.IsConnecting ? L10n.T("btn.cancel_connect") : L10n.T("btn.disconnect"),
             Padding = new Thickness(10, 4, 10, 4),
             FontSize = 11.5,
             Style = (Style)FindResource("DangerButtonStyle")
@@ -741,7 +769,7 @@ public partial class MainWindow : Window
         {
             int secs = sess.ElapsedConnectingSeconds;
             string stepLine = secs > 0
-                ? $"⏳ {sess.StatusMessage}  （已等待 {secs}s）"
+                ? L10n.F("home.connecting_step_sec", sess.StatusMessage, secs)
                 : $"⏳ {sess.StatusMessage}";
             col.Children.Add(new TextBlock
             {
@@ -756,7 +784,7 @@ public partial class MainWindow : Window
         {
             col.Children.Add(new TextBlock
             {
-                Text = "🔄 已建立安全加密连接，正在同步远端可共享应用列表...",
+                Text = L10n.T("home.syncing_apps"),
                 FontSize = 12,
                 Foreground = (SolidColorBrush)FindResource("TextSecondary"),
                 Margin = new Thickness(0, 10, 0, 0)
@@ -820,7 +848,7 @@ public partial class MainWindow : Window
     {
         // 1. Group Filter Pills
         GroupFilterPillsPanel.Children.Clear();
-        var groups = new List<string> { "全部", "星标", "已连接" };
+        var groups = new List<string> { FilterAll, FilterStarred, FilterConnected };
         var customGroups = _state.DeviceBook.Devices.Select(d => d.GroupTag)
             .Concat(DeviceBookStore.DefaultGroups)
             .Where(g => !string.IsNullOrWhiteSpace(g))
@@ -833,9 +861,16 @@ public partial class MainWindow : Window
         foreach (var grp in groups)
         {
             bool active = _selectedGroupFilter == grp;
+            string displayLabel = grp switch
+            {
+                FilterAll => L10n.T("filter.all"),
+                FilterStarred => L10n.T("filter.starred"),
+                FilterConnected => L10n.T("filter.connected"),
+                _ => L10n.DisplayGroupTag(grp)
+            };
             var pill = new System.Windows.Controls.Button
             {
-                Content = grp,
+                Content = displayLabel,
                 Margin = new Thickness(0, 0, 6, 0),
                 Padding = new Thickness(12, 5, 12, 5),
                 FontSize = 12,
@@ -858,9 +893,9 @@ public partial class MainWindow : Window
         {
             bool matchesGroup = _selectedGroupFilter switch
             {
-                "全部" => true,
-                "星标" => dev.IsFavorite,
-                "已连接" => _state.GetSession(dev.Id)?.IsConnected == true,
+                FilterAll => true,
+                FilterStarred => dev.IsFavorite,
+                FilterConnected => _state.GetSession(dev.Id)?.IsConnected == true,
                 _ => dev.GroupTag == _selectedGroupFilter
             };
             if (!matchesGroup) return false;
@@ -870,7 +905,8 @@ public partial class MainWindow : Window
                    dev.Target.ToLowerInvariant().Contains(qNoSpace) ||
                    dev.FormattedTarget.ToLowerInvariant().Contains(q) ||
                    dev.Notes.ToLowerInvariant().Contains(q) ||
-                   dev.GroupTag.ToLowerInvariant().Contains(q);
+                   dev.GroupTag.ToLowerInvariant().Contains(q) ||
+                   L10n.DisplayGroupTag(dev.GroupTag).ToLowerInvariant().Contains(q);
         }).ToList();
 
         DevicesWrapPanel.Children.Clear();
@@ -878,7 +914,7 @@ public partial class MainWindow : Window
         {
             EmptyDevicesPlaceholder.Visibility = Visibility.Visible;
             DevicesGridScroller.Visibility = Visibility.Collapsed;
-            EmptyDevicesTitle.Text = _state.DeviceBook.Devices.Count == 0 ? "尚未添加受控设备" : "没有匹配的设备";
+            EmptyDevicesTitle.Text = _state.DeviceBook.Devices.Count == 0 ? L10n.T("dev.empty_title") : L10n.T("dev.empty_nomatch");
         }
         else
         {
@@ -948,7 +984,7 @@ public partial class MainWindow : Window
             CornerRadius = new CornerRadius(8),
             Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(226, 232, 240)),
             VerticalAlignment = VerticalAlignment.Center,
-            Child = new TextBlock { Text = dev.GroupTag, FontSize = 10.5, Foreground = (SolidColorBrush)FindResource("TextSecondary") }
+            Child = new TextBlock { Text = L10n.DisplayGroupTag(dev.GroupTag), FontSize = 10.5, Foreground = (SolidColorBrush)FindResource("TextSecondary") }
         });
         titleCol.Children.Add(aliasRow);
         titleCol.Children.Add(new TextBlock
@@ -967,7 +1003,7 @@ public partial class MainWindow : Window
         var starBtn = new System.Windows.Controls.Button
         {
             Content = dev.IsFavorite ? "★" : "☆",
-            ToolTip = dev.IsFavorite ? "取消星标置顶" : "星标置顶",
+            ToolTip = dev.IsFavorite ? L10n.T("dev.unstar_tip") : L10n.T("dev.star_tip"),
             Foreground = dev.IsFavorite ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(234, 179, 8)) : (SolidColorBrush)FindResource("TextSecondary"),
             Style = (Style)FindResource("IconActionButtonStyle"),
             FontSize = 14.5,
@@ -978,7 +1014,7 @@ public partial class MainWindow : Window
         var delBtn = new System.Windows.Controls.Button
         {
             Content = "✕",
-            ToolTip = "从设备列表移除",
+            ToolTip = L10n.T("dev.remove_tip"),
             Style = (Style)FindResource("IconActionButtonStyle"),
             FontSize = 11.5,
             Foreground = (SolidColorBrush)FindResource("TextSecondary"),
@@ -997,12 +1033,12 @@ public partial class MainWindow : Window
         string statusStr;
         if (isConn)
         {
-            statusStr = $"● 操控中 · {(string.IsNullOrEmpty(sess?.LinkBadge) ? "已连接" : sess!.LinkBadge)}";
+            statusStr = L10n.F("dev.status_controlling", string.IsNullOrEmpty(sess?.LinkBadge) ? L10n.T("dev.status_connected") : sess!.LinkBadge);
         }
         else if (isConnecting)
         {
             int secs = sess?.ElapsedConnectingSeconds ?? 0;
-            string msg = string.IsNullOrEmpty(sess?.StatusMessage) ? "正在建立连接..." : sess!.StatusMessage;
+            string msg = string.IsNullOrEmpty(sess?.StatusMessage) ? L10n.T("dev.status_connecting") : sess!.StatusMessage;
             statusStr = secs > 0 ? $"⏳ {msg} ({secs}s)" : $"⏳ {msg}";
         }
         else if (isErr)
@@ -1013,7 +1049,7 @@ public partial class MainWindow : Window
         {
             statusStr = $"● {onlineState.GetLabel()}";
             if (!string.IsNullOrEmpty(dev.SavedPassword))
-                statusStr += " · 已记住密码";
+                statusStr += L10n.T("dev.saved_pw_tag");
         }
 
         SolidColorBrush statusBrush = isConn || (!isConnecting && !isErr && onlineState.IsOnline())
@@ -1048,7 +1084,7 @@ public partial class MainWindow : Window
         {
             var btnPick = new System.Windows.Controls.Button
             {
-                Content = $"挑应用 ({sess?.RemoteApps.Count ?? 0})",
+                Content = L10n.F("dev.pick_apps_count", sess?.RemoteApps.Count ?? 0),
                 Padding = new Thickness(8, 6, 8, 6),
                 FontSize = 12,
                 Style = (Style)FindResource("PrimaryButtonStyle")
@@ -1062,7 +1098,7 @@ public partial class MainWindow : Window
 
             var btnDesk = new System.Windows.Controls.Button
             {
-                Content = "远程桌面",
+                Content = L10n.T("dev.remote_desktop"),
                 Padding = new Thickness(10, 6, 10, 6),
                 FontSize = 12,
                 Style = (Style)FindResource("SecondaryButtonStyle")
@@ -1071,7 +1107,7 @@ public partial class MainWindow : Window
 
             var btnDisc = new System.Windows.Controls.Button
             {
-                Content = "断开",
+                Content = L10n.T("btn.disconnect"),
                 Padding = new Thickness(10, 6, 10, 6),
                 FontSize = 12,
                 Style = (Style)FindResource("DangerButtonStyle")
@@ -1089,7 +1125,7 @@ public partial class MainWindow : Window
         {
             var btnCancel = new System.Windows.Controls.Button
             {
-                Content = "取消连接",
+                Content = L10n.T("btn.cancel_connect"),
                 Padding = new Thickness(8, 6, 8, 6),
                 FontSize = 12,
                 Style = (Style)FindResource("DangerButtonStyle")
@@ -1098,7 +1134,7 @@ public partial class MainWindow : Window
 
             var btnEdit = new System.Windows.Controls.Button
             {
-                Content = "编辑",
+                Content = L10n.T("btn.edit"),
                 Padding = new Thickness(10, 6, 10, 6),
                 FontSize = 12,
                 Style = (Style)FindResource("SecondaryButtonStyle")
@@ -1115,7 +1151,7 @@ public partial class MainWindow : Window
         {
             var btnConn = new System.Windows.Controls.Button
             {
-                Content = "⚡ 一键连接",
+                Content = L10n.T("dev.one_click_conn"),
                 Padding = new Thickness(8, 6, 8, 6),
                 FontSize = 12,
                 Style = (Style)FindResource("PrimaryButtonStyle")
@@ -1124,7 +1160,7 @@ public partial class MainWindow : Window
 
             var btnDesk = new System.Windows.Controls.Button
             {
-                Content = "远程桌面",
+                Content = L10n.T("dev.remote_desktop"),
                 Padding = new Thickness(10, 6, 10, 6),
                 FontSize = 12,
                 Style = (Style)FindResource("SecondaryButtonStyle")
@@ -1133,7 +1169,7 @@ public partial class MainWindow : Window
 
             var btnEdit = new System.Windows.Controls.Button
             {
-                Content = "编辑",
+                Content = L10n.T("btn.edit"),
                 Padding = new Thickness(10, 6, 10, 6),
                 FontSize = 12,
                 Style = (Style)FindResource("SecondaryButtonStyle")
@@ -1184,8 +1220,8 @@ public partial class MainWindow : Window
         {
             int secs = activeSess.ElapsedConnectingSeconds;
             string msg = secs > 0
-                ? $"⏳ 正在连接 {activeSess.Alias}：{activeSess.StatusMessage} （已等待 {secs}s）"
-                : $"⏳ 正在连接 {activeSess.Alias}：{activeSess.StatusMessage}";
+                ? L10n.F("dev.drawer_conn_sec", activeSess.Alias, activeSess.StatusMessage, secs)
+                : L10n.F("dev.drawer_conn", activeSess.Alias, activeSess.StatusMessage);
             DrawerAppsWrapPanel.Children.Add(new TextBlock
             {
                 Text = msg,
@@ -1200,7 +1236,7 @@ public partial class MainWindow : Window
         {
             DrawerAppsWrapPanel.Children.Add(new TextBlock
             {
-                Text = $"正在同步 {activeSess.Alias} 上的可共享应用列表...",
+                Text = L10n.F("dev.drawer_syncing", activeSess.Alias),
                 FontSize = 12.5,
                 Foreground = (SolidColorBrush)FindResource("TextSecondary"),
                 Margin = new Thickness(8)
@@ -1241,13 +1277,13 @@ public partial class MainWindow : Window
 
             var txt = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             txt.Children.Add(new TextBlock { Text = app.Name, FontSize = 12.5, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-            txt.Children.Add(new TextBlock { Text = $"{app.WindowCount} 个窗口", FontSize = 10.5, Foreground = (SolidColorBrush)FindResource("TextSecondary") });
+            txt.Children.Add(new TextBlock { Text = L10n.F("dev.app_win_count", app.WindowCount), FontSize = 10.5, Foreground = (SolidColorBrush)FindResource("TextSecondary") });
             Grid.SetColumn(txt, 1);
             row.Children.Add(txt);
 
             var openBtn = new System.Windows.Controls.Button
             {
-                Content = "打开",
+                Content = L10n.T("btn.open"),
                 Padding = new Thickness(10, 4, 10, 4),
                 FontSize = 11.5,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -1272,7 +1308,7 @@ public partial class MainWindow : Window
             return;
         }
         TrustedPeersCard.Visibility = Visibility.Visible;
-        TrustedPeersHeading.Text = $"已信任免密证书设备白名单 ({_state.TrustedPeers.Count})";
+        TrustedPeersHeading.Text = L10n.F("sec.trusted_heading", _state.TrustedPeers.Count);
 
         foreach (var tp in _state.TrustedPeers)
         {
@@ -1293,7 +1329,7 @@ public partial class MainWindow : Window
 
             var revokeBtn = new System.Windows.Controls.Button
             {
-                Content = "撤销免密授权",
+                Content = L10n.T("sec.revoke_trust"),
                 HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
                 Padding = new Thickness(10, 3, 10, 3),
                 FontSize = 11,
@@ -1439,7 +1475,7 @@ public partial class MainWindow : Window
 
                 if (dlg.ShowDialog() != true)
                 {
-                    _state.StatusLog = "已取消开启本机被控";
+                    _state.StatusLog = L10n.T("state.host_start_cancelled");
                     return;
                 }
 
@@ -1472,9 +1508,9 @@ public partial class MainWindow : Window
     private void RegenPinBtn_Click(object sender, RoutedEventArgs e)
     {
         var menu = new ContextMenu();
-        var item6 = new MenuItem { Header = "刷新 6 位数字验证码" };
+        var item6 = new MenuItem { Header = L10n.T("home.regen_6") };
         item6.Click += (_, _) => _state.RegenerateHostPin(strong: false);
-        var item8 = new MenuItem { Header = "生成 8 位高强度密码（跨网推荐）" };
+        var item8 = new MenuItem { Header = L10n.T("home.regen_8") };
         item8.Click += (_, _) => _state.RegenerateHostPin(strong: true);
         menu.Items.Add(item6);
         menu.Items.Add(item8);
@@ -1630,6 +1666,11 @@ public partial class MainWindow : Window
         RebuildDeviceBookPage();
     }
 
+    private void LangSystemBtn_Click(object sender, RoutedEventArgs e) => _state.SelectedLanguage = AppLanguage.System;
+    private void LangZhHansBtn_Click(object sender, RoutedEventArgs e) => _state.SelectedLanguage = AppLanguage.ZhHans;
+    private void LangZhHantBtn_Click(object sender, RoutedEventArgs e) => _state.SelectedLanguage = AppLanguage.ZhHant;
+    private void LangEnBtn_Click(object sender, RoutedEventArgs e) => _state.SelectedLanguage = AppLanguage.En;
+
     private void Fps30Btn_Click(object sender, RoutedEventArgs e) => _state.TargetFps = 30;
     private void Fps45Btn_Click(object sender, RoutedEventArgs e) => _state.TargetFps = 45;
     private void Fps60Btn_Click(object sender, RoutedEventArgs e) => _state.TargetFps = 60;
@@ -1680,7 +1721,7 @@ public partial class MainWindow : Window
     {
         _state.CopyTextWithoutSyncEcho(
             SelfHostAiPrompt,
-            openGithub ? "[自建机房] 已复制 AI 部署提示词并打开 GitHub 仓库页面" : "[自建机房] 已复制 AI 部署提示词，可直接发送给 AI 助手自动部署"
+            openGithub ? L10n.T("net.log_copied_gh") : L10n.T("net.log_copied_only")
         );
         CopiedPromptBadge.Visibility = Visibility.Visible;
         if (openGithub)

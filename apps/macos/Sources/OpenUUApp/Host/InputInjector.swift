@@ -207,14 +207,14 @@ final class InputInjector: @unchecked Sendable {
                 }
             }
             let names = fileURLs.map(\.lastPathComponent).joined(separator: ", ")
-            self.onDebugLog?("已粘贴拖入文件: \(names)")
+            self.onDebugLog?(L10n.f("log.input_pasted_files", names))
         }
     }
 
     private func processControlEvent(_ msg: ControlEventMessage) {
         let trusted = AXIsProcessTrusted()
         if !trusted {
-            onDebugLog?("拦截：未授予辅助功能权限，无法执行远程点击/输入")
+            onDebugLog?(L10n.t("log.input_no_ax"))
             return
         }
 
@@ -224,7 +224,7 @@ final class InputInjector: @unchecked Sendable {
             return
         }
         guard let resolved = resolveWindowTarget(for: effectiveWinID) else {
-            onDebugLog?("收到远程输入，但目标窗口不存在 (win=\(effectiveWinID))")
+            onDebugLog?(L10n.f("log.input_window_missing", effectiveWinID))
             return
         }
         self.targetWindowID = effectiveWinID
@@ -396,7 +396,7 @@ final class InputInjector: @unchecked Sendable {
 
         case "text_commit":
             guard let text = msg.text, !text.isEmpty else { return }
-            onDebugLog?("注入文本: \(text)")
+            onDebugLog?(L10n.f("log.input_injected_text", text))
             ensureWindowFocusedInsideApp(
                 windowID: effectiveWinID,
                 pid: resolved.pid,
@@ -841,7 +841,7 @@ final class InputInjector: @unchecked Sendable {
             }
             usleep(160_000)
             if !AXWindowLookup.isWindowOnScreen(windowID) {
-                onDebugLog?("已通过 Esc 原生关闭微信预览窗口 win=\(windowID)")
+                onDebugLog?(L10n.f("log.input_closed_preview_esc", windowID))
                 return
             }
         }
@@ -850,7 +850,7 @@ final class InputInjector: @unchecked Sendable {
            AXWindowLookup.pressCloseButton(of: matched) {
             usleep(65_000)
             if !AXWindowLookup.isWindowOnScreen(windowID) {
-                onDebugLog?("已精准关闭远端窗口 win=\(windowID)")
+                onDebugLog?(L10n.f("log.input_closed_win", windowID))
                 return
             }
         }
@@ -868,7 +868,7 @@ final class InputInjector: @unchecked Sendable {
             }
             usleep(65_000)
             if !AXWindowLookup.isWindowOnScreen(windowID) {
-                onDebugLog?("已通过 ⌘W 关闭远端焦点窗口 win=\(windowID)")
+                onDebugLog?(L10n.f("log.input_closed_cmdw", windowID))
                 return
             }
         }
@@ -888,7 +888,7 @@ final class InputInjector: @unchecked Sendable {
                 usleep(12_000)
                 up.postToPid(pid)
             }
-            onDebugLog?("已通过 Esc 安全关闭远端预览窗口 win=\(windowID)")
+            onDebugLog?(L10n.f("log.input_closed_preview_safe", windowID))
         }
     }
 
@@ -1042,7 +1042,7 @@ final class InputInjector: @unchecked Sendable {
                 windowLayer: windowLayer,
                 clickPoint: clickPoint
             )
-            onDebugLog?(String(format: "注入点击 (%.0f, %.0f) win=%u", clickPoint.x, clickPoint.y, windowID))
+            onDebugLog?(L10n.f("log.input_injected_click", clickPoint.x, clickPoint.y, windowID))
             if changedZOrder {
                 // Give WindowServer 55ms to commit frontmost activation / window raise before hit-testing the click.
                 usleep(55_000)

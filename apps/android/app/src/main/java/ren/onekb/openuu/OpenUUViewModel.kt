@@ -42,11 +42,13 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
-enum class MainTab(val label: String) {
-    CONNECT("连接"),
-    DEVICES("设备簿"),
-    REMOTE("远控视窗"),
-    SETTINGS("设置与日志")
+enum class MainTab(private val labelKey: String) {
+    CONNECT("tab.connect"),
+    DEVICES("tab.devices"),
+    REMOTE("tab.remote"),
+    SETTINGS("tab.settings");
+
+    val label: String get() = L10n.t(labelKey)
 }
 
 private data class E2EConfig(
@@ -127,8 +129,10 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
     private val _connectionPhase = MutableStateFlow<ConnectionPhase>(ConnectionPhase.Idle)
     val connectionPhase: StateFlow<ConnectionPhase> = _connectionPhase.asStateFlow()
 
-    private val _statusMessage = MutableStateFlow("未连接")
+    private val _statusMessage = MutableStateFlow(L10n.t("vm.disconnected"))
     val statusMessage: StateFlow<String> = _statusMessage.asStateFlow()
+
+    val appLanguage: StateFlow<AppLanguage> = L10n.selectionFlow
 
     private val _linkMode = MutableStateFlow("")
     val linkMode: StateFlow<String> = _linkMode.asStateFlow()
@@ -289,6 +293,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
     }
 
     init {
+        L10n.init(appContext)
         acquireMulticastLock()
         initNativeRuntime()
         runCatching {
@@ -299,7 +304,39 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         startNsdDiscovery()
         startDiscoveryPollingLoop()
         observeHostLogsAndAccessibility()
+        observeLanguageChanges()
         WirelessAdbActivator.refreshStatusAsync(appContext, trySilentReconnect = true)
+    }
+
+    fun setAppLanguage(lang: AppLanguage) {
+        L10n.setSelection(appContext, lang)
+    }
+
+    private fun observeLanguageChanges() {
+        viewModelScope.launch {
+            L10n.resolvedFlow.collect {
+                updater.refreshLocalizedStatus()
+                refreshLocalizedLinkBadge()
+                AndroidHostService.refreshLocalizedState()
+                WirelessAdbActivator.refreshLocalizedStatus()
+                if (_connectionPhase.value is ConnectionPhase.Idle) {
+                    _statusMessage.value = L10n.t("vm.disconnected")
+                }
+            }
+        }
+    }
+
+    private fun refreshLocalizedLinkBadge() {
+        val mode = _linkMode.value
+        val rtt = _linkRttMs.value
+        if (mode.isBlank()) return
+        val label = when (mode) {
+            "lan" -> L10n.t("vm.link_lan")
+            "wan_direct" -> L10n.t("vm.link_p2p")
+            "wan_relay" -> L10n.t("vm.link_relay")
+            else -> mode
+        }
+        _linkBadge.value = if (rtt > 0) "$label · ${rtt}ms" else label
     }
 
     private fun observeHostLogsAndAccessibility() {
@@ -498,7 +535,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
             val fresh = OpenUUNativeBridge.nativeGenerateAccessCode(false).ifBlank { "123456" }
             hostPrefs.edit().putString("host_pin", fresh).apply()
             _savedHostPin.value = fresh
-            appendLog("已生成新的本机访问密码")
+            appendLog(L10n.t("vm.log_pin_gen"))
         }
     }
 
@@ -509,9 +546,9 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                 setReferenceCounted(false)
                 acquire()
             }
-            appendLog("已启用局域网 mDNS 多播锁")
+            appendLog(L10n.t("vm.log_mcast_ok"))
         } catch (e: Throwable) {
-            appendLog("多播锁获取失败: ${e.message}")
+            appendLog(L10n.t("vm.log_mcast_fail", e.message ?: ""))
         }
     }
 
@@ -520,9 +557,9 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
             val tlsRc = OpenUUNativeBridge.nativeInitAndroidContext(appContext)
             if (tlsRc != 0) {
                 Log.w(TAG, "nativeInitAndroidContext returned $tlsRc")
-                appendLog("Android TLS 校验器初始化异常 (rc=$tlsRc)")
+                appendLog(L10n.t("vm.log_tls_err", tlsRc))
             } else {
-                appendLog("Android TLS 校验器已初始化")
+                appendLog(L10n.t("vm.log_tls_ok"))
             }
 
             val cfgDir = appContext.filesDir.absolutePath
@@ -532,7 +569,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
             val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "OpenUU-Android" }
             runtimeHandle = OpenUUNativeBridge.nativeCreateRuntime(deviceName, this)
             if (runtimeHandle == 0L) {
-                appendLog("ERROR: openuu_runtime_create 失败")
+                appendLog(L10n.t("vm.log_rt_fail"))
                 return
             }
 
@@ -540,10 +577,10 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
             registerNetworkChangeMonitor()
             ensureInitialHostPin()
             refreshIdentityAndDeviceBook()
-            appendLog("OpenUU Core 已就绪 ($deviceName)")
+            appendLog(L10n.t("vm.log_core_ready", deviceName))
         } catch (e: Throwable) {
             Log.e(TAG, "Failed to init native runtime", e)
-            appendLog("初始化内核异常: ${e.message}")
+            appendLog(L10n.t("vm.log_core_err", e.message ?: ""))
         }
     }
 
@@ -725,14 +762,15 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         val cleanTarget = DeviceBookRepository.sanitizeTargetForUse(target)
         if (cleanTarget.isEmpty() || runtimeHandle == 0L) return
         clearWindowTrackingState()
-        _connectionPhase.value = ConnectionPhase.Connecting("正在连接 $cleanTarget...")
-        _statusMessage.value = "正在连接 $cleanTarget..."
-        _linkBadge.value = "握手中..."
-        appendLog("发起智能连接: $cleanTarget")
+        val msg = L10n.t("vm.connecting_to", cleanTarget)
+        _connectionPhase.value = ConnectionPhase.Connecting(msg)
+        _statusMessage.value = msg
+        _linkBadge.value = L10n.t("vm.handshaking")
+        appendLog(L10n.t("vm.log_smart_connect", cleanTarget))
         val rc = OpenUUNativeBridge.nativeConnectSmart(runtimeHandle, cleanTarget, defaultPort, pin.trim())
         if (rc != 0) {
-            _connectionPhase.value = ConnectionPhase.Error("连接参数无效 (rc=$rc)")
-            appendLog("connectSmart 返回错误码 $rc")
+            _connectionPhase.value = ConnectionPhase.Error(L10n.t("vm.err_invalid_params", rc))
+            appendLog(L10n.t("vm.log_smart_err", rc))
         }
     }
 
@@ -740,13 +778,14 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         val cleanIp = hostIp.trim()
         if (cleanIp.isEmpty() || runtimeHandle == 0L) return
         clearWindowTrackingState()
-        _connectionPhase.value = ConnectionPhase.Connecting("正在连接 $cleanIp:$port...")
-        _statusMessage.value = "正在连接 $cleanIp:$port..."
-        _linkBadge.value = "直连握手中..."
-        appendLog("发起局域网直连: $cleanIp:$port")
+        val msg = L10n.t("vm.connecting_to", "$cleanIp:$port")
+        _connectionPhase.value = ConnectionPhase.Connecting(msg)
+        _statusMessage.value = msg
+        _linkBadge.value = L10n.t("vm.direct_handshaking")
+        appendLog(L10n.t("vm.log_lan_connect", cleanIp, port))
         val rc = OpenUUNativeBridge.nativeConnectClient(runtimeHandle, cleanIp, port, pin.trim())
         if (rc != 0) {
-            _connectionPhase.value = ConnectionPhase.Error("直连参数无效 (rc=$rc)")
+            _connectionPhase.value = ConnectionPhase.Error(L10n.t("vm.err_invalid_direct", rc))
         }
     }
 
@@ -762,8 +801,8 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         }
         resetSessionState()
         _connectionPhase.value = ConnectionPhase.Idle
-        _statusMessage.value = "已断开连接"
-        appendLog("已主动断开连接")
+        _statusMessage.value = L10n.t("vm.disconnected_done")
+        appendLog(L10n.t("vm.log_user_disc"))
     }
 
     private fun clearWindowTrackingState() {
@@ -922,7 +961,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
 
     fun openRemoteApp(bundleId: String, appName: String = bundleId) {
         if (runtimeHandle == 0L) return
-        appendLog("打开远程应用: $appName ($bundleId)")
+        appendLog(L10n.t("vm.log_open_app", appName, bundleId))
         userPausedAtLauncher = false
         _showAppLauncher.value = false
         val hadActive = activeWindowIdAtomic != 0
@@ -936,7 +975,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
     }
 
     fun openFullDesktop() {
-        openRemoteApp(OpenUUConstants.FULL_DESKTOP_BUNDLE_ID, "Mac 整屏桌面")
+        openRemoteApp(OpenUUConstants.FULL_DESKTOP_BUNDLE_ID, L10n.t("device.mac_full_desktop"))
     }
 
     fun selectRemoteWindow(windowId: Int) {
@@ -1002,7 +1041,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                     OpenUUNativeBridge.nativeRequestKeyframe(runtimeHandle, match.windowId)
                 }
                 val seq = ++windowNoticeSeq
-                _windowSwitchNotice.value = "返回窗口 · ${match.displayTitle}"
+                _windowSwitchNotice.value = L10n.t("vm.notice_back_win", match.displayTitle)
                 viewModelScope.launch {
                     delay(1800L)
                     if (windowNoticeSeq == seq) {
@@ -1177,7 +1216,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
             resolved.preferHevc
         )
         appendLog(
-            "画质档位已同步: ${_streamQualityPreset.value.shortLabel} " +
+            L10n.t("vm.log_quality_synced", _streamQualityPreset.value.shortLabel) +
                 "(${resolved.maxLongEdge}P · ${resolved.maxFps}fps · ${resolved.maxBitrateKbps}kbps)"
         )
     }
@@ -1501,9 +1540,9 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         if (runtimeHandle == 0L || winId == 0 || width <= 0f || height <= 0f) return
         val rc = OpenUUNativeBridge.nativeSendResizeWindow(runtimeHandle, winId, width, height)
         if (rc == 0) {
-            appendLog("已请求调整远程窗口尺寸: ${width.toInt()}×${height.toInt()}")
+            appendLog(L10n.t("vm.log_resize_ok", width.toInt(), height.toInt()))
         } else {
-            appendLog("调整远程窗口尺寸失败 (rc=$rc)")
+            appendLog(L10n.t("vm.log_resize_fail", rc))
         }
     }
 
@@ -1519,7 +1558,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         if (text.isEmpty()) return
         runCatching {
             clipboardManager?.setPrimaryClip(ClipData.newPlainText(label, text))
-            appendLog("已复制 $label 到剪贴板")
+            appendLog(L10n.t("vm.log_copied", label))
         }
     }
 
@@ -1528,7 +1567,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         val hash = sha256Hex(text.toByteArray(Charsets.UTF_8))
         lastSyncedClipHash = hash
         OpenUUNativeBridge.nativeSendClipboardText(runtimeHandle, hash, text)
-        appendLog("已同步剪贴板文本至 Mac (${text.length} 字)")
+        appendLog(L10n.t("vm.log_clip_sent", text.length))
     }
 
     fun pushLocalClipboardToHost(silent: Boolean = false) {
@@ -1544,14 +1583,14 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         lastSyncedClipHash = hash
         OpenUUNativeBridge.nativeSendClipboardText(runtimeHandle, hash, text)
         if (!silent) {
-            appendLog("已推送本机剪贴板至 Mac (${text.length} 字)")
+            appendLog(L10n.t("vm.log_clip_pushed", text.length))
         }
     }
 
     fun sendPickedFileUri(uri: Uri) {
         val winId = activeWindowIdAtomic
         if (runtimeHandle == 0L || winId == 0) {
-            appendLog("请先打开一个远程窗口再发送文件")
+            appendLog(L10n.t("vm.log_open_win_first"))
             return
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -1564,7 +1603,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                         input.copyTo(output)
                     }
                 } ?: run {
-                    appendLog("无法读取所选文件")
+                    appendLog(L10n.t("vm.log_file_read_err"))
                     return@launch
                 }
                 val (lw, lh) = currentLogicalSize()
@@ -1578,9 +1617,9 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                     filename,
                     destFile.absolutePath
                 )
-                appendLog(if (rc == 0) "已发送文件至远程窗口: $filename" else "发送文件失败 (rc=$rc)")
+                appendLog(if (rc == 0) L10n.t("vm.log_file_sent", filename) else L10n.t("vm.log_file_fail", rc))
             } catch (e: Throwable) {
-                appendLog("文件发送异常: ${e.message}")
+                appendLog(L10n.t("vm.log_file_exc", e.message ?: ""))
             }
         }
     }
@@ -1630,9 +1669,9 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         val rc = OpenUUNativeBridge.nativeSetWanConfigJson(runtimeHandle, config.toJson())
         if (rc == 0) {
             refreshIdentityAndDeviceBook()
-            appendLog("WAN 配置已保存 (${config.coordUrl})")
+            appendLog(L10n.t("vm.log_wan_saved", config.coordUrl))
         } else {
-            appendLog("保存 WAN 配置失败 (rc=$rc)")
+            appendLog(L10n.t("vm.log_wan_fail", rc))
         }
     }
 
@@ -1641,7 +1680,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         val rc = OpenUUNativeBridge.nativeRemoveTrustedPeer(runtimeHandle, deviceId)
         if (rc == 0) {
             refreshIdentityAndDeviceBook()
-            appendLog("已移除信任设备: $deviceId")
+            appendLog(L10n.t("vm.log_trust_revoked", deviceId))
         }
     }
 
@@ -1733,13 +1772,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                 is ControlEvent.LinkQuality -> {
                     _linkMode.value = evt.linkMode
                     _linkRttMs.value = evt.rttMs
-                    val label = when (evt.linkMode) {
-                        "lan" -> "LAN 直连"
-                        "wan_direct" -> "P2P 直连"
-                        "wan_relay" -> "中继"
-                        else -> evt.linkMode
-                    }
-                    _linkBadge.value = if (evt.rttMs > 0) "$label · ${evt.rttMs}ms" else label
+                    refreshLocalizedLinkBadge()
                     if (_streamQualityPreset.value == StreamQualityPreset.AUTO) {
                         syncStreamQualityToHost(force = false)
                     }
@@ -1782,7 +1815,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                         }
                         selectRemoteWindow(targetNew.windowId)
                         val seq = ++windowNoticeSeq
-                        _windowSwitchNotice.value = "新窗口 · ${targetNew.displayTitle}"
+                        _windowSwitchNotice.value = L10n.t("vm.notice_new_win", targetNew.displayTitle)
                         viewModelScope.launch {
                             delay(2400L)
                             if (windowNoticeSeq == seq) {
@@ -1819,7 +1852,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                         lastSyncedClipHash = evt.contentHash
                         runCatching {
                             clipboardManager?.setPrimaryClip(ClipData.newPlainText("OpenUU", evt.text))
-                            appendLog("已接收 Mac 剪贴板文本 (${evt.text.length} 字)")
+                            appendLog(L10n.t("vm.log_clip_recv", evt.text.length))
                         }
                     }
                 }
@@ -1839,10 +1872,10 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                     }
                 }
                 is ControlEvent.BadgeUpdate -> {
-                    appendLog("角标更新: ${evt.appBundleId} -> ${evt.badgeText}")
+                    appendLog(L10n.t("vm.log_badge", evt.appBundleId, evt.badgeText))
                 }
                 is ControlEvent.FileDrop -> {
-                    appendLog("收到远程文件: ${evt.localPath}")
+                    appendLog(L10n.t("vm.log_file_recv", evt.localPath))
                 }
                 else -> {}
             }
@@ -1899,8 +1932,9 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
     override fun onStatus(msg: String) {
         Log.i(TAG, "status: $msg")
         viewModelScope.launch(Dispatchers.Main.immediate) {
-            _statusMessage.value = msg
-            appendLog(msg)
+            val localizedMsg = L10n.translateCoreMessage(msg)
+            _statusMessage.value = localizedMsg
+            appendLog(localizedMsg)
             when {
                 msg.startsWith("connected to host:") -> {
                     val hostName = msg.removePrefix("connected to host:")
@@ -1925,11 +1959,12 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                     }
                 }
                 msg.startsWith("connect failed:") -> {
-                    val reason = msg.removePrefix("connect failed:").trim()
+                    val rawReason = msg.removePrefix("connect failed:").trim()
+                    val reason = L10n.translateCoreMessage(rawReason)
                     resetSessionState()
                     _connectionPhase.value = ConnectionPhase.Error(reason)
                     if (e2eConfig != null) {
-                        Log.e(E2E_TAG, "CONNECT_FAILED reason=$reason")
+                        Log.e(E2E_TAG, "CONNECT_FAILED reason=$rawReason")
                     }
                 }
                 msg.contains("disconnected") -> {
@@ -1938,7 +1973,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                 }
                 else -> {
                     if (_connectionPhase.value.isConnecting) {
-                        _connectionPhase.value = ConnectionPhase.Connecting(msg)
+                        _connectionPhase.value = ConnectionPhase.Connecting(localizedMsg)
                     }
                 }
             }

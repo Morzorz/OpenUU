@@ -112,7 +112,7 @@ final class ClipboardSyncManager {
         lastAppliedWasImage = singleImage
 
         let names = existing.map(\.lastPathComponent).joined(separator: ", ")
-        onStatusLog?("已同步对端文件到剪贴板，可直接 ⌘V 粘贴: \(names)")
+        onStatusLog?(L10n.f("log.clipboard_synced_files", names))
     }
 
     func applyRemoteClipboard(hash: String, clipKind: Int32, text: String?, mimeType: String?, imageBase64: String?) {
@@ -136,7 +136,7 @@ final class ClipboardSyncManager {
             lastObservedChangeCount = pb.changeCount
             postApplyCooldownUntil = CFAbsoluteTimeGetCurrent() + 0.8
             lastAppliedWasImage = false
-            onStatusLog?("已同步对端文本剪贴板 (\(text.count) 字)")
+            onStatusLog?(L10n.f("log.clipboard_synced_text", text.count))
 
         case 1: // IMAGE
             guard let b64 = imageBase64, !b64.isEmpty,
@@ -166,7 +166,7 @@ final class ClipboardSyncManager {
             postApplyCooldownUntil = CFAbsoluteTimeGetCurrent() + 1.0
             lastAppliedWasImage = true
             let kb = max(1, data.count / 1024)
-            onStatusLog?("已同步对端图片剪贴板 (\(kb) KB)")
+            onStatusLog?(L10n.f("log.clipboard_synced_image", kb))
 
         default:
             break

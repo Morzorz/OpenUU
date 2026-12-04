@@ -324,7 +324,7 @@ fun RemoteWorkspaceView(
     val rttPillText = when {
         linkRttMs > 0 -> "${linkRttMs}ms"
         linkBadge.isNotBlank() -> linkBadge.substringBefore(" ")
-        else -> "在线"
+        else -> tr("online.short")
     }
 
     val handleCloseTab: (Int) -> Unit = { winId ->
@@ -338,7 +338,7 @@ fun RemoteWorkspaceView(
     val toggleTouch: () -> Unit = {
         val next = if (touchMode == TouchMode.DIRECT_TOUCH) TouchMode.TRACKPAD else TouchMode.DIRECT_TOUCH
         viewModel.setTouchMode(next)
-        showGestureToast("已切换至 ${next.label}")
+        showGestureToast(L10n.t("ws.toast_mode", next.label))
     }
 
     val dockTabStrip = !isImmersiveFullscreen || pinLandscapeTabBar
@@ -362,16 +362,16 @@ fun RemoteWorkspaceView(
             selectedWindowId != 0 && showKeyboardDock -> closeKeyboardAndIme()
             selectedWindowId != 0 && activePopovers.isNotEmpty() -> {
                 viewModel.dismissActivePopoversViaEsc()
-                showGestureToast("已关闭右键菜单")
+                showGestureToast(L10n.t("ws.toast_close_ctx"))
             }
             selectedWindowId != 0 && manualFullscreen -> {
                 viewModel.setManualFullscreen(false)
-                showGestureToast("已退出全屏")
+                showGestureToast(L10n.t("ws.toast_exit_fs"))
             }
             selectedWindowId != 0 && zoom > 1.02f -> {
                 zoom = 1f
                 pan = Offset.Zero
-                showGestureToast("已恢复默认比例")
+                showGestureToast(L10n.t("ws.toast_reset_zoom"))
             }
             selectedWindowId != 0 && viewModel.canNavigateBackWindow() -> {
                 viewModel.navigateBackWindow()
@@ -450,15 +450,15 @@ fun RemoteWorkspaceView(
                         onTransientToast = ::showGestureToast,
                         onThreeFingerTap = {
                             toggleKeyboardDockAndIme()
-                            showGestureToast(if (showKeyboardDock) "三指 · 已呼出输入法与按键栏" else "三指 · 已收起键盘栏")
+                            showGestureToast(if (showKeyboardDock) L10n.t("ws.toast_kbd_open") else L10n.t("ws.toast_kbd_close"))
                         },
                         onThreeFingerVerticalSwipe = {
                             if (isImmersiveFullscreen && !pinLandscapeTabBar) {
                                 manualTabStripRevealed = !manualTabStripRevealed
-                                showGestureToast(if (manualTabStripRevealed) "三指 · 已展开标签栏" else "三指 · 已收起标签栏")
+                                showGestureToast(if (manualTabStripRevealed) L10n.t("ws.toast_tab_open") else L10n.t("ws.toast_tab_close"))
                             } else {
                                 viewModel.toggleManualFullscreen()
-                                showGestureToast("三指 · 切换全屏")
+                                showGestureToast(L10n.t("ws.toast_toggle_fs"))
                             }
                         },
                         onViewportLogicalSizeChanged = { viewportLogicalSize = it }
@@ -570,7 +570,7 @@ fun RemoteWorkspaceView(
                     ) {
                         Box(Modifier.size(6.dp).clip(CircleShape).background(WsOnline))
                         Text(
-                            text = "${normalWindows.size} 窗",
+                            text = tr("ws.win_count", normalWindows.size),
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = WsTextPrimary
@@ -578,7 +578,7 @@ fun RemoteWorkspaceView(
                     }
                     Box(Modifier.width(0.5.dp).height(14.dp).background(WsBorder))
                     Text(
-                        text = "菜单",
+                        text = tr("ws.menu"),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Medium,
                         color = WsTextMuted,
@@ -671,7 +671,7 @@ fun RemoteWorkspaceView(
             onDismiss = { showSessionSheet = false },
             onSelectQuality = { preset ->
                 viewModel.setStreamQualityPreset(preset)
-                showGestureToast("画质已切换为「${preset.shortLabel}」")
+                showGestureToast(L10n.t("ws.toast_quality", preset.shortLabel))
             },
             onToggleFitMode = {
                 viewModel.toggleVideoFitMode()
@@ -693,12 +693,12 @@ fun RemoteWorkspaceView(
             onPushClipboard = {
                 showSessionSheet = false
                 viewModel.pushLocalClipboardToHost(silent = false)
-                showGestureToast("已推送剪贴板至 Mac")
+                showGestureToast(L10n.t("ws.toast_clip_pushed"))
             },
             onRefreshKeyframe = {
                 showSessionSheet = false
                 viewModel.requestKeyframeNow()
-                showGestureToast("已请求刷新关键帧")
+                showGestureToast(L10n.t("ws.toast_keyframe"))
             },
             onResizeToViewport = {
                 showSessionSheet = false
@@ -716,7 +716,7 @@ fun RemoteWorkspaceView(
     if (showLastWindowCloseSheet) {
         val soleWindow = normalWindows.firstOrNull()
         LastWindowCloseSheet(
-            windowTitle = soleWindow?.displayTitle ?: "当前窗口",
+            windowTitle = soleWindow?.displayTitle ?: tr("ws.current_window"),
             hostName = hostName,
             onDismiss = { showLastWindowCloseSheet = false },
             onCloseRemoteWindow = {
@@ -777,7 +777,7 @@ private fun WindowTabStrip(
                 Box(modifier = Modifier.size(26.dp), contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "返回上一步",
+                        contentDescription = tr("ws.a11y_step_back"),
                         tint = WsTextPrimary,
                         modifier = Modifier.size(15.dp)
                     )
@@ -799,12 +799,12 @@ private fun WindowTabStrip(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Apps,
-                            contentDescription = "应用",
+                            contentDescription = tr("ws.apps"),
                             tint = if (showAppLauncher) WsBg else WsTextPrimary,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "应用",
+                            text = tr("ws.apps"),
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = if (showAppLauncher) WsBg else WsTextPrimary
@@ -850,7 +850,7 @@ private fun WindowTabStrip(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "关闭窗口",
+                                    contentDescription = tr("ws.a11y_close_win"),
                                     tint = if (active) WsTextMuted else Color(0xFF63636E),
                                     modifier = Modifier.size(12.dp)
                                 )
@@ -895,7 +895,7 @@ private fun WindowTabStrip(
                 Box(modifier = Modifier.size(26.dp), contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Rounded.Keyboard,
-                        contentDescription = "键盘",
+                        contentDescription = tr("ws.a11y_keyboard"),
                         tint = if (showKeyboardDock) WsBg else WsTextPrimary,
                         modifier = Modifier.size(15.dp)
                     )
@@ -923,7 +923,7 @@ private fun WindowTabStrip(
                     )
                     Icon(
                         imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "会话菜单",
+                        contentDescription = tr("ws.a11y_session_menu"),
                         tint = WsTextMuted,
                         modifier = Modifier.size(13.dp)
                     )
@@ -940,7 +940,7 @@ private fun WindowTabStrip(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "收起标签栏",
+                        contentDescription = tr("ws.a11y_collapse_bar"),
                         tint = WsTextMuted,
                         modifier = Modifier.size(14.dp)
                     )
@@ -1031,7 +1031,7 @@ private fun SessionControlSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("画质与传输效率", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = WsTextPrimary)
+                        Text(tr("ws.quality_header"), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = WsTextPrimary)
                         val liveW = if (videoTelemetry.actualWidth > 0) videoTelemetry.actualWidth else videoTelemetry.width
                         val liveH = if (videoTelemetry.actualHeight > 0) videoTelemetry.actualHeight else videoTelemetry.height
                         if (hasActiveWindow && liveW > 0 && liveH > 0) {
@@ -1111,7 +1111,7 @@ private fun SessionControlSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("画面比例", fontSize = 13.sp, color = WsTextMuted)
+                        Text(tr("ws.zoom_label"), fontSize = 13.sp, color = WsTextMuted)
                         Text(videoFitMode.label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = WsTextPrimary)
                     }
                 }
@@ -1123,7 +1123,7 @@ private fun SessionControlSheet(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = onZoomOut, enabled = zoom > MIN_ZOOM + 0.01f, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Rounded.Remove, contentDescription = "缩小", tint = WsTextPrimary, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Remove, contentDescription = tr("ws.a11y_zoom_out"), tint = WsTextPrimary, modifier = Modifier.size(16.dp))
                         }
                         Text(
                             text = "${(zoom * 100).roundToInt()}%",
@@ -1135,7 +1135,7 @@ private fun SessionControlSheet(
                                 .padding(horizontal = 6.dp, vertical = 8.dp)
                         )
                         IconButton(onClick = onZoomIn, enabled = zoom < MAX_ZOOM - 0.01f, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Rounded.Add, contentDescription = "放大", tint = WsTextPrimary, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Add, contentDescription = tr("ws.a11y_zoom_in"), tint = WsTextPrimary, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -1149,17 +1149,17 @@ private fun SessionControlSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
-                    SheetSwitchRow("接收远程电脑声音", remoteAudioEnabled, onToggleRemoteAudio)
+                    SheetSwitchRow(tr("ws.toggle_audio"), remoteAudioEnabled, onToggleRemoteAudio)
                     HorizontalDivider(thickness = 0.5.dp, color = WsDivider)
-                    SheetSwitchRow("远控时被控 Mac 静音", muteHostAudio, onToggleMuteHostAudio, enabled = remoteAudioEnabled)
+                    SheetSwitchRow(tr("ws.toggle_mute_host"), muteHostAudio, onToggleMuteHostAudio, enabled = remoteAudioEnabled)
                     HorizontalDivider(thickness = 0.5.dp, color = WsDivider)
-                    SheetSwitchRow("横屏固定顶部标签栏", pinLandscapeTabBar, onTogglePinLandscape)
+                    SheetSwitchRow(tr("ws.toggle_pin_bar"), pinLandscapeTabBar, onTogglePinLandscape)
                     HorizontalDivider(thickness = 0.5.dp, color = WsDivider)
                     if (!isLandscape && hasActiveWindow) {
-                        SheetSwitchRow("沉浸全屏模式", manualFullscreen, onToggleManualFullscreen)
+                        SheetSwitchRow(tr("ws.toggle_fullscreen"), manualFullscreen, onToggleManualFullscreen)
                         HorizontalDivider(thickness = 0.5.dp, color = WsDivider)
                     }
-                    SheetSwitchRow("显示性能调试浮窗 (HUD)", showDebugHud, onToggleDebugHud)
+                    SheetSwitchRow(tr("ws.toggle_hud"), showDebugHud, onToggleDebugHud)
                 }
             }
 
@@ -1171,19 +1171,19 @@ private fun SessionControlSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
-                    SheetActionRow(Icons.Rounded.UploadFile, "上传文件到当前窗口", onPickFile)
+                    SheetActionRow(Icons.Rounded.UploadFile, tr("ws.action_send_file"), onPickFile)
                     HorizontalDivider(thickness = 0.5.dp, color = WsDivider)
-                    SheetActionRow(Icons.Rounded.ContentPaste, "推送本机剪贴板到 Mac", onPushClipboard)
+                    SheetActionRow(Icons.Rounded.ContentPaste, tr("ws.action_push_clip"), onPushClipboard)
                     if (hasActiveWindow) {
                         HorizontalDivider(thickness = 0.5.dp, color = WsDivider)
-                        SheetActionRow(Icons.Rounded.AspectRatio, "调整远程窗口适应屏幕", onResizeToViewport)
+                        SheetActionRow(Icons.Rounded.AspectRatio, tr("ws.action_resize_win"), onResizeToViewport)
                         HorizontalDivider(thickness = 0.5.dp, color = WsDivider)
-                        SheetActionRow(Icons.Rounded.Refresh, "刷新视频关键帧", onRefreshKeyframe)
+                        SheetActionRow(Icons.Rounded.Refresh, tr("ws.action_keyframe"), onRefreshKeyframe)
                     }
                     HorizontalDivider(thickness = 0.5.dp, color = WsDivider)
-                    SheetActionRow(Icons.AutoMirrored.Rounded.HelpOutline, "触控手势指南", onOpenGestureGuide)
+                    SheetActionRow(Icons.AutoMirrored.Rounded.HelpOutline, tr("ws.action_gestures"), onOpenGestureGuide)
                     HorizontalDivider(thickness = 0.5.dp, color = WsDivider)
-                    SheetActionRow(Icons.AutoMirrored.Rounded.ArrowBack, "返回主机列表（保持连接）", onBackToHosts)
+                    SheetActionRow(Icons.AutoMirrored.Rounded.ArrowBack, tr("ws.action_back_hosts"), onBackToHosts)
                 }
             }
 
@@ -1202,7 +1202,7 @@ private fun SessionControlSheet(
                 ) {
                     Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, tint = WsDanger, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(7.dp))
-                    Text("断开远控连接", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = WsDanger)
+                    Text(tr("ws.action_disconnect"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = WsDanger)
                 }
             }
         }
@@ -1262,14 +1262,14 @@ private fun LastWindowCloseSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "关闭「$windowTitle」",
+                text = tr("ws.close_dialog_title", windowTitle),
                 style = MaterialTheme.typography.titleMedium,
                 color = WsTextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "这是当前会话中最后一个打开的窗口，请选择操作：",
+                text = tr("ws.last_window_msg"),
                 style = MaterialTheme.typography.bodySmall,
                 color = WsTextMuted
             )
@@ -1281,9 +1281,9 @@ private fun LastWindowCloseSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
-                    SheetActionRow(Icons.Rounded.Close, "在 Mac 上关闭该窗口 (⌘W)", onCloseRemoteWindow)
+                    SheetActionRow(Icons.Rounded.Close, tr("ws.close_on_host"), onCloseRemoteWindow)
                     HorizontalDivider(thickness = 0.5.dp, color = WsDivider)
-                    SheetActionRow(Icons.Rounded.Apps, "切换其他远程应用", onSwitchApps)
+                    SheetActionRow(Icons.Rounded.Apps, tr("ws.switch_other_app"), onSwitchApps)
                 }
             }
 
@@ -1301,7 +1301,7 @@ private fun LastWindowCloseSheet(
                 ) {
                     Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, tint = WsDanger, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(7.dp))
-                    Text("断开与 $hostName 的远控连接", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = WsDanger)
+                    Text(tr("ws.disconnect_host", hostName), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = WsDanger)
                 }
             }
         }
@@ -1337,12 +1337,12 @@ private fun RemoteAppLauncherGrid(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("搜索远程 Mac 应用...", style = MaterialTheme.typography.bodySmall, color = WsTextMuted) },
+                placeholder = { Text(tr("ws.search_apps"), style = MaterialTheme.typography.bodySmall, color = WsTextMuted) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = WsTextMuted, modifier = Modifier.size(18.dp)) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Rounded.Close, contentDescription = "清除", tint = WsTextMuted, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Close, contentDescription = tr("a11y.clear"), tint = WsTextMuted, modifier = Modifier.size(16.dp))
                         }
                     }
                 },
@@ -1365,7 +1365,7 @@ private fun RemoteAppLauncherGrid(
                 border = BorderStroke(0.5.dp, WsBorder)
             ) {
                 Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = "刷新应用列表", tint = WsTextPrimary, modifier = Modifier.size(19.dp))
+                    Icon(Icons.Rounded.Refresh, contentDescription = tr("ws.a11y_refresh_apps"), tint = WsTextPrimary, modifier = Modifier.size(19.dp))
                 }
             }
         }
@@ -1396,8 +1396,8 @@ private fun RemoteAppLauncherGrid(
                             Icon(Icons.Rounded.DesktopMac, contentDescription = null, tint = WsTextPrimary, modifier = Modifier.size(20.dp))
                         }
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("整台桌面", style = MaterialTheme.typography.titleSmall, color = WsTextPrimary)
-                            Text("镜像完整 macOS 主显示器画面", style = MaterialTheme.typography.bodySmall, color = WsTextMuted)
+                            Text(tr("ws.full_desktop_title"), style = MaterialTheme.typography.titleSmall, color = WsTextPrimary)
+                            Text(tr("ws.full_desktop_sub"), style = MaterialTheme.typography.bodySmall, color = WsTextMuted)
                         }
                     }
                 }
@@ -1407,7 +1407,7 @@ private fun RemoteAppLauncherGrid(
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Box(modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
                         Text(
-                            text = if (apps.isEmpty()) "正在获取 Mac 运行中的应用..." else "无匹配应用",
+                            text = if (apps.isEmpty()) tr("ws.loading_apps") else tr("ws.no_matching_apps"),
                             style = MaterialTheme.typography.bodySmall,
                             color = WsTextMuted
                         )
@@ -1456,7 +1456,7 @@ private fun RemoteAppLauncherGrid(
                             )
                             if (app.windowCount > 0) {
                                 Text(
-                                    text = "${app.windowCount} 窗",
+                                    text = tr("ws.win_count", app.windowCount),
                                     fontSize = 10.5.sp,
                                     color = WsTextMuted
                                 )
@@ -1811,7 +1811,7 @@ private fun RemoteVideoCanvas(
                             dispatchMouseEvent(n, MOUSE_MOVE, BUTTON_RIGHT, 0)
                             dispatchMouseEvent(n, MOUSE_DOWN, BUTTON_RIGHT, 1)
                             dispatchMouseEvent(n, MOUSE_UP, BUTTON_RIGHT, 1)
-                            onTransientToastLatest("右键点击")
+                            onTransientToastLatest(L10n.t("ws.toast_right_click"))
                         },
                         onDragStart = { n ->
                             dispatchMouseEvent(n, MOUSE_MOVE, BUTTON_LEFT, 0)
@@ -1859,7 +1859,7 @@ private fun RemoteVideoCanvas(
                 modifier = Modifier.align(Alignment.Center)
             ) {
                 Text(
-                    text = "正在等待 Mac 视频关键帧...",
+                    text = tr("ws.waiting_keyframe"),
                     style = MaterialTheme.typography.bodySmall,
                     color = WsTextPrimary,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
@@ -1912,8 +1912,8 @@ private fun RemoteVideoCanvas(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Rounded.ZoomOutMap, contentDescription = "重置缩放", tint = WsTextPrimary, modifier = Modifier.size(13.dp))
-                    Text(String.format(Locale.US, "%.1fx 重置", zoom), fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = WsTextPrimary)
+                    Icon(Icons.Rounded.ZoomOutMap, contentDescription = tr("ws.a11y_reset_zoom"), tint = WsTextPrimary, modifier = Modifier.size(13.dp))
+                    Text(tr("ws.zoom_reset_btn", zoom), fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = WsTextPrimary)
                 }
             }
         }
@@ -2025,7 +2025,7 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             onVisualStateChange(
                                 GestureVisualState(
-                                    persistentBadge = "拖拽就绪 · 移动拖拽",
+                                    persistentBadge = L10n.t("ws.badge_drag_ready"),
                                     isLongPressArmed = true,
                                     directTouchRingPos = if (touchMode == TouchMode.DIRECT_TOUCH) lastSinglePos else null
                                 )
@@ -2034,7 +2034,7 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
                             rightClickArmed = true
                             onVisualStateChange(
                                 GestureVisualState(
-                                    persistentBadge = "按住拖动 / 抬起右键",
+                                    persistentBadge = L10n.t("ws.badge_drag_or_right"),
                                     isLongPressArmed = true,
                                     directTouchRingPos = if (touchMode == TouchMode.DIRECT_TOUCH) lastSinglePos else null
                                 )
@@ -2159,7 +2159,7 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
                             val ratio = if (curZ > 0f) nextZ / curZ else 1f
                             val rel = centroid - getBaseRect().center
                             onUpdateZoomPan(nextZ, (getPan() - rel) * ratio + rel + panChange)
-                            onVisualStateChange(GestureVisualState(persistentBadge = String.format(Locale.US, "缩放 %.1fx", nextZ)))
+                            onVisualStateChange(GestureVisualState(persistentBadge = L10n.t("ws.badge_zoom", nextZ)))
                         }
                         GestureSubMode.TWO_FINGER_SCROLL -> if (panChange != Offset.Zero) {
                             val anchor = if (touchMode == TouchMode.DIRECT_TOUCH) screenToNormalized(centroid) else getCursor()
@@ -2214,7 +2214,7 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
                                     currentDragNorm = moveN
                                     onDragStart(startN)
                                     onDragMove(moveN)
-                                    onVisualStateChange(GestureVisualState("拖拽中...", isDragging = true, directTouchRingPos = curPos))
+                                    onVisualStateChange(GestureVisualState(L10n.t("ws.badge_dragging"), isDragging = true, directTouchRingPos = curPos))
                                 } else {
                                     val startC = getCursor()
                                     val nextC = trackpadNextCursor(curPos - downPos)
@@ -2222,7 +2222,7 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
                                     onDragStart(startC)
                                     onUpdateCursorAndAutoPan(nextC)
                                     onDragMove(nextC)
-                                    onVisualStateChange(GestureVisualState("拖拽中...", isDragging = true))
+                                    onVisualStateChange(GestureVisualState(L10n.t("ws.badge_dragging"), isDragging = true))
                                 }
                             } else if (touchMode == TouchMode.DIRECT_TOUCH) {
                                 mode = GestureSubMode.VIEWPORT_PAN
@@ -2243,7 +2243,7 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
                             val nextN = screenToNormalized(curPos)
                             currentDragNorm = nextN
                             onDragMove(nextN)
-                            onVisualStateChange(GestureVisualState("拖拽中...", isDragging = true, directTouchRingPos = curPos))
+                            onVisualStateChange(GestureVisualState(L10n.t("ws.badge_dragging"), isDragging = true, directTouchRingPos = curPos))
                         } else {
                             val nextC = trackpadNextCursor(delta)
                             currentDragNorm = nextC
@@ -2354,7 +2354,7 @@ private fun DebugTelemetryHud(
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = String.format(Locale.US, "%.2f Mbps · %d帧 · %s/%s", telemetry.bitrateMbps, telemetry.decodedFrames, touchMode.label, videoFitMode.label),
+                text = tr("ws.hud_stats", telemetry.bitrateMbps, telemetry.decodedFrames, touchMode.label, videoFitMode.label),
                 color = WsTextPrimary,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp
@@ -2651,37 +2651,39 @@ private class DirectRemoteImeEditText(context: Context) : EditText(context) {
     }
 }
 
-private enum class SimKeyPage(val label: String) {
-    MAIN("常用按键"),
-    COMBOS("组合键"),
-    FKEYS("F1-F12")
+private enum class SimKeyPage(private val labelKey: String?) {
+    MAIN("kbd.page_main"),
+    COMBOS("kbd.page_combos"),
+    FKEYS(null);
+
+    val label: String get() = labelKey?.let { L10n.t(it) } ?: "F1-F12"
 }
 
 private data class SimComboDef(
     val keyHint: String,
-    val subtitle: String,
+    val subtitleKey: String,
     val keyCode: Int,
     val modifiers: Int
 )
 
 private val SimComboRows: List<List<SimComboDef>> = listOf(
     listOf(
-        SimComboDef("⌘A", "全选", MacKeyCodes.A, MacModifiers.COMMAND),
-        SimComboDef("⌘S", "保存", MacKeyCodes.S, MacModifiers.COMMAND),
-        SimComboDef("⌘F", "查找", MacKeyCodes.F, MacModifiers.COMMAND),
-        SimComboDef("⌘R", "刷新", MacKeyCodes.R, MacModifiers.COMMAND)
+        SimComboDef("⌘A", "kbd.select_all", MacKeyCodes.A, MacModifiers.COMMAND),
+        SimComboDef("⌘S", "kbd.save", MacKeyCodes.S, MacModifiers.COMMAND),
+        SimComboDef("⌘F", "kbd.find", MacKeyCodes.F, MacModifiers.COMMAND),
+        SimComboDef("⌘R", "kbd.refresh", MacKeyCodes.R, MacModifiers.COMMAND)
     ),
     listOf(
-        SimComboDef("⌘T", "新标签", MacKeyCodes.T, MacModifiers.COMMAND),
-        SimComboDef("⌘W", "关窗口", MacKeyCodes.W, MacModifiers.COMMAND),
-        SimComboDef("⌘N", "新建", MacKeyCodes.N, MacModifiers.COMMAND),
-        SimComboDef("⌘Space", "搜索", MacKeyCodes.SPACE, MacModifiers.COMMAND)
+        SimComboDef("⌘T", "kbd.new_tab", MacKeyCodes.T, MacModifiers.COMMAND),
+        SimComboDef("⌘W", "kbd.close_win", MacKeyCodes.W, MacModifiers.COMMAND),
+        SimComboDef("⌘N", "kbd.new_doc", MacKeyCodes.N, MacModifiers.COMMAND),
+        SimComboDef("⌘Space", "kbd.search", MacKeyCodes.SPACE, MacModifiers.COMMAND)
     ),
     listOf(
-        SimComboDef("⌘Tab", "切应用", MacKeyCodes.TAB, MacModifiers.COMMAND),
-        SimComboDef("⌃←", "左桌面", MacKeyCodes.LEFT, MacModifiers.CONTROL),
-        SimComboDef("⌃→", "右桌面", MacKeyCodes.RIGHT, MacModifiers.CONTROL),
-        SimComboDef("⌃↑", "调度中心", MacKeyCodes.UP, MacModifiers.CONTROL)
+        SimComboDef("⌘Tab", "kbd.switch_app", MacKeyCodes.TAB, MacModifiers.COMMAND),
+        SimComboDef("⌃←", "kbd.left_space", MacKeyCodes.LEFT, MacModifiers.CONTROL),
+        SimComboDef("⌃→", "kbd.right_space", MacKeyCodes.RIGHT, MacModifiers.CONTROL),
+        SimComboDef("⌃↑", "kbd.mission_ctrl", MacKeyCodes.UP, MacModifiers.CONTROL)
     )
 )
 
@@ -2710,7 +2712,7 @@ private fun MacKeyboardAndImeDock(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "输入中: $composingPreview",
+                    text = tr("kbd.composing", composingPreview),
                     fontSize = 11.5.sp,
                     color = WsOnline,
                     fontFamily = FontFamily.Monospace,
@@ -2787,7 +2789,7 @@ private fun MacKeyboardAndImeDock(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = if (isImeActive) Icons.Rounded.KeyboardHide else Icons.Rounded.Keyboard,
-                            contentDescription = if (isImeActive) "收起输入法" else "唤起输入法",
+                            contentDescription = if (isImeActive) tr("kbd.a11y_hide_ime") else tr("kbd.a11y_show_ime"),
                             tint = if (isImeActive) WsBg else WsTextPrimary,
                             modifier = Modifier.size(16.dp)
                         )
@@ -2805,10 +2807,10 @@ private fun MacKeyboardAndImeDock(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
-                        Text("展开", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = WsTextPrimary)
+                        Text(tr("kbd.expand"), fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = WsTextPrimary)
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowUp,
-                            contentDescription = "展开多行按键",
+                            contentDescription = tr("kbd.a11y_expand"),
                             tint = WsTextMuted,
                             modifier = Modifier.size(14.dp)
                         )
@@ -2880,7 +2882,7 @@ private fun MacKeyboardAndImeDock(
                                 modifier = Modifier.size(13.5.dp)
                             )
                             Text(
-                                text = if (isImeActive) "收输入法" else "输入法",
+                                text = if (isImeActive) tr("kbd.hide_ime_short") else tr("kbd.show_ime_short"),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = if (isImeActive) WsBg else WsTextPrimary
@@ -2900,10 +2902,10 @@ private fun MacKeyboardAndImeDock(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Text("收起", fontSize = 11.sp, color = WsTextPrimary)
+                            Text(tr("kbd.collapse"), fontSize = 11.sp, color = WsTextPrimary)
                             Icon(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "收起为单行",
+                                contentDescription = tr("kbd.a11y_collapse"),
                                 tint = WsTextMuted,
                                 modifier = Modifier.size(14.dp)
                             )
@@ -2920,7 +2922,7 @@ private fun MacKeyboardAndImeDock(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "关闭按键栏",
+                            contentDescription = tr("kbd.a11y_close_dock"),
                             tint = WsTextMuted,
                             modifier = Modifier.size(15.dp)
                         )
@@ -2945,7 +2947,7 @@ private fun MacKeyboardAndImeDock(
                                 onTrigger = { rep -> onSendKeyTap(MacKeyCodes.TAB, null, rep) }
                             )
                             SimKeyCap(
-                                label = "Space 空格",
+                                label = tr("kbd.space"),
                                 repeatable = true,
                                 modifier = Modifier.weight(1.85f),
                                 onTrigger = { rep -> onSendKeyTap(MacKeyCodes.SPACE, null, rep) }
@@ -2963,7 +2965,7 @@ private fun MacKeyboardAndImeDock(
                                 onTrigger = { rep -> onSendKeyTap(MacKeyCodes.FORWARD_DELETE, null, rep) }
                             )
                             SimKeyCap(
-                                label = "⏎ 回车",
+                                label = tr("kbd.return"),
                                 emphasized = true,
                                 modifier = Modifier.weight(1.25f),
                                 onTrigger = { rep -> onSendKeyTap(MacKeyCodes.RETURN, null, rep) }
@@ -3035,25 +3037,25 @@ private fun MacKeyboardAndImeDock(
                         ) {
                             SimKeyCap(
                                 label = "⌘C",
-                                subtitle = "复制",
+                                subtitle = tr("kbd.copy"),
                                 modifier = Modifier.weight(1f),
                                 onTrigger = { onSendKeyTap(MacKeyCodes.C, MacModifiers.COMMAND, false) }
                             )
                             SimKeyCap(
                                 label = "⌘V",
-                                subtitle = "粘贴",
+                                subtitle = tr("kbd.paste"),
                                 modifier = Modifier.weight(1f),
                                 onTrigger = { onSendKeyTap(MacKeyCodes.V, MacModifiers.COMMAND, false) }
                             )
                             SimKeyCap(
                                 label = "⌘X",
-                                subtitle = "剪切",
+                                subtitle = tr("kbd.cut"),
                                 modifier = Modifier.weight(1f),
                                 onTrigger = { onSendKeyTap(MacKeyCodes.X, MacModifiers.COMMAND, false) }
                             )
                             SimKeyCap(
                                 label = "⌘Z",
-                                subtitle = "撤销",
+                                subtitle = tr("kbd.undo"),
                                 modifier = Modifier.weight(1f),
                                 onTrigger = { onSendKeyTap(MacKeyCodes.Z, MacModifiers.COMMAND, false) }
                             )
@@ -3096,7 +3098,7 @@ private fun MacKeyboardAndImeDock(
                                 rowItems.forEach { item ->
                                     SimKeyCap(
                                         label = item.keyHint,
-                                        subtitle = item.subtitle,
+                                        subtitle = tr(item.subtitleKey),
                                         modifier = Modifier.weight(1f),
                                         onTrigger = { onSendKeyTap(item.keyCode, item.modifiers, false) }
                                     )
@@ -3144,19 +3146,19 @@ private fun MacKeyboardAndImeDock(
                         ) {
                             SimKeyCap(
                                 label = "⌘[",
-                                subtitle = "后退",
+                                subtitle = tr("kbd.back"),
                                 modifier = Modifier.weight(1f),
                                 onTrigger = { onSendKeyTap(MacKeyCodes.LEFT_BRACKET, MacModifiers.COMMAND, false) }
                             )
                             SimKeyCap(
                                 label = "⌘]",
-                                subtitle = "前进",
+                                subtitle = tr("kbd.forward"),
                                 modifier = Modifier.weight(1f),
                                 onTrigger = { onSendKeyTap(MacKeyCodes.RIGHT_BRACKET, MacModifiers.COMMAND, false) }
                             )
                             SimKeyCap(
                                 label = "⌘⇧Z",
-                                subtitle = "重做",
+                                subtitle = tr("kbd.redo"),
                                 modifier = Modifier.weight(1f),
                                 onTrigger = {
                                     onSendKeyTap(MacKeyCodes.Z, MacModifiers.COMMAND or MacModifiers.SHIFT, false)
@@ -3164,7 +3166,7 @@ private fun MacKeyboardAndImeDock(
                             )
                             SimKeyCap(
                                 label = "⌘Q",
-                                subtitle = "退出应用",
+                                subtitle = tr("kbd.quit_app"),
                                 modifier = Modifier.weight(1f),
                                 onTrigger = { onSendKeyTap(MacKeyCodes.Q, MacModifiers.COMMAND, false) }
                             )
@@ -3278,16 +3280,16 @@ private fun GestureGuideDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = WsCardBg,
-        title = { Text("触控手势指南", style = MaterialTheme.typography.titleMedium, color = WsTextPrimary) },
+        title = { Text(tr("gesture.title"), style = MaterialTheme.typography.titleMedium, color = WsTextPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val items = listOf(
-                    "单指轻点 / 双击" to "左键单击 / 双击",
-                    "长按或双击按住拖动" to "左键拖拽框选与移动窗口",
-                    "双指轻点 / 一指按住+另一指轻点" to "鼠标右键菜单",
-                    "双指捏合 / 双指滑动" to "1x–5x 画面缩放 / 平滑滚轮",
-                    "三指轻点 / 顶部键盘键" to "直接唤起手机输入法直输文字（支持退格删除）与多行模拟按键",
-                    "三指上下滑" to "展开或收起顶部窗口标签栏 / 切换全屏"
+                    tr("gesture.g1_t") to tr("gesture.g1_d"),
+                    tr("gesture.g2_t") to tr("gesture.g2_d"),
+                    tr("gesture.g3_t") to tr("gesture.g3_d"),
+                    tr("gesture.g4_t") to tr("gesture.g4_d"),
+                    tr("gesture.g5_t") to tr("gesture.g5_d"),
+                    tr("gesture.g6_t") to tr("gesture.g6_d")
                 )
                 items.forEach { (gesture, desc) ->
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -3299,7 +3301,7 @@ private fun GestureGuideDialog(onDismiss: () -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("知道了", color = WsTextPrimary, fontWeight = FontWeight.SemiBold)
+                Text(tr("btn.got_it"), color = WsTextPrimary, fontWeight = FontWeight.SemiBold)
             }
         }
     )

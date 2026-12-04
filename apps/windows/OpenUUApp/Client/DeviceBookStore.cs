@@ -146,9 +146,9 @@ public static class DeviceOnlineStateExtensions
 
     public static string GetLabel(this DeviceOnlineState state) => state switch
     {
-        DeviceOnlineState.LanOnline => "局域网在线",
-        DeviceOnlineState.WanOnline => "远程在线",
-        _ => "离线/待机"
+        DeviceOnlineState.LanOnline => L10n.T("online.lan"),
+        DeviceOnlineState.WanOnline => L10n.T("online.wan"),
+        _ => L10n.T("online.offline")
     };
 
     public static bool IsOnline(this DeviceOnlineState state) => state != DeviceOnlineState.Offline;
@@ -204,8 +204,8 @@ public sealed class ManagedRemoteDevice : ObservableBase
             if (clean.StartsWith("openuu://", StringComparison.OrdinalIgnoreCase))
             {
                 if (DeviceCode.Length == 9)
-                    return $"{DeviceCodeFormatter.FormatInput(DeviceCode)} (直连串)";
-                return "跨网直连串 (openuu://…)";
+                    return L10n.F("book.ticket_with_code", DeviceCodeFormatter.FormatInput(DeviceCode));
+                return L10n.T("book.ticket_only");
             }
             return Port == 39481 ? clean : $"{clean}:{Port}";
         }
@@ -318,7 +318,7 @@ public sealed class DeviceBookStore : ObservableBase
                 list.Add(new ManagedRemoteDevice
                 {
                     Id = Guid.NewGuid().ToString(),
-                    Alias = string.IsNullOrWhiteSpace(tp.DeviceName) ? "远程电脑" : tp.DeviceName,
+                    Alias = string.IsNullOrWhiteSpace(tp.DeviceName) ? L10n.T("book.default_pc") : tp.DeviceName,
                     Target = target,
                     Port = 39481,
                     SavedPassword = "",
@@ -365,7 +365,7 @@ public sealed class DeviceBookStore : ObservableBase
                 byId.Target = cleanTarget;
                 byId.Port = port;
                 byId.SavedPassword = savedPassword;
-                byId.GroupTag = string.IsNullOrWhiteSpace(groupTag) ? "常用" : groupTag.Trim();
+                byId.GroupTag = L10n.CanonicalGroupTag(groupTag);
                 byId.IsFavorite = isFavorite;
                 byId.Notes = notes;
                 if (!string.IsNullOrEmpty(normDigits))
@@ -389,7 +389,7 @@ public sealed class DeviceBookStore : ObservableBase
             if (!string.IsNullOrEmpty(savedPassword))
                 byTarget.SavedPassword = savedPassword;
             if (!string.IsNullOrWhiteSpace(groupTag))
-                byTarget.GroupTag = groupTag.Trim();
+                byTarget.GroupTag = L10n.CanonicalGroupTag(groupTag);
             byTarget.IsFavorite = isFavorite;
             byTarget.Notes = notes;
             ReplaceSorted(list);
@@ -398,7 +398,7 @@ public sealed class DeviceBookStore : ObservableBase
         }
 
         string finalAlias = string.IsNullOrWhiteSpace(alias)
-            ? (string.IsNullOrEmpty(normDigits) ? cleanTarget : $"远程设备 ({normDigits[^4..]})")
+            ? (string.IsNullOrEmpty(normDigits) ? cleanTarget : L10n.F("book.default_device", normDigits[^4..]))
             : alias.Trim();
 
         var created = new ManagedRemoteDevice
@@ -408,7 +408,7 @@ public sealed class DeviceBookStore : ObservableBase
             Target = cleanTarget,
             Port = port,
             SavedPassword = savedPassword,
-            GroupTag = string.IsNullOrWhiteSpace(groupTag) ? "常用" : groupTag.Trim(),
+            GroupTag = L10n.CanonicalGroupTag(groupTag),
             IsFavorite = isFavorite,
             RemoteDeviceId = "",
             DeviceCode = normDigits,
@@ -452,6 +452,8 @@ public sealed class DeviceBookStore : ObservableBase
                 match.SavedPassword = passwordUsed;
             if ((match.Alias == match.Target ||
                  match.Alias.StartsWith("远程设备 (", StringComparison.Ordinal) ||
+                 match.Alias.StartsWith("遠端裝置 (", StringComparison.Ordinal) ||
+                 match.Alias.StartsWith("Remote Device (", StringComparison.Ordinal) ||
                  match.Alias.StartsWith("Mac (", StringComparison.Ordinal) ||
                  match.Alias.StartsWith("openuu://", StringComparison.OrdinalIgnoreCase)) &&
                 !string.IsNullOrWhiteSpace(remoteName))

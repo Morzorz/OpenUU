@@ -48,7 +48,7 @@ final class ClientNotificationManager: NSObject, UNUserNotificationCenterDelegat
         } else if !appName.isEmpty && content.title != appName {
             content.subtitle = appName
         }
-        content.body = body.isEmpty ? "收到新消息" : body
+        content.body = body.isEmpty ? L10n.t("notif.new_message") : body
         content.sound = .default
         content.userInfo = ["bundle_id": bundleID]
 

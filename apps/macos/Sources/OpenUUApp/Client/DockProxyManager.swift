@@ -327,6 +327,7 @@ final class DockProxyManager {
             "--badge", latestBadges[appKey] ?? "",
             "--generation", "\(gen)",
             "--ipc-socket", ipcServer.socketPath,
+            "--lang", AppLanguageManager.shared.selection.rawValue,
         ]
         proc.terminationHandler = { [weak self] _ in
             Task { @MainActor in
@@ -371,7 +372,7 @@ final class DockProxyManager {
         if s.count > 64 {
             s = String(s.prefix(64)).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        return s.isEmpty ? "远程窗口" : s
+        return s.isEmpty ? L10n.t("device.remote_window") : s
     }
 
     private static func xmlEscaped(_ str: String) -> String {
@@ -487,6 +488,9 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
         let initialBadge = argValue("--badge") ?? ""
         let generation = UInt64(argValue("--generation") ?? "0") ?? 0
         let socketPath = argValue("--ipc-socket") ?? ""
+        if let langRaw = argValue("--lang"), !langRaw.isEmpty {
+            AppLanguageManager.shared.applyExternalLanguage(langRaw)
+        }
 
         let app = NSApplication.shared
         let runner = DockProxyRunner(
@@ -583,7 +587,7 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
         let appMenu = NSMenu(title: title)
 
         let openMainItem = NSMenuItem(
-            title: "打开 OpenUU 主面板",
+            title: L10n.t("menu.open_main_panel"),
             action: #selector(handleOpenMainPanel),
             keyEquivalent: "0"
         )
@@ -594,14 +598,14 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
         appMenu.addItem(NSMenuItem.separator())
 
         let hideItem = NSMenuItem(
-            title: "隐藏 \(title)",
+            title: L10n.f("menu.hide_app", title),
             action: #selector(NSApplication.hide(_:)),
             keyEquivalent: "h"
         )
         appMenu.addItem(hideItem)
 
         let hideOthersItem = NSMenuItem(
-            title: "隐藏其他",
+            title: L10n.t("menu.hide_others"),
             action: #selector(NSApplication.hideOtherApplications(_:)),
             keyEquivalent: "h"
         )
@@ -609,7 +613,7 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
         appMenu.addItem(hideOthersItem)
 
         let showAllItem = NSMenuItem(
-            title: "全部显示",
+            title: L10n.t("menu.show_all"),
             action: #selector(NSApplication.unhideAllApplications(_:)),
             keyEquivalent: ""
         )
@@ -618,7 +622,7 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
         appMenu.addItem(NSMenuItem.separator())
 
         let quitItem = NSMenuItem(
-            title: "退出远程 \(title)",
+            title: L10n.f("menu.quit_remote_app", title),
             action: #selector(NSApplication.terminate(_:)),
             keyEquivalent: "q"
         )
@@ -628,17 +632,17 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
         // Window Menu (intentionally omits `⌘W` so `ProxyInteractiveView` forwards `⌘W` to remote window!)
         let windowMenuItem = NSMenuItem()
         mainMenu.addItem(windowMenuItem)
-        let windowMenu = NSMenu(title: "窗口")
+        let windowMenu = NSMenu(title: L10n.t("menu.window"))
 
         let minimizeItem = NSMenuItem(
-            title: "最小化",
+            title: L10n.t("menu.minimize"),
             action: #selector(NSWindow.performMiniaturize(_:)),
             keyEquivalent: "m"
         )
         windowMenu.addItem(minimizeItem)
 
         let zoomItem = NSMenuItem(
-            title: "缩放",
+            title: L10n.t("menu.zoom"),
             action: #selector(NSWindow.performZoom(_:)),
             keyEquivalent: ""
         )
@@ -729,6 +733,15 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
         case .setWanJitterMode:
             if let wan = msg.boolValue {
                 fastVideoRouter.setWanJitterMode(wan)
+            }
+
+        case .setLanguage:
+            if let langRaw = msg.stringValue {
+                AppLanguageManager.shared.applyExternalLanguage(langRaw)
+                setupMainMenu()
+                for ctrl in proxyWindows.values {
+                    ctrl.refreshLocalizedStrings()
+                }
             }
 
         case .updateBadge:

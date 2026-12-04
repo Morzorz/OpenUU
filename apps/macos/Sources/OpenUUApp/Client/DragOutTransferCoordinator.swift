@@ -792,7 +792,7 @@ private final class TransferRowView: NSView {
 
         cancelButton.bezelStyle = .inline
         cancelButton.isBordered = false
-        cancelButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: "取消传输")
+        cancelButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: L10n.t("dragout.cancel_a11y"))
         cancelButton.contentTintColor = NSColor.white.withAlphaComponent(0.7)
         cancelButton.target = self
         cancelButton.action = #selector(handleCancel)
@@ -848,20 +848,20 @@ private final class TransferRowView: NSView {
             let curStr = Self.formatBytes(rec.receivedBytes)
             let totStr = Self.formatBytes(rec.totalBytes)
             let spdStr = rec.speedBytesPerSec > 1024 ? " · \(Self.formatBytes(UInt64(rec.speedBytesPerSec)))/s" : ""
-            let suffix = rec.placeholderURL != nil ? "占位接收中" : "正在传出"
+            let suffix = rec.placeholderURL != nil ? L10n.t("dragout.receiving_placeholder") : L10n.t("dragout.transferring")
             detailLabel.stringValue = "\(suffix) \(pct)% (\(curStr)/\(totStr))\(spdStr)"
         case .completed:
             fillLayer.backgroundColor = NSColor.systemGreen.cgColor
             cancelButton.isHidden = true
-            detailLabel.stringValue = "✓ 传输完成，已就绪 (\(Self.formatBytes(rec.totalBytes)))"
+            detailLabel.stringValue = L10n.f("dragout.completed", Self.formatBytes(rec.totalBytes))
         case .failed:
             fillLayer.backgroundColor = NSColor.systemRed.cgColor
             cancelButton.isHidden = true
-            detailLabel.stringValue = "✕ 文件传输中断，已清理临时占位文件"
+            detailLabel.stringValue = L10n.t("dragout.failed")
         case .cancelled:
             fillLayer.backgroundColor = NSColor.systemGray.cgColor
             cancelButton.isHidden = true
-            detailLabel.stringValue = "已取消传输"
+            detailLabel.stringValue = L10n.t("dragout.cancelled")
         }
         CATransaction.commit()
         needsLayout = true

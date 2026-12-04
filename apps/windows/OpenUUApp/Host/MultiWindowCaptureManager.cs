@@ -185,7 +185,7 @@ public sealed class MultiWindowCaptureManager : IDisposable
         _engines[FullDesktopWindowId] = eng;
         PublishTopology(_lastTrackedWindows, force: true);
         OpenUULogger.Shared.Info("CAPTURE", $"started full_desktop res={_fullDesktopLogicalSize.W}x{_fullDesktopLogicalSize.H} fps={_targetFps}");
-        OnStatus?.Invoke($"开始传输整台电脑桌面 ({_fullDesktopLogicalSize.W}×{_fullDesktopLogicalSize.H})");
+        OnStatus?.Invoke(L10n.F("host.cap_start_desktop", _fullDesktopLogicalSize.W, _fullDesktopLogicalSize.H));
     }
 
     public void StopWindow(uint windowId)
@@ -196,7 +196,7 @@ public sealed class MultiWindowCaptureManager : IDisposable
             if (_engines.Remove(FullDesktopWindowId, out var dEng))
                 dEng.Dispose();
             PublishTopology(_lastTrackedWindows, force: true);
-            OnStatus?.Invoke("已停止整台电脑桌面传输");
+            OnStatus?.Invoke(L10n.T("host.cap_stop_desktop"));
             return;
         }
 
@@ -483,7 +483,7 @@ public sealed class MultiWindowCaptureManager : IDisposable
             _engines[w.WindowId] = newEng;
             startedAny = true;
             OpenUULogger.Shared.Info("CAPTURE", $"started win={w.WindowId} app={w.AppName} popup={w.IsPopup} size={(int)w.LogicalWidth}x{(int)w.LogicalHeight}");
-            OnStatus?.Invoke($"开始传输窗口: {w.AppName} - {w.Title}");
+            OnStatus?.Invoke(L10n.F("host.cap_start_win", w.AppName, w.Title));
         }
 
         if (forcePublish)
@@ -558,7 +558,7 @@ public sealed class MultiWindowCaptureManager : IDisposable
                 RelY = 0,
                 Width = _fullDesktopLogicalSize.W,
                 Height = _fullDesktopLogicalSize.H,
-                Title = $"远程桌面 - {Environment.MachineName}",
+                Title = L10n.F("host.cap_desktop_title", Environment.MachineName),
                 IconPngB64 = null
             });
         }

@@ -7,6 +7,7 @@ struct PinPromptSheet: View {
     let hostName: String
     let onConfirm: (String) -> Void
 
+    @ObservedObject private var lang = AppLanguageManager.shared
     @Environment(\.dismiss) private var dismiss
     @State private var pin = ""
     @State private var isPinRevealed = false
@@ -14,20 +15,20 @@ struct PinPromptSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("连接至 \(hostName)")
+            Text(L10n.f("pin.connect_to", hostName))
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(OpenUUTheme.textPrimary)
 
-            Text("首次连接请输入 Mac 端显示的 6 位配对码或访问密码，连接成功后将自动免密信任。")
+            Text(L10n.t("pin.prompt_desc"))
                 .font(.system(size: 12.5))
                 .foregroundStyle(OpenUUTheme.textSecondary)
 
             HStack(spacing: 6) {
                 Group {
                     if isPinRevealed {
-                        TextField("输入配对码 / 访问密码", text: $pin)
+                        TextField(L10n.t("pin.field_placeholder"), text: $pin)
                     } else {
-                        SecureField("输入配对码 / 访问密码", text: $pin)
+                        SecureField(L10n.t("pin.field_placeholder"), text: $pin)
                     }
                 }
                 .font(.system(size: 15, design: .monospaced))
@@ -59,7 +60,7 @@ struct PinPromptSheet: View {
             )
 
             HStack(spacing: 10) {
-                Button("取消") {
+                Button(L10n.t("btn.cancel")) {
                     dismiss()
                 }
                 .font(.system(size: 14, weight: .medium))
@@ -73,7 +74,7 @@ struct PinPromptSheet: View {
                 )
                 .buttonStyle(.plain)
 
-                Button("连接") {
+                Button(L10n.t("btn.connect")) {
                     onConfirm(pin.trimmingCharacters(in: .whitespacesAndNewlines))
                 }
                 .font(.system(size: 14, weight: .semibold))
@@ -100,6 +101,7 @@ struct PinPromptSheet: View {
 // MARK: - Device Editor Sheet
 
 struct DeviceEditorSheet: View {
+    @ObservedObject private var lang = AppLanguageManager.shared
     @Environment(\.dismiss) private var dismiss
     let existing: ManagedRemoteDevice?
     let onSave: (String, String, UInt16, String, Bool, String) -> Void
@@ -129,9 +131,9 @@ struct DeviceEditorSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("主机信息") {
-                    TextField("别名（如 办公室 MacBook Pro）", text: $alias)
-                    TextField("目标地址（9 位设备码 / IP / 域名）", text: $target)
+                Section(L10n.t("editor.section_host")) {
+                    TextField(L10n.t("editor.alias_placeholder"), text: $alias)
+                    TextField(L10n.t("editor.target_placeholder"), text: $target)
                         .font(.system(.body, design: .monospaced))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
@@ -139,14 +141,14 @@ struct DeviceEditorSheet: View {
                             let formatted = DeviceCodeFormatter.formatInput(newVal)
                             if formatted != newVal { target = formatted }
                         }
-                    TextField("端口", text: $port)
+                    TextField(L10n.t("editor.port_placeholder"), text: $port)
                         .keyboardType(.numberPad)
                     HStack {
                         Group {
                             if isPasswordRevealed {
-                                TextField("保存密码 / PIN（可选）", text: $password)
+                                TextField(L10n.t("editor.pw_placeholder"), text: $password)
                             } else {
-                                SecureField("保存密码 / PIN（可选）", text: $password)
+                                SecureField(L10n.t("editor.pw_placeholder"), text: $password)
                             }
                         }
                         .textInputAutocapitalization(.never)
@@ -163,24 +165,24 @@ struct DeviceEditorSheet: View {
                 }
                 .listRowBackground(OpenUUTheme.surface)
 
-                Section("偏好") {
-                    Toggle("置顶主机", isOn: $isFavorite)
+                Section(L10n.t("editor.section_pref")) {
+                    Toggle(L10n.t("editor.pin_toggle"), isOn: $isFavorite)
                         .tint(OpenUUTheme.liveDot)
-                    TextField("备注", text: $notes)
+                    TextField(L10n.t("editor.notes_placeholder"), text: $notes)
                 }
                 .listRowBackground(OpenUUTheme.surface)
             }
             .scrollContentBackground(.hidden)
             .background(OpenUUTheme.background.ignoresSafeArea())
-            .navigationTitle(existing == nil ? "添加主机" : "编辑主机")
+            .navigationTitle(existing == nil ? L10n.t("editor.add_title") : L10n.t("editor.edit_title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button(L10n.t("btn.cancel")) { dismiss() }
                         .foregroundStyle(OpenUUTheme.textSecondary)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
+                    Button(L10n.t("btn.save")) {
                         let p = UInt16(port) ?? OpenUUConstants.defaultPort
                         onSave(alias, DeviceCodeFormatter.sanitizeForUse(target), p, password, isFavorite, notes)
                         dismiss()
@@ -197,6 +199,7 @@ struct DeviceEditorSheet: View {
 
 struct SettingsLogsSheet: View {
     @ObservedObject var viewModel: MobileSessionViewModel
+    @ObservedObject private var lang = AppLanguageManager.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var coordURL = OpenUUConstants.defaultCoordURL
@@ -208,24 +211,26 @@ struct SettingsLogsSheet: View {
     @State private var copiedDeployPrompt = false
 
     private static let githubRepoURL = "https://github.com/onekb/OpenUU"
-    private static let selfHostAIPrompt = """
-    请帮我部署一套私有的 OpenUU 跨网寻址（Coord）与打洞中继（Relay）服务器。
-    开源仓库地址：https://github.com/onekb/OpenUU （请先拉取或阅读仓库下的 deploy/ 目录与 README.md）。
-
-    部署要求：
-    1. 云服务器方案请参考 `deploy/docker-compose.yml`、`deploy/Dockerfile.coord` 与 `deploy/Caddyfile`；零暴露公网 IP 方案请参考 `deploy/cloudflare-worker` 与 `deploy/cloudflare-relay-worker`（Cloudflare Workers + D1 + Tunnel）。
-    2. 先向我确认服务器 SSH 信息与解析好的 Coord / Relay 二级域名（或是否采用纯 IP 自签证书 / Cloudflare 方案）。
-    3. 自动完成容器构建启动、HTTPS 证书签发、端口放行（TCP 80/443，UDP 443/3478/7842）及中继鉴权 Bearer Token 配置，并验证 `/health` 接口返回正常。
-    4. 部署完成后，直接输出需要填入 OpenUU「设置与日志」页面的三项配置：设备码寻址 (Coord URL)、打洞与中继 (Relay URL)、中继鉴权 Token。
-    """
+    private static var selfHostAIPrompt: String {
+        L10n.t("settings.selfhost_prompt")
+    }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("本机身份") {
+                Section(L10n.t("lang.section_title")) {
+                    Picker(L10n.t("lang.picker_label"), selection: $lang.selection) {
+                        ForEach(AppLanguage.allCases) { option in
+                            Text(option.displayName).tag(option)
+                        }
+                    }
+                }
+                .listRowBackground(OpenUUTheme.surface)
+
+                Section(L10n.t("settings.section_identity")) {
                     if let id = viewModel.identity {
-                        LabeledContent("设备名称", value: id.device_name)
-                        LabeledContent("9 位设备码") {
+                        LabeledContent(L10n.t("settings.device_name"), value: id.device_name)
+                        LabeledContent(L10n.t("settings.device_code")) {
                             HStack(spacing: 8) {
                                 Text(id.formatted_code)
                                     .font(.callout.monospacedDigit().weight(.semibold))
@@ -239,33 +244,36 @@ struct SettingsLogsSheet: View {
                                 }
                             }
                         }
-                        LabeledContent("信令状态", value: id.coord_status.isEmpty ? "就绪" : id.coord_status)
+                        LabeledContent(
+                            L10n.t("settings.coord_status"),
+                            value: id.coord_status.isEmpty ? L10n.t("settings.ready") : L10n.translateCoreMessage(id.coord_status)
+                        )
                     } else {
-                        Text("正在读取身份信息...")
+                        Text(L10n.t("settings.reading_identity"))
                             .foregroundStyle(OpenUUTheme.textSecondary)
                     }
                 }
                 .listRowBackground(OpenUUTheme.surface)
 
-                Section("WAN 跨网与中继配置") {
-                    TextField("信令服务 Coord URL", text: $coordURL)
+                Section(L10n.t("settings.section_wan")) {
+                    TextField(L10n.t("settings.coord_url"), text: $coordURL)
                         .font(.system(.callout, design: .monospaced))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    TextField("中继服务 Relay URL", text: $relayURL)
+                    TextField(L10n.t("settings.relay_url"), text: $relayURL)
                         .font(.system(.callout, design: .monospaced))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    SecureField("中继鉴权 Token（可选）", text: $relayToken)
+                    SecureField(L10n.t("settings.relay_token"), text: $relayToken)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    Toggle("允许公共节点兜底 (Public Fallback)", isOn: $enablePublicFallback)
+                    Toggle(L10n.t("settings.public_fallback"), isOn: $enablePublicFallback)
                         .tint(OpenUUTheme.liveDot)
-                    Toggle("允许自签证书 TLS (局域网/测试)", isOn: $allowInsecureTLS)
+                    Toggle(L10n.t("settings.insecure_tls"), isOn: $allowInsecureTLS)
                         .tint(OpenUUTheme.liveDot)
 
                     HStack {
-                        Button("保存 WAN 配置") {
+                        Button(L10n.t("settings.save_wan")) {
                             let cfg = WanConfigModel(
                                 coord_url: coordURL.trimmingCharacters(in: .whitespacesAndNewlines),
                                 relay_url: relayURL.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -274,7 +282,7 @@ struct SettingsLogsSheet: View {
                                 allow_insecure_tls: allowInsecureTLS
                             )
                             viewModel.saveWanConfig(cfg)
-                            wanSaveMessage = "已保存"
+                            wanSaveMessage = L10n.t("settings.saved")
                             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { wanSaveMessage = nil }
                         }
                         .fontWeight(.semibold)
@@ -290,18 +298,18 @@ struct SettingsLogsSheet: View {
                 }
                 .listRowBackground(OpenUUTheme.surface)
 
-                Section("远控偏好") {
-                    Picker("默认画质档位", selection: $viewModel.streamQualityPreset) {
+                Section(L10n.t("settings.section_prefs")) {
+                    Picker(L10n.t("settings.default_quality"), selection: $viewModel.streamQualityPreset) {
                         ForEach(StreamQualityPreset.allCases) { preset in
                             Text(preset.shortLabel).tag(preset)
                         }
                     }
-                    Picker("默认操控模式", selection: $viewModel.touchMode) {
+                    Picker(L10n.t("settings.default_touch"), selection: $viewModel.touchMode) {
                         ForEach(TouchControlMode.allCases) { mode in
                             Text(mode.label).tag(mode)
                         }
                     }
-                    Picker("画面缩放模式", selection: $viewModel.videoFitMode) {
+                    Picker(L10n.t("settings.fit_mode"), selection: $viewModel.videoFitMode) {
                         ForEach(VideoFitMode.allCases) { mode in
                             Text(mode.fullLabel).tag(mode)
                         }
@@ -309,9 +317,9 @@ struct SettingsLogsSheet: View {
                     .onChange(of: viewModel.videoFitMode) { _, newMode in
                         viewModel.videoRenderer.setVideoFitMode(newMode)
                     }
-                    Toggle("横屏固定顶部窗口栏", isOn: $viewModel.pinLandscapeTabBar)
+                    Toggle(L10n.t("settings.pin_tabbar"), isOn: $viewModel.pinLandscapeTabBar)
                         .tint(OpenUUTheme.liveDot)
-                    Toggle("显示性能调试 HUD (FPS / 码率)", isOn: $viewModel.showDebugHUD)
+                    Toggle(L10n.t("settings.debug_hud"), isOn: $viewModel.showDebugHUD)
                         .tint(OpenUUTheme.liveDot)
                     Button {
                         dismiss()
@@ -319,14 +327,14 @@ struct SettingsLogsSheet: View {
                             viewModel.showGestureGuide = true
                         }
                     } label: {
-                        Label("查看远控手势指南", systemImage: "hand.draw")
+                        Label(L10n.t("settings.gesture_guide"), systemImage: "hand.draw")
                             .foregroundStyle(OpenUUTheme.textPrimary)
                     }
                 }
                 .listRowBackground(OpenUUTheme.surface)
 
                 if let trusted = viewModel.identity?.trusted_peers, !trusted.isEmpty {
-                    Section("已信任主机 (\(trusted.count))") {
+                    Section(L10n.f("settings.trusted_hosts", trusted.count)) {
                         ForEach(trusted) { peer in
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -338,7 +346,7 @@ struct SettingsLogsSheet: View {
                                         .foregroundStyle(OpenUUTheme.textSecondary)
                                 }
                                 Spacer()
-                                Button("撤销", role: .destructive) {
+                                Button(L10n.t("btn.revoke"), role: .destructive) {
                                     viewModel.removeTrustedPeer(deviceID: peer.device_id)
                                 }
                                 .font(.caption)
@@ -349,16 +357,16 @@ struct SettingsLogsSheet: View {
                     .listRowBackground(OpenUUTheme.surface)
                 }
 
-                Section("版本与自动更新") {
-                    LabeledContent("当前版本", value: MobileAppVersion.display)
-                    LabeledContent("状态", value: viewModel.updater.statusSummary)
-                    Picker("检查策略", selection: $viewModel.updater.policy) {
+                Section(L10n.t("settings.section_update")) {
+                    LabeledContent(L10n.t("settings.current_ver"), value: MobileAppVersion.display)
+                    LabeledContent(L10n.t("settings.update_status"), value: viewModel.updater.statusSummary)
+                    Picker(L10n.t("settings.update_policy"), selection: $viewModel.updater.policy) {
                         ForEach(MobileUpdatePolicy.allCases) { p in
                             Text(p.label).tag(p)
                         }
                     }
                     HStack {
-                        Button(viewModel.updater.isChecking ? "正在检查..." : "立即检查更新") {
+                        Button(viewModel.updater.isChecking ? L10n.t("settings.checking") : L10n.t("settings.check_now")) {
                             Task { await viewModel.updater.checkForUpdates(manual: true) }
                         }
                         .fontWeight(.semibold)
@@ -368,7 +376,7 @@ struct SettingsLogsSheet: View {
                         Spacer()
 
                         if viewModel.updater.releaseInfo != nil {
-                            Button(viewModel.updater.hasAvailableUpdate ? "查看更新 / 一键升级" : "查看更新内容") {
+                            Button(viewModel.updater.hasAvailableUpdate ? L10n.t("settings.view_upgrade") : L10n.t("settings.view_notes")) {
                                 dismiss()
                                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                                     viewModel.updater.showingUpdateSheet = true
@@ -381,7 +389,7 @@ struct SettingsLogsSheet: View {
                 }
                 .listRowBackground(OpenUUTheme.surface)
 
-                Section("自建专属机房") {
+                Section(L10n.t("settings.section_selfhost")) {
                     Button {
                         UIPasteboard.general.string = Self.selfHostAIPrompt
                         copiedDeployPrompt = true
@@ -394,7 +402,7 @@ struct SettingsLogsSheet: View {
                     } label: {
                         HStack {
                             Label(
-                                copiedDeployPrompt ? "已复制部署提示词并打开 GitHub" : "复制 AI 部署提示词并打开 GitHub",
+                                copiedDeployPrompt ? L10n.t("settings.selfhost_copied") : L10n.t("settings.selfhost_btn"),
                                 systemImage: copiedDeployPrompt ? "checkmark.circle" : "arrow.up.right.square"
                             )
                             .font(.subheadline.weight(.medium))
@@ -407,7 +415,7 @@ struct SettingsLogsSheet: View {
 
                 Section {
                     if viewModel.logs.isEmpty {
-                        Text("暂无运行日志")
+                        Text(L10n.t("settings.no_logs"))
                             .font(.caption)
                             .foregroundStyle(OpenUUTheme.textSecondary)
                     } else {
@@ -426,14 +434,14 @@ struct SettingsLogsSheet: View {
                     }
                 } header: {
                     HStack {
-                        Text("实时日志 (\(viewModel.logs.count))")
+                        Text(L10n.f("settings.live_logs", viewModel.logs.count))
                         Spacer()
-                        Button("复制") {
+                        Button(L10n.t("btn.copy")) {
                             UIPasteboard.general.string = viewModel.logs.joined(separator: "\n")
                         }
                         .font(.caption)
                         .foregroundStyle(OpenUUTheme.textPrimary)
-                        Button("清空") {
+                        Button(L10n.t("btn.clear")) {
                             viewModel.clearLogs()
                         }
                         .font(.caption)
@@ -444,11 +452,11 @@ struct SettingsLogsSheet: View {
             }
             .scrollContentBackground(.hidden)
             .background(OpenUUTheme.background.ignoresSafeArea())
-            .navigationTitle("设置与日志")
+            .navigationTitle(L10n.t("settings.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
+                    Button(L10n.t("btn.done")) { dismiss() }
                         .foregroundStyle(OpenUUTheme.textPrimary)
                 }
             }
@@ -467,43 +475,44 @@ struct SettingsLogsSheet: View {
 // MARK: - Gesture Guide Sheet
 
 struct GestureGuideSheet: View {
+    @ObservedObject private var lang = AppLanguageManager.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             List {
-                Section("单指操作（直触 & 触控板通用）") {
-                    gestureRow(icon: "hand.tap", title: "单指轻点", detail: "左键单击（右键浮层菜单也可直接点击）")
-                    gestureRow(icon: "hand.tap", title: "单指双击", detail: "左键双击")
-                    gestureRow(icon: "hand.point.up.left", title: "长按 0.3 秒后移动", detail: "左键拖拽（缩放画面下也可精准拖拽）")
-                    gestureRow(icon: "contextualmenu.and.cursorarrow", title: "长按 0.3 秒静止抬起", detail: "右键单击（带触觉反馈）")
-                    gestureRow(icon: "cursorarrow.click.2", title: "双击按住后滑动", detail: "macOS 触控板风格左键拖拽")
-                    gestureRow(icon: "hand.draw", title: "单指滑动", detail: "直触：未缩放时拖拽，放大后平移视野；触控板：移动光标并边缘跟随")
+                Section(L10n.t("gesture.sec1")) {
+                    gestureRow(icon: "hand.tap", title: L10n.t("gesture.g1_t"), detail: L10n.t("gesture.g1_d"))
+                    gestureRow(icon: "hand.tap", title: L10n.t("gesture.g2_t"), detail: L10n.t("gesture.g2_d"))
+                    gestureRow(icon: "hand.point.up.left", title: L10n.t("gesture.g3_t"), detail: L10n.t("gesture.g3_d"))
+                    gestureRow(icon: "contextualmenu.and.cursorarrow", title: L10n.t("gesture.g4_t"), detail: L10n.t("gesture.g4_d"))
+                    gestureRow(icon: "cursorarrow.click.2", title: L10n.t("gesture.g5_t"), detail: L10n.t("gesture.g5_d"))
+                    gestureRow(icon: "hand.draw", title: L10n.t("gesture.g6_t"), detail: L10n.t("gesture.g6_d"))
                 }
                 .listRowBackground(OpenUUTheme.surface)
 
-                Section("双指操作") {
-                    gestureRow(icon: "hand.raised", title: "双指轻点", detail: "右键单击")
-                    gestureRow(icon: "hand.point.up.braille", title: "按住一指 + 轻点第二指", detail: "单手/双手快捷右键单击")
-                    gestureRow(icon: "arrow.up.left.and.arrow.down.right", title: "双指捏合", detail: "缩放画面（1.0x – 5.0x，自动防滚轮误触）")
-                    gestureRow(icon: "arrow.up.and.down.and.arrow.left.and.right", title: "双指平行滑动", detail: "平滑滚轮滚动（上下 / 左右）")
+                Section(L10n.t("gesture.sec2")) {
+                    gestureRow(icon: "hand.raised", title: L10n.t("gesture.g7_t"), detail: L10n.t("gesture.g7_d"))
+                    gestureRow(icon: "hand.point.up.braille", title: L10n.t("gesture.g8_t"), detail: L10n.t("gesture.g8_d"))
+                    gestureRow(icon: "arrow.up.left.and.arrow.down.right", title: L10n.t("gesture.g9_t"), detail: L10n.t("gesture.g9_d"))
+                    gestureRow(icon: "arrow.up.and.down.and.arrow.left.and.right", title: L10n.t("gesture.g10_t"), detail: L10n.t("gesture.g10_d"))
                 }
                 .listRowBackground(OpenUUTheme.surface)
 
-                Section("三指与窗口管理") {
-                    gestureRow(icon: "keyboard", title: "三指轻点", detail: "呼出 / 收起键盘与 Mac 快捷键栏")
-                    gestureRow(icon: "menubar.rectangle", title: "三指上下滑", detail: "横屏展开/收起顶部窗口栏，竖屏切换沉浸全屏")
-                    gestureRow(icon: "macwindow.on.rectangle", title: "多窗口自动切换", detail: "Mac 打开新子窗口时自动聚焦并短暂浮现顶部窗口标签栏")
+                Section(L10n.t("gesture.sec3")) {
+                    gestureRow(icon: "keyboard", title: L10n.t("gesture.g11_t"), detail: L10n.t("gesture.g11_d"))
+                    gestureRow(icon: "menubar.rectangle", title: L10n.t("gesture.g12_t"), detail: L10n.t("gesture.g12_d"))
+                    gestureRow(icon: "macwindow.on.rectangle", title: L10n.t("gesture.g13_t"), detail: L10n.t("gesture.g13_d"))
                 }
                 .listRowBackground(OpenUUTheme.surface)
             }
             .scrollContentBackground(.hidden)
             .background(OpenUUTheme.background.ignoresSafeArea())
-            .navigationTitle("远控手势说明")
+            .navigationTitle(L10n.t("gesture.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("知道了") { dismiss() }
+                    Button(L10n.t("btn.got_it")) { dismiss() }
                         .foregroundStyle(OpenUUTheme.textPrimary)
                 }
             }

@@ -90,6 +90,7 @@ struct ParentToProxyControl: Codable, Sendable {
         case setDebugHUD
         case setAudioMuted
         case setWanJitterMode
+        case setLanguage
         case updateBadge
         case updateIcon
         case dragOutStarted

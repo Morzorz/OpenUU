@@ -931,26 +931,26 @@ internal sealed class DragTransferHudWindow : Window
                 string spdStr = rec.SpeedBytesPerSec > 1024
                     ? $" · {DragOutTransferCoordinator.FormatBytes((ulong)rec.SpeedBytesPerSec)}/s"
                     : "";
-                string prefix = !string.IsNullOrEmpty(rec.PlaceholderPath) ? "占位接收中" : "正在传出";
+                string prefix = !string.IsNullOrEmpty(rec.PlaceholderPath) ? L10n.T("drag.receiving_placeholder") : L10n.T("drag.sending_out");
                 detailText = $"{prefix} {pct}% ({curStr}/{totStr}){spdStr}";
                 break;
             }
             case DragOutTransferCoordinator.TransferPhase.Completed:
             {
                 barColor = Color.FromRgb(34, 197, 94);
-                detailText = $"✓ 传输完成，已就绪 ({DragOutTransferCoordinator.FormatBytes(rec.TotalBytes)})";
+                detailText = L10n.F("drag.completed", DragOutTransferCoordinator.FormatBytes(rec.TotalBytes));
                 break;
             }
             case DragOutTransferCoordinator.TransferPhase.Failed:
             {
                 barColor = Color.FromRgb(239, 68, 68);
-                detailText = "✕ 文件传输中断，已清理临时占位文件";
+                detailText = L10n.T("drag.failed");
                 break;
             }
             default:
             {
                 barColor = Color.FromRgb(148, 163, 184);
-                detailText = "已取消传输";
+                detailText = L10n.T("drag.cancelled");
                 break;
             }
         }
@@ -1017,7 +1017,7 @@ internal sealed class DragTransferHudWindow : Window
                 Background = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255)),
                 BorderThickness = new Thickness(0),
                 Cursor = System.Windows.Input.Cursors.Hand,
-                ToolTip = "取消传输",
+                ToolTip = L10n.T("drag.cancel_tip"),
                 VerticalAlignment = VerticalAlignment.Center
             };
             cancelBtn.Click += (_, _) => _onCancel(bid);

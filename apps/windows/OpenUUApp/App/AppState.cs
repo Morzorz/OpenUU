@@ -34,6 +34,7 @@ public sealed class UserPrefsModel
     public string UpdatePolicy { get; set; } = "launch_and_daily";
     public long LastUpdateCheckEpoch { get; set; } = 0;
     public string SkippedUpdateVersion { get; set; } = "";
+    public string AppLanguage { get; set; } = "system";
 }
 
 /// <summary>
@@ -92,7 +93,7 @@ public sealed class AppState : ObservableBase, IDisposable
     public string HeaderSubtitle => _selectedTab.GetSubtitle();
     public bool ShowAddDeviceButton => _selectedTab is SidebarTab.RemoteHome or SidebarTab.DeviceList;
 
-    private string _statusLog = "就绪";
+    private string _statusLog = L10n.T("status.ready");
     public string StatusLog
     {
         get => _statusLog;
@@ -456,7 +457,8 @@ public sealed class AppState : ObservableBase, IDisposable
         private set => SetField(ref _myHostTicket, value);
     }
 
-    private string _coordStatusText = "未开启被控监听";
+    private string _coordStatusText = L10n.T("host.coord_off");
+    private string _rawCoordStatus = "";
     public string CoordStatusText
     {
         get => _coordStatusText;
@@ -519,7 +521,18 @@ public sealed class AppState : ObservableBase, IDisposable
     public int ConnectedHostCount => _sessions.Values.Count(s => s.IsConnected);
     public int TotalOpenRemoteWindows => _sessions.Values.Sum(s => s.OpenWindowCount);
     public bool IsAnyActive => IsHostRunning || ConnectedHostCount > 0;
-    public string SidebarSummaryText => $"并发远控：{ConnectedHostCount} 台 · {TotalOpenRemoteWindows} 窗";
+    public string SidebarSummaryText => L10n.F("sidebar.summary", ConnectedHostCount, TotalOpenRemoteWindows);
+
+    public AppLanguage SelectedLanguage
+    {
+        get => L10n.Selection;
+        set
+        {
+            L10n.SetSelection(value);
+            _prefs.AppLanguage = value.ToCode();
+            SavePrefs();
+        }
+    }
 
     private DispatcherTimer? _discoveryTimer;
     private int _presenceTickCounter;
@@ -536,6 +549,9 @@ public sealed class AppState : ObservableBase, IDisposable
         _prefsPath = Path.Combine(appDataDir, "windows_prefs.json");
 
         LoadPrefs();
+        _statusLog = L10n.T("status.ready");
+        _coordStatusText = L10n.T("host.coord_off");
+        L10n.LanguageChanged += OnLanguageChanged;
 
         HostBridge = new OpenUUBridge(configDir: customConfigDir);
         ProbeBridge = new OpenUUBridge(configDir: customConfigDir);
@@ -614,7 +630,37 @@ public sealed class AppState : ObservableBase, IDisposable
         Updater.Policy = UpdateCheckPolicyExtensions.FromCode(_prefs.UpdatePolicy);
         Updater.LastCheckEpochSeconds = _prefs.LastUpdateCheckEpoch;
         Updater.SkippedVersion = _prefs.SkippedUpdateVersion ?? "";
+        L10n.Initialize(_prefs.AppLanguage);
         SavePrefs();
+    }
+
+    private void OnLanguageChanged()
+    {
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            Updater.RefreshStatusFromPrefs();
+            CoordStatusText = IsHostRunning && !string.IsNullOrEmpty(_rawCoordStatus)
+                ? L10n.TranslateCoreMessage(_rawCoordStatus)
+                : L10n.T("host.coord_off");
+            if (IsHostRunning && !string.IsNullOrEmpty(HostLinkBadge))
+            {
+                uint rtt = CaptureManager.LinkRttMs;
+                HostLinkBadge = rtt > 0
+                    ? $"{CaptureManager.NetworkTier.GetLabel()} · {rtt}ms"
+                    : CaptureManager.NetworkTier.GetLabel();
+            }
+            if (L10n.IsIdleReadyText(StatusLog))
+                StatusLog = L10n.T("status.ready");
+
+            foreach (var s in _sessions.Values)
+                s.RefreshLocalizedState();
+
+            OnPropertyChanged(nameof(HeaderTitle));
+            OnPropertyChanged(nameof(HeaderSubtitle));
+            OnPropertyChanged(nameof(SidebarSummaryText));
+            OnPropertyChanged(nameof(SelectedLanguage));
+            StateMutated?.Invoke();
+        });
     }
 
     private void SavePrefs()
@@ -655,7 +701,7 @@ public sealed class AppState : ObservableBase, IDisposable
         {
             System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
             {
-                StatusLog = $"[被控端] {msg}";
+                StatusLog = L10n.F("host.log_prefix", L10n.TranslateCoreMessage(msg));
                 OpenUULogger.Shared.Info("HOST", msg);
 
                 if (msg.StartsWith("client connected:", StringComparison.OrdinalIgnoreCase))
@@ -830,7 +876,7 @@ public sealed class AppState : ObservableBase, IDisposable
         };
         CaptureManager.OnStatus = msg =>
         {
-            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => StatusLog = $"[被控端] {msg}");
+            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => StatusLog = L10n.F("host.log_prefix", msg));
         };
 
         InputInjector.IsCurrentProcessAdmin = IsRunningAsAdministrator;
@@ -838,7 +884,7 @@ public sealed class AppState : ObservableBase, IDisposable
         InputInjector.HoverCursorSync = _hoverCursorSync;
         InputInjector.OnDebugLog = msg =>
         {
-            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => StatusLog = $"[输入] {msg}");
+            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => StatusLog = L10n.F("input.log_prefix", msg));
         };
         InputInjector.OnCursorKindChanged = kind => HostBridge.SendCursorUpdate(kind);
         InputInjector.OnNormalWindowInteracted = wid => CaptureManager.NotifyWindowInteracted(wid);
@@ -864,9 +910,9 @@ public sealed class AppState : ObservableBase, IDisposable
                 foreach (var s in _sessions.Values.Where(s => s.IsConnected))
                     s.Bridge.SendFileBlob(0, 0, 0, p);
             }
-            StatusLog = $"[剪贴板] 正在向已连接设备同步 {paths.Count} 个文件...";
+            StatusLog = L10n.F("clip.log_sync_files", paths.Count);
         };
-        ClipboardSync.OnStatusLog = msg => StatusLog = $"[剪贴板] {msg}";
+        ClipboardSync.OnStatusLog = msg => StatusLog = L10n.F("clip.log_prefix", msg);
 
         NotificationMonitor.SetEnabled(_notificationSyncEnabled);
         ClientNotificationManager.IsEnabled = _notificationSyncEnabled;
@@ -954,7 +1000,7 @@ public sealed class AppState : ObservableBase, IDisposable
         string rawTarget = DeviceCodeFormatter.SanitizeForUse(QuickConnectTarget);
         if (string.IsNullOrEmpty(rawTarget))
         {
-            StatusLog = "请输入伙伴 9 位设备代码、openuu:// 连接串或 IP/域名";
+            StatusLog = L10n.T("state.err_empty_target");
             return null;
         }
         ushort port = ushort.TryParse(QuickConnectPort.Trim(), out ushort p) && p > 0 ? p : (ushort)39481;
@@ -1024,7 +1070,7 @@ public sealed class AppState : ObservableBase, IDisposable
         RefreshConnectedSessionsList();
         if (!IsHostRunning)
             ClipboardSync.Stop();
-        StatusLog = "已断开所有远程控制连接";
+        StatusLog = L10n.T("state.disconnected_all");
         OnSessionStatsChanged();
     }
 
@@ -1042,7 +1088,7 @@ public sealed class AppState : ObservableBase, IDisposable
         RefreshConnectedSessionsList();
         if (SelectedSessionId == device.Id)
             SelectedSessionId = ConnectedSessions.FirstOrDefault()?.Id;
-        StatusLog = $"已从设备列表删除: {device.Alias}";
+        StatusLog = L10n.F("state.deleted_device", device.Alias);
         OnSessionStatsChanged();
     }
 
@@ -1166,7 +1212,10 @@ public sealed class AppState : ObservableBase, IDisposable
         MyRawDeviceCode = snap.DeviceCode;
         MyHostTicket = snap.HostTicket;
         if (IsHostRunning && !string.IsNullOrEmpty(snap.CoordStatus))
-            CoordStatusText = snap.CoordStatus;
+        {
+            _rawCoordStatus = snap.CoordStatus;
+            CoordStatusText = L10n.TranslateCoreMessage(snap.CoordStatus);
+        }
 
         var merged = new Dictionary<string, TrustedPeerModel>();
         foreach (var p in snap.TrustedPeers)
@@ -1229,8 +1278,8 @@ public sealed class AppState : ObservableBase, IDisposable
         RefreshIdentitySnapshot(syncWanFields: true);
         ProbeAllSavedDevicesNow();
         StatusLog = IsHostRunning
-            ? "[网络] 已保存跨网配置（重启被控服务后将向新服务器注册本机设备码）"
-            : "[网络] 已保存跨网打洞与中继配置";
+            ? L10n.T("state.wan_saved_restart")
+            : L10n.T("state.wan_saved");
     }
 
     public void RegenerateHostPin(bool strong = false)
@@ -1254,7 +1303,7 @@ public sealed class AppState : ObservableBase, IDisposable
         var res = HostBridge.StartHost(HostPort, string.IsNullOrEmpty(preferred) ? null : preferred);
         if (res == null)
         {
-            StatusLog = "启动本机被控服务失败（请检查端口是否占用）";
+            StatusLog = L10n.T("state.host_start_fail");
             return false;
         }
         HostPort = res.Value.BoundPort;
@@ -1277,8 +1326,9 @@ public sealed class AppState : ObservableBase, IDisposable
         HostBridge.StopHost();
         SleepPreventer.SetEnabled(false);
         IsHostRunning = false;
-        CoordStatusText = "未开启被控监听";
-        StatusLog = "[被控端] 已停止本机被控监听";
+        _rawCoordStatus = "";
+        CoordStatusText = L10n.T("host.coord_off");
+        StatusLog = L10n.T("state.host_stopped");
         StateMutated?.Invoke();
     }
 
@@ -1287,7 +1337,7 @@ public sealed class AppState : ObservableBase, IDisposable
         CaptureManager.StopAll();
         ActiveStreamCount = 0;
         HostBridge.SendWindowTopology(Array.Empty<WindowTopologyItem>());
-        StatusLog = "[被控端] 已停止所有正在共享的画面";
+        StatusLog = L10n.T("state.host_streams_stopped");
     }
 
     public void StartDiscovery()
@@ -1328,7 +1378,7 @@ public sealed class AppState : ObservableBase, IDisposable
         foreach (var s in _sessions.Values)
             s.Bridge.RemoveTrustedPeer(peer.DeviceId);
         RefreshIdentitySnapshot();
-        StatusLog = $"已撤销信任授权: {peer.DeviceName}";
+        StatusLog = L10n.F("state.trust_revoked", peer.DeviceName);
         StateMutated?.Invoke();
     }
 
@@ -1361,7 +1411,7 @@ public sealed class AppState : ObservableBase, IDisposable
                 OpenUULogger.Shared.Error("HOST", $"PushHostAppListToClient failed: {ex}");
                 System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
                 {
-                    StatusLog = $"[被控端] 获取应用列表失败: {detail}";
+                    StatusLog = L10n.F("state.host_applist_fail", detail);
                 });
             }
             finally
@@ -1431,7 +1481,7 @@ public sealed class AppState : ObservableBase, IDisposable
 
                     ClipboardSync.ApplyRemoteClipboardFiles(files, forceWriteForDropPaste: true);
                     InputInjector.PasteDroppedFiles(windowId, files);
-                    StatusLog = $"[被控端] 已接收并粘贴 {files.Count} 个拖入文件";
+                    StatusLog = L10n.F("state.host_pasted_drops", files.Count);
                 });
             }
             catch
@@ -1458,12 +1508,12 @@ public sealed class AppState : ObservableBase, IDisposable
     }
 
     public void CopyMyDeviceCode()
-        => CopyTextWithoutSyncEcho(MyFormattedDeviceCode, $"已复制本机设备代码: {MyFormattedDeviceCode}");
+        => CopyTextWithoutSyncEcho(MyFormattedDeviceCode, L10n.F("state.copied_code", MyFormattedDeviceCode));
 
     public void CopyInvitationBundle()
     {
-        string invite = $"【OpenUU 远程协助】\n设备代码：{MyFormattedDeviceCode}\n访问密码：{HostPin}";
-        CopyTextWithoutSyncEcho(invite, "已复制本机设备代码与访问密码，可直接发送给伙伴");
+        string invite = L10n.F("state.invite_text", MyFormattedDeviceCode, HostPin);
+        CopyTextWithoutSyncEcho(invite, L10n.T("state.copied_invite"));
     }
 
     public void CopyMyHostTicket()
@@ -1471,10 +1521,10 @@ public sealed class AppState : ObservableBase, IDisposable
         RefreshIdentitySnapshot();
         if (string.IsNullOrEmpty(MyHostTicket))
         {
-            StatusLog = "请先开启「允许控制本机」并等待 2 秒生成跨网连接串";
+            StatusLog = L10n.T("state.ticket_need_host");
             return;
         }
-        CopyTextWithoutSyncEcho(MyHostTicket, "已复制 openuu:// 免寻址跨网连接串");
+        CopyTextWithoutSyncEcho(MyHostTicket, L10n.T("state.copied_ticket"));
     }
 
     public void CopyDiagnosticLogs()
@@ -1495,7 +1545,7 @@ public sealed class AppState : ObservableBase, IDisposable
             snap,
             SelectedLogLevel
         );
-        CopyTextWithoutSyncEcho(report, "[日志] 已复制诊断日志到剪贴板");
+        CopyTextWithoutSyncEcho(report, L10n.T("state.copied_logs"));
     }
 
     public void RevealLogDirectoryInExplorer()
@@ -1526,7 +1576,7 @@ public sealed class AppState : ObservableBase, IDisposable
     {
         OpenUULogger.Shared.Clear();
         LogEntries.Clear();
-        StatusLog = "[日志] 已清空诊断日志";
+        StatusLog = L10n.T("state.cleared_logs");
     }
 
     public void RelaunchAsAdministrator()
@@ -1552,12 +1602,13 @@ public sealed class AppState : ObservableBase, IDisposable
         }
         catch
         {
-            StatusLog = "已取消管理员提权重启";
+            StatusLog = L10n.T("state.admin_cancelled");
         }
     }
 
     public void Dispose()
     {
+        L10n.LanguageChanged -= OnLanguageChanged;
         _discoveryTimer?.Stop();
         ClipboardSync.Stop();
         NotificationMonitor.Dispose();

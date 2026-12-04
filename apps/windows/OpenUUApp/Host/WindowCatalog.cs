@@ -358,7 +358,7 @@ public static partial class WindowCatalog
                     Pid = pid,
                     AppId = effectiveAppId,
                     AppName = meta.AppName,
-                    Title = string.IsNullOrEmpty(title) ? (isMenuOrPopup ? "菜单" : meta.AppName) : title,
+                    Title = string.IsNullOrEmpty(title) ? (isMenuOrPopup ? L10n.T("host.cat_menu") : meta.AppName) : title,
                     ExePath = meta.ExePath,
                     ExplicitIconPath = meta.ExplicitIconPath,
                     DiscoveredIconPath = meta.DiscoveredIconPath,
@@ -437,7 +437,7 @@ public static partial class WindowCatalog
         apps.Insert(0, new RemoteAppSummary
         {
             BundleId = MultiWindowCaptureManager.FullDesktopBundleId,
-            Name = $"整台电脑桌面 ({hostName})",
+            Name = L10n.F("host.cat_full_desktop", hostName),
             Pid = 0,
             WindowCount = 1,
             IconPngB64 = deskIcon
@@ -535,7 +535,7 @@ public static partial class WindowCatalog
         {
             appId = WeChatBundleId;
             if (string.IsNullOrWhiteSpace(friendlyName))
-                friendlyName = "微信";
+                friendlyName = L10n.T("host.cat_wechat");
         }
         else
         {

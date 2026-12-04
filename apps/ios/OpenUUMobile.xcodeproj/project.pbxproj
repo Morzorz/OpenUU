@@ -10,6 +10,7 @@
 		B606DEE8576EC6E0C6C6B690 /* DeviceBookStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA08FFFE75F150F1128BB68A /* DeviceBookStore.swift */; };
 		51408B5608BA9E00114B7976 /* IOSAudioStreamPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51C36CD047A30C91A65ECDC4 /* IOSAudioStreamPlayer.swift */; };
 		EB4AF61C48777A7EAC785995 /* IOSVideoDisplayRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0CA9805802EF058EA206810 /* IOSVideoDisplayRenderer.swift */; };
+		E2C899AFF09324EE68EC758D /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 24346E5F988CCB5DC694258A /* Localization.swift */; };
 		1C49E52D347A63FD32D401F2 /* MobileAppUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3DE6EAE4C376C83FFCFDA998 /* MobileAppUpdater.swift */; };
 		1513565E39DCB64F604C8ABE /* MobileMainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DAEA46A18CBC05EA425A7AA /* MobileMainView.swift */; };
 		F0E3D804DACE8B584DF8C49E /* MobileRemoteCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E212C3110BA5103B39EF821 /* MobileRemoteCanvasView.swift */; };
@@ -19,6 +20,7 @@
 		302F454C239F5B53D15F1CA3 /* OpenUUMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7242DC233F15C1F99FCCD36 /* OpenUUMobileApp.swift */; };
 		7CBEB91EF2B5DB3AE36B66D5 /* RemoteWorkspaceViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B8A48CA86D293EFCB2858AC /* RemoteWorkspaceViews.swift */; };
 		7FD8A490824D6C5B1C23F3AB /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 034EB524EA946A4000C74EBD /* Assets.xcassets */; };
+		D8C0D0166AEDEEDC8CA9F6C9 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 9A2E05E0B25A1F43C7BE4911 /* InfoPlist.strings */; };
 		93FFAFE6BD46DA8C2AC3313D /* OpenUUCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 87255DAF551D5502C9B88220 /* OpenUUCore.xcframework */; };
 		B56F5DE331671B0BB7E2A0AC /* AVFoundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 603CCFC9A8F02DF2CAAE1D29 /* AVFoundation.framework */; };
 		C592762E398BE2210232A9DB /* AudioToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A4C42A845DA60611B762F944 /* AudioToolbox.framework */; };
@@ -32,6 +34,9 @@
 		6EE34F4F2B9658E4933CAA3A /* OpenUUMobile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OpenUUMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		334A3870CF146450CFF51650 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		034EB524EA946A4000C74EBD /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = Resources/Assets.xcassets; sourceTree = "<group>"; };
+		04FD9585E363E61DECDADFE6 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "en"; path = "Resources/en.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		1A8AFD8B0E175AA7783D772E /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "Resources/zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
+		1ABCB261C1A9D00733A9BC8A /* zh-Hant */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hant"; path = "Resources/zh-Hant.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		87255DAF551D5502C9B88220 /* OpenUUCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = OpenUUCore.xcframework; path = Frameworks/OpenUUCore.xcframework; sourceTree = "<group>"; };
 		603CCFC9A8F02DF2CAAE1D29 /* AVFoundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFoundation.framework; path = System/Library/Frameworks/AVFoundation.framework; sourceTree = SDKROOT; };
 		A4C42A845DA60611B762F944 /* AudioToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AudioToolbox.framework; path = System/Library/Frameworks/AudioToolbox.framework; sourceTree = SDKROOT; };
@@ -42,6 +47,7 @@
 		AA08FFFE75F150F1128BB68A /* DeviceBookStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DeviceBookStore.swift; path = Sources/DeviceBookStore.swift; sourceTree = "<group>"; };
 		51C36CD047A30C91A65ECDC4 /* IOSAudioStreamPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IOSAudioStreamPlayer.swift; path = Sources/IOSAudioStreamPlayer.swift; sourceTree = "<group>"; };
 		F0CA9805802EF058EA206810 /* IOSVideoDisplayRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = IOSVideoDisplayRenderer.swift; path = Sources/IOSVideoDisplayRenderer.swift; sourceTree = "<group>"; };
+		24346E5F988CCB5DC694258A /* Localization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Localization.swift; path = Sources/Localization.swift; sourceTree = "<group>"; };
 		3DE6EAE4C376C83FFCFDA998 /* MobileAppUpdater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MobileAppUpdater.swift; path = Sources/MobileAppUpdater.swift; sourceTree = "<group>"; };
 		7DAEA46A18CBC05EA425A7AA /* MobileMainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MobileMainView.swift; path = Sources/MobileMainView.swift; sourceTree = "<group>"; };
 		4E212C3110BA5103B39EF821 /* MobileRemoteCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MobileRemoteCanvasView.swift; path = Sources/MobileRemoteCanvasView.swift; sourceTree = "<group>"; };
@@ -87,6 +93,7 @@
 				AA08FFFE75F150F1128BB68A /* DeviceBookStore.swift */,
 				51C36CD047A30C91A65ECDC4 /* IOSAudioStreamPlayer.swift */,
 				F0CA9805802EF058EA206810 /* IOSVideoDisplayRenderer.swift */,
+				24346E5F988CCB5DC694258A /* Localization.swift */,
 				3DE6EAE4C376C83FFCFDA998 /* MobileAppUpdater.swift */,
 				7DAEA46A18CBC05EA425A7AA /* MobileMainView.swift */,
 				4E212C3110BA5103B39EF821 /* MobileRemoteCanvasView.swift */,
@@ -103,6 +110,7 @@
 			isa = PBXGroup;
 			children = (
 				034EB524EA946A4000C74EBD /* Assets.xcassets */,
+				9A2E05E0B25A1F43C7BE4911 /* InfoPlist.strings */,
 			);
 			name = Resources;
 			sourceTree = "<group>";
@@ -161,11 +169,12 @@
 			};
 			buildConfigurationList = 12235FF1D9FD5FE62772162D /* Build configuration list for PBXProject "OpenUUMobile" */;
 			compatibilityVersion = "Xcode 14.0";
-			developmentRegion = "zh-Hans";
+			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
 				"zh-Hans",
+				"zh-Hant",
 				Base,
 			);
 			mainGroup = C026EB5F91C7E19B94A3D8FA;
@@ -184,10 +193,24 @@
 			buildActionMask = 2147483647;
 			files = (
 				7FD8A490824D6C5B1C23F3AB /* Assets.xcassets in Resources */,
+				D8C0D0166AEDEEDC8CA9F6C9 /* InfoPlist.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXVariantGroup section */
+		9A2E05E0B25A1F43C7BE4911 /* InfoPlist.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				04FD9585E363E61DECDADFE6 /* en */,
+				1A8AFD8B0E175AA7783D772E /* zh-Hans */,
+				1ABCB261C1A9D00733A9BC8A /* zh-Hant */,
+			);
+			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+/* End PBXVariantGroup section */
 
 /* Begin PBXSourcesBuildPhase section */
 		97509E5A3421EFA294DA3716 /* Sources */ = {
@@ -197,6 +220,7 @@
 				B606DEE8576EC6E0C6C6B690 /* DeviceBookStore.swift in Sources */,
 				51408B5608BA9E00114B7976 /* IOSAudioStreamPlayer.swift in Sources */,
 				EB4AF61C48777A7EAC785995 /* IOSVideoDisplayRenderer.swift in Sources */,
+				E2C899AFF09324EE68EC758D /* Localization.swift in Sources */,
 				1C49E52D347A63FD32D401F2 /* MobileAppUpdater.swift in Sources */,
 				1513565E39DCB64F604C8ABE /* MobileMainView.swift in Sources */,
 				F0E3D804DACE8B584DF8C49E /* MobileRemoteCanvasView.swift in Sources */,
@@ -260,7 +284,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 713;
+				CURRENT_PROJECT_VERSION = 714;
 				ENABLE_PREVIEWS = YES;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
@@ -273,7 +297,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.7.13;
+				MARKETING_VERSION = 0.7.14;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lc++",
@@ -293,7 +317,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 713;
+				CURRENT_PROJECT_VERSION = 714;
 				ENABLE_PREVIEWS = YES;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
@@ -306,7 +330,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.7.13;
+				MARKETING_VERSION = 0.7.14;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-lc++",

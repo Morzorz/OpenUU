@@ -183,7 +183,7 @@ class PrivDaemonClient(
             socket = sock
             output = out
             running.set(true)
-            onLog("已连接高阶多窗口引擎 (UID=${helloObj.optInt("uid")}, PID=${helloObj.optInt("pid")})")
+            onLog(L10n.t("hsvc.priv_connected", helloObj.optInt("uid"), helloObj.optInt("pid")))
 
             readerThread = Thread({ readLoop(inp) }, "OpenUUPrivReader").apply {
                 isDaemon = true
@@ -449,8 +449,8 @@ class PrivDaemonClient(
                 onWindowTopologyJson(arr.toString())
             }
             "error" -> {
-                val msg = obj.optString("message", "未知高阶引擎错误")
-                onLog("高阶引擎提示: $msg")
+                val msg = obj.optString("message", L10n.t("hsvc.priv_unknown_err"))
+                onLog(L10n.t("hsvc.priv_notice", msg))
             }
             "input_permission_hint" -> {
                 val reason = obj.optString("reason", "")

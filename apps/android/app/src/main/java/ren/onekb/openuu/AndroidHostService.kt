@@ -89,15 +89,36 @@ class AndroidHostService : Service(), NativeCallbackListener {
         const val EXTRA_VIRTUAL_BASE_DPI = "extra_virtual_base_dpi"
         const val EXTRA_HOST_QUALITY = "extra_host_quality"
 
+        @Volatile
+        private var activeInstance: AndroidHostService? = null
+
         private val _hostState = MutableStateFlow(LocalHostUiState())
         val hostState: StateFlow<LocalHostUiState> = _hostState.asStateFlow()
 
         private val _hostLogs = MutableStateFlow<List<String>>(emptyList())
         val hostLogs: StateFlow<List<String>> = _hostLogs.asStateFlow()
 
+        fun refreshLocalizedState() {
+            val inst = activeInstance
+            if (inst != null) {
+                inst.refreshLocalizedUi()
+            } else {
+                _hostState.update {
+                    if (!it.isRunning) {
+                        it.copy(
+                            coordStatus = L10n.t("hsvc.coord_off"),
+                            qualityBadge = L10n.t("quality.auto")
+                        )
+                    } else {
+                        it
+                    }
+                }
+            }
+        }
+
         private fun emitHostLog(msg: String) {
             Log.i(TAG, msg)
-            _hostLogs.update { prev -> (prev + "[被控端] $msg").takeLast(80) }
+            _hostLogs.update { prev -> (prev + L10n.t("hsvc.log_prefix", msg)).takeLast(80) }
         }
     }
 
@@ -121,8 +142,10 @@ class AndroidHostService : Service(), NativeCallbackListener {
 
     @Volatile
     private var activeWindowId: Int = 0
-    private var activeWindowTitle: String = "手机屏幕"
+    private var activeWindowTitle: String = ""
     private var activeWindowIconB64: String = ""
+    @Volatile
+    private var rawCoordStatus: String = ""
 
     @Volatile
     private var currentEncWidth: Int = 720
@@ -216,7 +239,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
         if (newNomW != nominalBasicWidth || newNomH != nominalBasicHeight) {
             nominalBasicWidth = newNomW
             nominalBasicHeight = newNomH
-            emitHostLog("检测到屏幕旋转，切换编码分辨率基准 ${newNomW}x${newNomH}")
+            emitHostLog(L10n.t("hsvc.log_rotated", newNomW, newNomH))
             serviceScope.launch {
                 applyEffectiveStreamParams("orientation_changed", forceRestartBasic = true)
             }
@@ -226,7 +249,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
             if (activeHostMode == AndroidHostMode.BASIC_FULLSCREEN) {
-                emitHostLog("系统屏幕共享授权已结束，自动停止本机被控")
+                emitHostLog(L10n.t("hsvc.log_proj_ended"))
                 stopHostCompletely()
             }
         }
@@ -236,6 +259,9 @@ class AndroidHostService : Service(), NativeCallbackListener {
 
     override fun onCreate() {
         super.onCreate()
+        L10n.init(applicationContext)
+        activeInstance = this
+        activeWindowTitle = L10n.t("hsvc.phone_screen")
         ensureNotificationChannel()
         hostQualityPreset = loadSavedHostQualityPref()
         clipboardManager = runCatching {
@@ -296,7 +322,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
                                 openWindowCount = 0
                             )
                         }
-                        emitHostLog("已刷新本机访问密码")
+                        emitHostLog(L10n.t("hsvc.log_pin_refreshed"))
                         refreshHostIdentityTicketDelayed()
                         updateOngoingNotification()
                     }
@@ -336,6 +362,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         mainHandler.removeCallbacks(congestionDecayRunnable)
         runCatching {
             clipboardManager?.removePrimaryClipChangedListener(clipboardListener)
@@ -370,13 +397,13 @@ class AndroidHostService : Service(), NativeCallbackListener {
         val hasValidProjection = (resultCode == Activity.RESULT_OK && resultData != null)
 
         if (!isEnhanced && !hasValidProjection && !wantSynthetic) {
-            _hostState.update { it.copy(lastError = "未获得整屏录制授权") }
+            _hostState.update { it.copy(lastError = L10n.t("hsvc.err_no_proj")) }
             stopSelf()
             return
         }
 
         // Start foreground BEFORE obtaining MediaProjection (strictly required on Android 14 / API 34+)
-        val initialNotif = buildOngoingNotification("正在启动本机被控服务...")
+        val initialNotif = buildOngoingNotification(L10n.t("hsvc.notif_starting"))
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val fgType = if (!isEnhanced && hasValidProjection) {
@@ -395,8 +422,8 @@ class AndroidHostService : Service(), NativeCallbackListener {
                 startForeground(NOTIF_ID, initialNotif)
             }
         } catch (t: Throwable) {
-            emitHostLog("启动前台服务失败: ${t.message}")
-            _hostState.update { it.copy(lastError = "启动前台保活失败: ${t.message}") }
+            emitHostLog(L10n.t("hsvc.log_fg_failed", t.message ?: ""))
+            _hostState.update { it.copy(lastError = L10n.t("hsvc.err_fg_failed", t.message ?: "")) }
             stopSelf()
             return
         }
@@ -429,7 +456,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
                     _hostState.update {
                         it.copy(
                             hostMode = AndroidHostMode.ENHANCED_MULTI_WINDOW,
-                            lastError = "多窗口增强引擎尚未运行，请先点「一键激活增强模式」或切换至基础整屏模式"
+                            lastError = L10n.t("hsvc.err_enhanced_inactive")
                         )
                     }
                     WirelessAdbActivator.refreshStatusAsync(applicationContext)
@@ -450,7 +477,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
                 val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 val mp = mpm.getMediaProjection(resultCode, resultData!!)
                 if (mp == null) {
-                    _hostState.update { it.copy(lastError = "系统拒绝创建 MediaProjection") }
+                    _hostState.update { it.copy(lastError = L10n.t("hsvc.err_proj_denied")) }
                     stopHostCompletely()
                     return
                 }
@@ -468,8 +495,8 @@ class AndroidHostService : Service(), NativeCallbackListener {
                 mediaProjection = mp
                 virtualDisplay = vd
             } catch (t: Throwable) {
-                emitHostLog("初始化屏幕捕获异常: ${t.message}")
-                _hostState.update { it.copy(lastError = "初始化录屏失败: ${t.message}") }
+                emitHostLog(L10n.t("hsvc.log_cap_err", t.message ?: ""))
+                _hostState.update { it.copy(lastError = L10n.t("hsvc.err_cap_failed", t.message ?: "")) }
                 stopHostCompletely()
                 return
             }
@@ -488,7 +515,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
 
         val handle = hostRuntimeHandle
         if (handle == 0L) {
-            _hostState.update { it.copy(lastError = "创建 Host Runtime 失败") }
+            _hostState.update { it.copy(lastError = L10n.t("hsvc.err_runtime_failed")) }
             stopHostCompletely()
             return
         }
@@ -500,7 +527,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
             val fallbackStarted = OpenUUNativeBridge.nativeStartHost(handle, 0, preferredPin)
             val fallbackParsed = parsePortAndPin(fallbackStarted)
             if (fallbackParsed == null) {
-                _hostState.update { it.copy(lastError = "监听端口绑定失败") }
+                _hostState.update { it.copy(lastError = L10n.t("hsvc.err_bind_failed")) }
                 stopHostCompletely()
                 return
             }
@@ -568,16 +595,16 @@ class AndroidHostService : Service(), NativeCallbackListener {
             onPermissionHint = { reason ->
                 val a11ySvc = OpenUURemoteInputService.instance
                 if (a11ySvc != null) {
-                    emitHostLog("系统限制了调试通道模拟输入($reason)，已自动切换无障碍多屏触控兜底")
+                    emitHostLog(L10n.t("hsvc.log_input_fallback", reason))
                 } else {
                     val mfr = Build.MANUFACTURER.lowercase()
                     val tip = when {
                         mfr.contains("xiaomi") || mfr.contains("redmi") || mfr.contains("poco") ->
-                            "小米/红米拦截了模拟点击：请在开发者选项开启「USB 调试（安全设置）」，或开启「OpenUU 无障碍触控」"
+                            L10n.t("hsvc.err_input_xiaomi")
                         mfr.contains("oppo") || mfr.contains("realme") || mfr.contains("oneplus") ->
-                            "系统拦截了模拟点击：请在开发者选项底部开启「禁止权限监控」，或开启「OpenUU 无障碍触控」"
+                            L10n.t("hsvc.err_input_oppo")
                         else ->
-                            "当前系统限制了无线调试模拟点击，请点此开启「OpenUU 无障碍触控服务」以启用远程点击"
+                            L10n.t("hsvc.err_input_generic")
                     }
                     emitHostLog("$tip ($reason)")
                     _hostState.update { it.copy(lastError = tip) }
@@ -608,7 +635,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
             },
             onDisconnected = {
                 if (activeHostMode == AndroidHostMode.ENHANCED_MULTI_WINDOW && _hostState.value.isRunning) {
-                    emitHostLog("高阶多窗口引擎连接断开")
+                    emitHostLog(L10n.t("hsvc.log_priv_disc"))
                     WirelessAdbActivator.refreshStatusAsync(applicationContext)
                 }
             }
@@ -619,13 +646,14 @@ class AndroidHostService : Service(), NativeCallbackListener {
         saveHostPinPref(activePin)
         encodedFrameCounter.set(0L)
         val initialQualityBadge = computeEffectiveStreamParams().qualityBadge
+        rawCoordStatus = ""
         _hostState.update {
             it.copy(
                 isRunning = true,
                 hostMode = activeHostMode,
                 boundPort = boundPort,
                 pin = activePin,
-                coordStatus = "正在注册跨网寻址...",
+                coordStatus = L10n.t("hsvc.coord_registering"),
                 connectedClientName = "",
                 linkBadge = "",
                 qualityBadge = initialQualityBadge,
@@ -653,10 +681,13 @@ class AndroidHostService : Service(), NativeCallbackListener {
                     loggedTicket = true
                     emitHostLog("HOST_TICKET_READY ticket=${snap.hostTicket}")
                 }
+                if (snap.coordStatus.isNotBlank()) {
+                    rawCoordStatus = snap.coordStatus
+                }
                 _hostState.update {
                     it.copy(
                         hostTicket = snap.hostTicket,
-                        coordStatus = snap.coordStatus.ifBlank { it.coordStatus }
+                        coordStatus = if (rawCoordStatus.isNotBlank()) L10n.translateCoreMessage(rawCoordStatus) else it.coordStatus
                     )
                 }
             }
@@ -666,13 +697,13 @@ class AndroidHostService : Service(), NativeCallbackListener {
     // --- NativeCallbackListener (Host Side) ---
 
     override fun onStatus(msg: String) {
-        emitHostLog(msg)
+        emitHostLog(L10n.translateCoreMessage(msg))
         when {
             msg.startsWith("client connected:") -> {
                 val remoteName = msg.removePrefix("client connected:")
                     .substringBefore("(")
                     .trim()
-                    .ifBlank { "远端设备" }
+                    .ifBlank { L10n.t("hsvc.remote_device") }
                 clientWantsAudio = true
                 clientWantsMuteHost = false
                 clientQuality = null
@@ -720,7 +751,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
                 serviceScope.launch { pushInstalledAppsToClient(force = true) }
             }
             is ControlEvent.StartSession -> {
-                emitHostLog("收到远端打开请求 mode=${activeHostMode.prefValue} bundle=${evt.bundleId}")
+                emitHostLog(L10n.t("hsvc.log_open_req", activeHostMode.prefValue, evt.bundleId))
                 serviceScope.launch { startStreamingSession(evt.bundleId) }
             }
             is ControlEvent.StopSession -> {
@@ -765,13 +796,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
             is ControlEvent.LinkQuality -> {
                 currentLinkMode = evt.linkMode
                 currentRttMs = evt.rttMs
-                val modeLabel = when (evt.linkMode) {
-                    "lan" -> "局域网直连"
-                    "p2p", "ipv6", "wan_direct" -> "P2P 直连"
-                    "relay", "wan_relay" -> "中继加速"
-                    else -> evt.linkMode.uppercase()
-                }
-                val badge = if (evt.rttMs > 0) "$modeLabel · ${evt.rttMs}ms" else modeLabel
+                val badge = formatHostLinkBadge(evt.linkMode, evt.rttMs)
                 _hostState.update { it.copy(linkBadge = badge) }
                 serviceScope.launch(Dispatchers.IO) {
                     applyEffectiveStreamParams("link_quality")
@@ -780,7 +805,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
             is ControlEvent.StreamQuality -> {
                 clientQuality = evt
                 emitHostLog(
-                    "远端切换画质策略 mode=${evt.qualityMode} edge=${evt.maxLongEdge} " +
+                    L10n.t("hsvc.log_quality_req", evt.qualityMode, evt.maxLongEdge) +
                         "fps=${evt.maxFps} kbps=${evt.maxBitrateKbps} hevc=${evt.preferHevc}"
                 )
                 serviceScope.launch(Dispatchers.IO) {
@@ -938,9 +963,9 @@ class AndroidHostService : Service(), NativeCallbackListener {
         } else if (cq != null && cq.qualityMode != 0) {
             StreamQualityPreset.fromModeCode(cq.qualityMode).shortLabel
         } else {
-            "自动"
+            L10n.t("quality.auto")
         }
-        val badge = "$modePrefix · $resTag ${clampedFps}帧"
+        val badge = L10n.t("hsvc.quality_badge", modePrefix, resTag, clampedFps)
         return EffectiveHostStreamParams(
             maxLongEdge = clampedEdge,
             fps = clampedFps,
@@ -1042,7 +1067,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
 
         if (activeHostMode == AndroidHostMode.ENHANCED_MULTI_WINDOW) {
             val client = ensureConnectedPrivClient() ?: run {
-                emitHostLog("ERROR: 多窗口增强引擎不可用")
+                emitHostLog(L10n.t("hsvc.err_priv_unavail"))
                 return
             }
             val isFullMirror = bundleId.isBlank() || bundleId == OpenUUConstants.FULL_DESKTOP_BUNDLE_ID
@@ -1077,7 +1102,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
         // Basic Full-Screen Mode: always stream the entire default display cleanly
         val deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "Android" }
         activeWindowId = OpenUUConstants.FULL_DESKTOP_WINDOW_ID
-        activeWindowTitle = "整台手机屏幕 ($deviceLabel)"
+        activeWindowTitle = L10n.t("hsvc.full_phone_screen", deviceLabel)
         activeWindowIconB64 = ""
 
         val (physW, physH, dpi) = queryDisplayMetrics()
@@ -1186,7 +1211,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
 
             val surface = enc.start()
             if (surface == null) {
-                emitHostLog("ERROR: 无法创建硬件视频编码器")
+                emitHostLog(L10n.t("hsvc.err_encoder_fail"))
                 return
             }
             videoEncoder = enc
@@ -1196,7 +1221,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
                     virtualDisplay?.resize(encW, encH, dpi)
                     virtualDisplay?.surface = surface
                 }.onFailure {
-                    emitHostLog("绑定 VirtualDisplay Surface 异常: ${it.message}")
+                    emitHostLog(L10n.t("hsvc.log_vd_err", it.message ?: ""))
                 }
             }
 
@@ -1321,12 +1346,14 @@ class AndroidHostService : Service(), NativeCallbackListener {
             runCatching { OpenUUNativeBridge.nativeStopHost(handle) }
             runCatching { OpenUUNativeBridge.nativeDestroyRuntime(handle) }
         }
+        rawCoordStatus = ""
         _hostState.update {
             LocalHostUiState(
                 isRunning = false,
                 hostMode = WirelessAdbActivator.loadPreferredMode(applicationContext),
                 pin = loadSavedHostPinPref(),
-                coordStatus = "未开启被控"
+                coordStatus = L10n.t("hsvc.coord_off"),
+                qualityBadge = L10n.t("quality.auto")
             )
         }
     }
@@ -1358,7 +1385,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
         val arr = JSONArray().put(
             JSONObject().apply {
                 put("bundle_id", OpenUUConstants.FULL_DESKTOP_BUNDLE_ID)
-                put("name", "整台手机屏幕 ($devLabel)")
+                put("name", L10n.t("hsvc.full_phone_screen", devLabel))
                 put("pid", 0)
                 put("window_count", if (activeWindowId != 0) 1 else 0)
                 put("icon_png_b64", brandIconB64)
@@ -1420,7 +1447,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
                 val tmp = File(cacheDir, savedName)
                 FileOutputStream(tmp).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 saveFileToDownloads(tmp, savedName, "image/png")
-                emitHostLog("已保存远端剪贴板图片至下载目录: $savedName")
+                emitHostLog(L10n.t("hsvc.log_clip_img", savedName))
             }
         }
     }
@@ -1449,7 +1476,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
         val safeName = src.name.ifBlank { "openuu_${System.currentTimeMillis()}.bin" }
         val ok = saveFileToDownloads(src, safeName, "*/*")
         if (ok) {
-            emitHostLog("已接收远端文件并存入下载目录/OpenUU: $safeName")
+            emitHostLog(L10n.t("hsvc.log_file_recv", safeName))
         }
     }
 
@@ -1556,6 +1583,40 @@ class AndroidHostService : Service(), NativeCallbackListener {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
+    private fun formatHostLinkBadge(linkMode: String, rttMs: Int): String {
+        val modeLabel = when (linkMode) {
+            "lan" -> L10n.t("hsvc.link_lan")
+            "p2p", "ipv6", "wan_direct" -> L10n.t("hsvc.link_p2p")
+            "relay", "wan_relay" -> L10n.t("hsvc.link_relay")
+            else -> linkMode.uppercase()
+        }
+        return if (rttMs > 0) "$modeLabel · ${rttMs}ms" else modeLabel
+    }
+
+    private fun refreshLocalizedUi() {
+        ensureNotificationChannel()
+        val cur = _hostState.value
+        val qualityBadge = if (cur.isRunning) computeEffectiveStreamParams().qualityBadge else L10n.t("quality.auto")
+        val coordText = when {
+            !cur.isRunning -> L10n.t("hsvc.coord_off")
+            rawCoordStatus.isNotBlank() -> L10n.translateCoreMessage(rawCoordStatus)
+            else -> L10n.t("hsvc.coord_registering")
+        }
+        val linkText = if (cur.connectedClientName.isNotBlank() && cur.linkBadge.isNotBlank()) {
+            formatHostLinkBadge(currentLinkMode, currentRttMs)
+        } else {
+            cur.linkBadge
+        }
+        _hostState.update {
+            it.copy(
+                coordStatus = coordText,
+                qualityBadge = qualityBadge,
+                linkBadge = linkText
+            )
+        }
+        updateOngoingNotification()
+    }
+
     // --- Foreground Notification ---
 
     private fun ensureNotificationChannel() {
@@ -1563,10 +1624,10 @@ class AndroidHostService : Service(), NativeCallbackListener {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "OpenUU 本机被控服务",
+                L10n.t("hsvc.ch_name"),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "保持本机远程被控连接与屏幕共享在后台稳定运行"
+                description = L10n.t("hsvc.ch_desc")
                 setShowBadge(false)
             }
             nm.createNotificationChannel(channel)
@@ -1575,18 +1636,22 @@ class AndroidHostService : Service(), NativeCallbackListener {
 
     private fun buildOngoingNotification(overrideBody: String? = null): Notification {
         val st = _hostState.value
-        val modeTag = if (st.hostMode == AndroidHostMode.ENHANCED_MULTI_WINDOW) "多窗口增强" else "整屏模式"
+        val modeTag = if (st.hostMode == AndroidHostMode.ENHANCED_MULTI_WINDOW) {
+            L10n.t("hsvc.mode_tag_enhanced")
+        } else {
+            L10n.t("hsvc.mode_tag_basic")
+        }
         val body = overrideBody ?: when {
             st.connectedClientName.isNotBlank() && st.isStreamingScreen ->
                 if (st.hostMode == AndroidHostMode.ENHANCED_MULTI_WINDOW && st.openWindowCount > 1) {
-                    "正在向 ${st.connectedClientName} 并发推流 ${st.openWindowCount} 个独立窗口"
+                    L10n.t("hsvc.notif_stream_multi", st.connectedClientName, st.openWindowCount)
                 } else {
-                    "正在向 ${st.connectedClientName} 共享画面 ($modeTag)"
+                    L10n.t("hsvc.notif_stream_single", st.connectedClientName, modeTag)
                 }
             st.connectedClientName.isNotBlank() ->
-                "${st.connectedClientName} 已连接 ($modeTag) · 等待打开画面"
+                L10n.t("hsvc.notif_connected_idle", st.connectedClientName, modeTag)
             else ->
-                "$modeTag · 等待远端连接 · 访问码 ${st.pin}"
+                L10n.t("hsvc.notif_waiting", modeTag, st.pin)
         }
 
         val openIntent = PendingIntent.getActivity(
@@ -1607,12 +1672,12 @@ class AndroidHostService : Service(), NativeCallbackListener {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("OpenUU 本机被控已开启")
+            .setContentTitle(L10n.t("hsvc.notif_title"))
             .setContentText(body)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openIntent)
-            .addAction(0, "停止被控", stopIntent)
+            .addAction(0, L10n.t("host.stop"), stopIntent)
             .build()
     }
 

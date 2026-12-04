@@ -17,6 +17,8 @@ public sealed class SoftwareUpdateDialog : Window
     private readonly AppUpdater _updater;
     private readonly TextBlock _headingText;
     private readonly TextBlock _metaText;
+    private readonly TextBlock _subLabel;
+    private readonly System.Windows.Controls.Button _cancelDlBtn;
     private readonly System.Windows.Controls.RichTextBox _notesViewer;
     private string _lastRenderedMarkdown = "\0";
     private readonly Border _progressCard;
@@ -33,7 +35,7 @@ public sealed class SoftwareUpdateDialog : Window
     public SoftwareUpdateDialog(AppUpdater updater)
     {
         _updater = updater;
-        Title = "OpenUU 版本更新";
+        Title = L10n.T("upd.dlg.title");
         Width = 600;
         Height = 520;
         MinWidth = 520;
@@ -120,7 +122,7 @@ public sealed class SoftwareUpdateDialog : Window
         _topCloseBtn = new System.Windows.Controls.Button
         {
             VerticalAlignment = VerticalAlignment.Top,
-            ToolTip = "关闭",
+            ToolTip = L10n.T("btn.close"),
             Style = (Style)System.Windows.Application.Current.FindResource("WindowCloseBtnStyle")
         };
         var closeCanvas = new Canvas { Width = 10, Height = 10 };
@@ -157,16 +159,16 @@ public sealed class SoftwareUpdateDialog : Window
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
         // 1. Subtitle
-        var subLabel = new TextBlock
+        _subLabel = new TextBlock
         {
-            Text = "更新内容说明",
+            Text = L10n.T("upd.dlg.notes_title"),
             FontSize = 12,
             FontWeight = FontWeights.SemiBold,
             Foreground = (SolidColorBrush)System.Windows.Application.Current.FindResource("TextSecondary"),
             Margin = new Thickness(0, 0, 0, 6)
         };
-        Grid.SetRow(subLabel, 0);
-        root.Children.Add(subLabel);
+        Grid.SetRow(_subLabel, 0);
+        root.Children.Add(_subLabel);
 
         // 2. Release Notes Markdown Viewer
         _notesViewer = new System.Windows.Controls.RichTextBox
@@ -213,17 +215,17 @@ public sealed class SoftwareUpdateDialog : Window
             Foreground = (SolidColorBrush)System.Windows.Application.Current.FindResource("TextPrimary"),
             VerticalAlignment = VerticalAlignment.Center
         };
-        var cancelDlBtn = new System.Windows.Controls.Button
+        _cancelDlBtn = new System.Windows.Controls.Button
         {
-            Content = "取消下载",
+            Content = L10n.T("upd.dlg.cancel_dl"),
             HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
             Padding = new Thickness(8, 2, 8, 2),
             FontSize = 11,
             Style = (Style)System.Windows.Application.Current.FindResource("SecondaryButtonStyle")
         };
-        cancelDlBtn.Click += (_, _) => _updater.CancelDownload();
+        _cancelDlBtn.Click += (_, _) => _updater.CancelDownload();
         progTop.Children.Add(_progressLabel);
-        progTop.Children.Add(cancelDlBtn);
+        progTop.Children.Add(_cancelDlBtn);
         _progressBar = new System.Windows.Controls.ProgressBar
         {
             Minimum = 0,
@@ -262,7 +264,7 @@ public sealed class SoftwareUpdateDialog : Window
         var leftBtns = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
         _skipBtn = new System.Windows.Controls.Button
         {
-            Content = "忽略此版本",
+            Content = L10n.T("upd.dlg.skip"),
             Padding = new Thickness(10, 6, 10, 6),
             FontSize = 12,
             Margin = new Thickness(0, 0, 8, 0),
@@ -296,7 +298,7 @@ public sealed class SoftwareUpdateDialog : Window
         };
         _closeBtn = new System.Windows.Controls.Button
         {
-            Content = "稍后",
+            Content = L10n.T("btn.later"),
             Padding = new Thickness(12, 6, 12, 6),
             FontSize = 12,
             Margin = new Thickness(0, 0, 8, 0),
@@ -306,7 +308,7 @@ public sealed class SoftwareUpdateDialog : Window
 
         _browserBtn = new System.Windows.Controls.Button
         {
-            Content = "浏览器下载",
+            Content = L10n.T("upd.dlg.browser"),
             Padding = new Thickness(12, 6, 12, 6),
             FontSize = 12,
             Margin = new Thickness(0, 0, 8, 0),
@@ -316,7 +318,7 @@ public sealed class SoftwareUpdateDialog : Window
 
         _primaryActionBtn = new System.Windows.Controls.Button
         {
-            Content = "⬇ 一键下载并重启更新",
+            Content = L10n.T("upd.dlg.one_click"),
             Padding = new Thickness(14, 6, 14, 6),
             FontSize = 12.5,
             Style = (Style)System.Windows.Application.Current.FindResource("PrimaryButtonStyle")
@@ -352,8 +354,27 @@ public sealed class SoftwareUpdateDialog : Window
         };
 
         _updater.PropertyChanged += OnUpdaterPropertyChanged;
-        Closed += (_, _) => _updater.PropertyChanged -= OnUpdaterPropertyChanged;
+        L10n.LanguageChanged += OnLanguageChanged;
+        Closed += (_, _) =>
+        {
+            _updater.PropertyChanged -= OnUpdaterPropertyChanged;
+            L10n.LanguageChanged -= OnLanguageChanged;
+        };
         SyncUi();
+    }
+
+    private void OnLanguageChanged()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            Title = L10n.T("upd.dlg.title");
+            _topCloseBtn.ToolTip = L10n.T("btn.close");
+            _subLabel.Text = L10n.T("upd.dlg.notes_title");
+            _cancelDlBtn.Content = L10n.T("upd.dlg.cancel_dl");
+            _skipBtn.Content = L10n.T("upd.dlg.skip");
+            _browserBtn.Content = L10n.T("upd.dlg.browser");
+            SyncUi();
+        });
     }
 
     private void OnUpdaterPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -367,22 +388,22 @@ public sealed class SoftwareUpdateDialog : Window
         bool hasUpdate = info?.HasUpdate == true;
 
         _headingText.Text = hasUpdate
-            ? $"发现新版本 {info!.TagName}"
-            : $"当前已是最新版本 ({AppVersion.Display})";
+            ? L10n.F("upd.dlg.found_heading", info!.TagName)
+            : L10n.F("upd.status.latest", AppVersion.Display);
 
-        var metaParts = new List<string> { $"当前版本：{AppVersion.Display}" };
+        var metaParts = new List<string> { L10n.F("upd.dlg.meta_ver", AppVersion.Display) };
         if (info != null)
         {
             if (!string.IsNullOrEmpty(info.FormattedDate))
-                metaParts.Add($"发布日期：{info.FormattedDate}");
+                metaParts.Add(L10n.F("upd.dlg.meta_date", info.FormattedDate));
             if (!string.IsNullOrEmpty(info.FormattedSize))
-                metaParts.Add($"安装包：{info.FormattedSize}");
+                metaParts.Add(L10n.F("upd.dlg.meta_size", info.FormattedSize));
         }
         _metaText.Text = string.Join("  ·  ", metaParts);
 
         string rawMd = !string.IsNullOrWhiteSpace(info?.ReleaseNotes)
             ? info!.ReleaseNotes
-            : "暂无详细更新说明，可点击左下角前往 GitHub Releases 查看完整变更记录。";
+            : L10n.T("upd.dlg.no_notes");
         if (!string.Equals(rawMd, _lastRenderedMarkdown, StringComparison.Ordinal))
         {
             _lastRenderedMarkdown = rawMd;
@@ -399,7 +420,7 @@ public sealed class SoftwareUpdateDialog : Window
 
         _skipBtn.Visibility = hasUpdate ? Visibility.Visible : Visibility.Collapsed;
         _browserBtn.Visibility = hasUpdate ? Visibility.Visible : Visibility.Collapsed;
-        _closeBtn.Content = hasUpdate ? "稍后" : "关闭";
+        _closeBtn.Content = hasUpdate ? L10n.T("btn.later") : L10n.T("btn.close");
 
         bool busy = _updater.IsInstalling || _updater.IsChecking;
         _skipBtn.IsEnabled = !busy;
@@ -408,8 +429,8 @@ public sealed class SoftwareUpdateDialog : Window
         _topCloseBtn.IsEnabled = !_updater.IsInstalling;
         _primaryActionBtn.IsEnabled = !busy;
         _primaryActionBtn.Content = hasUpdate
-            ? (_updater.IsInstalling ? "正在更新..." : "⬇ 一键下载并重启更新")
-            : (_updater.IsChecking ? "正在检查..." : "🔄 重新检查更新");
+            ? (_updater.IsInstalling ? L10n.T("upd.dlg.installing") : L10n.T("upd.dlg.one_click"))
+            : (_updater.IsChecking ? L10n.T("upd.btn.checking") : L10n.T("upd.dlg.recheck"));
     }
 
     private static FlowDocument BuildMarkdownDocument(string markdown)

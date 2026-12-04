@@ -30,6 +30,8 @@ public partial class ProxyWindow : Window
     private bool _isClosingProgrammatically;
     private bool _isApplyingProgrammaticSize;
     private bool _isDebugHudEnabled;
+    private bool _isAudioMuted;
+    private string? _lastBadgeText;
     private long _lastResizeSentMs;
     private long _lastUserResizeMs;
     private long _lastHoverSentMs;
@@ -152,9 +154,20 @@ public partial class ProxyWindow : Window
         ApplyExStylesForPopover();
     }
 
+    public void RefreshLocalizedUi()
+    {
+        bool isDesktop = _currentWindowId == MultiWindowCaptureManager.FullDesktopWindowId;
+        CloseStreamBtn.Content = isDesktop ? L10n.T("proxy.exit_desktop") : L10n.T("proxy.close_stream");
+        MuteAudioBtn.ToolTip = _isAudioMuted ? L10n.T("proxy.audio_muted_tip") : L10n.T("proxy.audio_on_tip");
+        if (!IsFloatingPopover)
+            WindowTaskbarInfo.Description = string.IsNullOrWhiteSpace(_lastBadgeText) ? Title : L10n.F("proxy.unread_desc", Title, _lastBadgeText);
+        if (_isDebugHudEnabled && !IsFloatingPopover && _lastTelemetry != null)
+            UpdateHudDisplay(_lastTelemetry, IsTelemetryIdle(_lastTelemetry));
+    }
+
     public void UpdateWindowTitle(string title)
     {
-        string clean = string.IsNullOrWhiteSpace(title) ? "远程窗口" : title.Trim();
+        string clean = string.IsNullOrWhiteSpace(title) ? L10n.T("proxy.default_title") : title.Trim();
         Title = clean;
         HoverTitleText.Text = clean;
     }
@@ -167,9 +180,10 @@ public partial class ProxyWindow : Window
 
     public void UpdateTaskbarBadge(string? badgeText)
     {
+        _lastBadgeText = badgeText;
         if (IsFloatingPopover) return;
         WindowTaskbarInfo.Overlay = IconCompositor.CreateTaskbarBadgeOverlay(badgeText);
-        WindowTaskbarInfo.Description = string.IsNullOrWhiteSpace(badgeText) ? Title : $"{Title} ({badgeText} 条未读)";
+        WindowTaskbarInfo.Description = string.IsNullOrWhiteSpace(badgeText) ? Title : L10n.F("proxy.unread_desc", Title, badgeText);
     }
 
     public void CloseProgrammatically()
@@ -252,7 +266,7 @@ public partial class ProxyWindow : Window
         _currentWindowId = windowId;
         bool isDesktop = windowId == MultiWindowCaptureManager.FullDesktopWindowId;
         CloseRemoteBtn.Visibility = isDesktop ? Visibility.Collapsed : Visibility.Visible;
-        CloseStreamBtn.Content = isDesktop ? "✕ 退出远程" : "✕ 关投屏";
+        CloseStreamBtn.Content = isDesktop ? L10n.T("proxy.exit_desktop") : L10n.T("proxy.close_stream");
 
         double logW = Math.Max(50.0, reportedWidth / 2.0);
         double logH = Math.Max(36.0, reportedHeight / 2.0);
@@ -408,17 +422,17 @@ public partial class ProxyWindow : Window
 
     private void UpdateHudDisplay(VideoStreamTelemetry s, bool isIdle)
     {
-        string fpsText = isIdle ? "0 FPS (静止省流)" : $"收{s.Fps}/采{s.HostFps} FPS";
+        string fpsText = isIdle ? L10n.T("proxy.hud_idle_fps") : L10n.F("proxy.hud_live_fps", s.Fps, s.HostFps);
         string brText = isIdle ? "0.00 Mbps" : $"{s.BitrateMbps:F2} Mbps";
-        string gapText = isIdle ? "间隔 -" : $"最大间隔 {s.MaxGapMs}ms";
-        string scaleMode = s.ScaleRatio < 1.65 ? "动态加速" : "Retina超清";
+        string gapText = isIdle ? L10n.T("proxy.hud_idle_gap") : L10n.F("proxy.hud_live_gap", s.MaxGapMs);
+        string scaleMode = s.ScaleRatio < 1.65 ? L10n.T("proxy.hud_scale_dyn") : L10n.T("proxy.hud_scale_hd");
         int kb = Math.Max(1, s.LastFrameBytes / 1024);
         string kind = s.IsLastKeyframe ? "IDR" : "P";
 
         DebugHudText.Text =
             $"● {fpsText} | {brText} | {gapText}\n" +
-            $"{s.CodecName}: {s.EncodedWidth}×{s.EncodedHeight} ({s.ScaleRatio:F2}x {scaleMode}) | 解码 {s.AvgDecodeMs:F2}ms\n" +
-            $"逻辑: {s.LogicalWidth}×{s.LogicalHeight} pt | 帧: {kb}KB({kind})";
+            L10n.F("proxy.hud_line2", s.CodecName, s.EncodedWidth, s.EncodedHeight, s.ScaleRatio, scaleMode, s.AvgDecodeMs) + "\n" +
+            L10n.F("proxy.hud_line3", s.LogicalWidth, s.LogicalHeight, kb, kind);
     }
 
     // ========================================================================
@@ -536,7 +550,7 @@ public partial class ProxyWindow : Window
 
         var (rx, ry) = MapRemotePoint(local);
         uint mods = KeyCodeMapper.BuildClientModifiers(Keyboard.Modifiers, MapCtrlToMacCommand);
-        _onDebugLog?.Invoke($"发送点击 ({rx:F0}, {ry:F0}) win={_currentWindowId}");
+        _onDebugLog?.Invoke(L10n.F("proxy.log_click", rx, ry, _currentWindowId));
         _bridge.SendMouse(_currentWindowId, rx, ry, type: 1, button: btn, clickCount: (uint)Math.Max(1, e.ClickCount), modifiers: mods);
         e.Handled = true;
     }
@@ -669,8 +683,8 @@ public partial class ProxyWindow : Window
             return;
         }
         string trimmedTitle = (Title ?? "").Trim();
-        string targetDesc = string.IsNullOrEmpty(trimmedTitle) ? "远端窗口" : $"「{trimmedTitle}」";
-        FileDropLabel.Text = files.Count > 1 ? $"松手发送 {files.Count} 个文件到{targetDesc}" : $"松手发送文件到{targetDesc}";
+        string targetDesc = string.IsNullOrEmpty(trimmedTitle) ? L10n.T("proxy.drop_target_fallback") : $"「{trimmedTitle}」";
+        FileDropLabel.Text = files.Count > 1 ? L10n.F("proxy.drop_multi", files.Count, targetDesc) : L10n.F("proxy.drop_single", targetDesc);
         FileDropOverlay.Visibility = Visibility.Visible;
         e.Effects = System.Windows.DragDropEffects.Copy;
         e.Handled = true;
@@ -714,14 +728,14 @@ public partial class ProxyWindow : Window
             var fi = new FileInfo(path);
             if (!fi.Exists || fi.Length <= 0 || fi.Length > maxBytes)
             {
-                _onDebugLog?.Invoke($"跳过超大或无效文件: {fi.Name}");
+                _onDebugLog?.Invoke(L10n.F("proxy.log_skip_file", fi.Name));
                 continue;
             }
             _bridge.SendFileBlob(_currentWindowId, rx, ry, fi.FullName);
             sent++;
         }
         if (sent > 0)
-            _onDebugLog?.Invoke($"正在发送 {sent} 个文件到远端窗口...");
+            _onDebugLog?.Invoke(L10n.F("proxy.log_sending_files", sent));
     }
 
     private static List<string> ExtractDroppedRegularFiles(System.Windows.IDataObject data)
@@ -787,7 +801,7 @@ public partial class ProxyWindow : Window
             });
         }
 
-        _onDebugLog?.Invoke($"已接管拖出 {dropPaths.Length} 个文件，可松手放到本机桌面/资源管理器");
+        _onDebugLog?.Invoke(L10n.F("proxy.log_dragout", dropPaths.Length));
         var dataObj = new System.Windows.DataObject(System.Windows.DataFormats.FileDrop, dropPaths);
         System.Windows.DragDropEffects finalEffect = System.Windows.DragDropEffects.None;
         try
@@ -824,11 +838,12 @@ public partial class ProxyWindow : Window
 
     public void SetAudioMuted(bool muted)
     {
+        _isAudioMuted = muted;
         MuteAudioBtn.Content = muted ? "🔇" : "🔊";
         MuteAudioBtn.Foreground = muted
             ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(148, 163, 184))
             : new SolidColorBrush(System.Windows.Media.Color.FromRgb(74, 222, 128));
-        MuteAudioBtn.ToolTip = muted ? "远端声音已静音（点击开启声音）" : "远端声音已开启（点击静音）";
+        MuteAudioBtn.ToolTip = muted ? L10n.T("proxy.audio_muted_tip") : L10n.T("proxy.audio_on_tip");
     }
 
     private void MuteAudioBtn_Click(object sender, RoutedEventArgs e)
