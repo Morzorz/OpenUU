@@ -820,13 +820,14 @@ Requirements:
     }
   };
 
+  const I18N_ASSET_VER = "20261204-2";
   let currentLang = detectInitialLang();
   const pendingLoads = {};
 
   async function ensureLangLoaded(lang) {
     if (DICT[lang]) return true;
     if (pendingLoads[lang]) return pendingLoads[lang];
-    pendingLoads[lang] = fetch(`/i18n/${encodeURIComponent(lang)}.json`, { cache: "force-cache" })
+    pendingLoads[lang] = fetch(`/i18n/${encodeURIComponent(lang)}.json?v=${I18N_ASSET_VER}`, { cache: "no-cache" })
       .then((resp) => {
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         return resp.json();
