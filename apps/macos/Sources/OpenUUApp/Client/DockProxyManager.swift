@@ -18,9 +18,16 @@ final class DockProxyManager {
     private struct ProxyEntry {
         let process: Process
         let title: String
+        let bundleID: String
         let slotDir: URL
         var iconPath: String
         let generation: UInt64
+    }
+
+    private struct PendingActivationTransfer {
+        let appKey: String
+        let windowID: UInt32?
+        let expiresAt: CFAbsoluteTime
     }
 
     let ipcServer = DockProxyIPCServer()
@@ -29,6 +36,8 @@ final class DockProxyManager {
     private var latestBadges: [String: String] = [:]
     private var latestIcons: [String: NSImage] = [:]
     private var pendingTitleTasks: [String: Task<Void, Never>] = [:]
+    private var pendingActivationTransfer: PendingActivationTransfer?
+    private var activationRetryTask: Task<Void, Never>?
     private var nextGeneration: UInt64 = 1
     private let cacheRoot: URL
 
@@ -128,6 +137,13 @@ final class DockProxyManager {
         activeWindowsByAppKey[appKey]?.remove(windowID)
     }
 
+    func hasRunningProxy(for appKey: String) -> Bool {
+        if let entry = entries[appKey], entry.process.isRunning {
+            return true
+        }
+        return ipcServer.childPID(for: appKey) != nil
+    }
+
     func isOpenUUOrProxyFrontmost(forSessionPrefix prefix: String? = nil) -> Bool {
         if NSApp.isActive {
             return true
@@ -145,31 +161,118 @@ final class DockProxyManager {
         return false
     }
 
+    func clearPendingActivationTransfer() {
+        pendingActivationTransfer = nil
+        activationRetryTask?.cancel()
+        activationRetryTask = nil
+    }
+
+    func noteParentResignedActive() {
+        guard let pending = pendingActivationTransfer else { return }
+        let targetPID = entries[pending.appKey]?.process.processIdentifier ?? ipcServer.childPID(for: pending.appKey) ?? 0
+        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+        if targetPID > 0, frontPID == targetPID {
+            clearPendingActivationTransfer()
+        }
+    }
+
+    /// Called by `MainPanelCoordinator` the moment `OpenUU` becomes active so any notification-click
+    /// activation transfer queued *before* `NSApp.isActive` turned `true` completes immediately.
+    @discardableResult
+    func completePendingActivationTransferIfNeeded() -> Bool {
+        guard let pending = pendingActivationTransfer else { return false }
+        let now = CFAbsoluteTimeGetCurrent()
+        guard now <= pending.expiresAt else {
+            pendingActivationTransfer = nil
+            activationRetryTask?.cancel()
+            activationRetryTask = nil
+            return false
+        }
+        performActivationTransfer(appKey: pending.appKey, windowID: pending.windowID)
+        return true
+    }
+
     /// Cooperatively transfers macOS foreground activation from `OpenUU` (or whichever sibling `OpenUUProxy` process
     /// currently holds foreground focus, such as `微信.app` when opening an image/link child window) to `appKey`
     /// and instructs it to surface its window(s).
-    func activateAndFocus(appKey: String, windowID: UInt32? = nil) {
+    func activateAndFocus(appKey: String, windowID: UInt32? = nil, retryUntilFrontmost: Bool = false) {
+        let now = CFAbsoluteTimeGetCurrent()
         let pid = entries[appKey]?.process.processIdentifier ?? ipcServer.childPID(for: appKey) ?? 0
-        if pid > 0, let runningApp = NSRunningApplication(processIdentifier: pid) {
-            if #available(macOS 14.0, *) {
-                if let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-                   frontPID > 0, frontPID != pid,
-                   let frontKey = entries.first(where: { $0.value.process.isRunning && $0.value.process.processIdentifier == frontPID })?.key {
-                    ipcServer.sendControl(
-                        ParentToProxyControl(kind: .yieldActivation, targetPID: pid),
-                        to: frontKey
-                    )
-                }
-                NSApp.yieldActivation(to: runningApp)
-                _ = runningApp.activate(options: [.activateAllWindows])
-            } else {
-                _ = runningApp.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
-            }
+        let shouldArmPending = retryUntilFrontmost || !NSApp.isActive || pid <= 0
+        if shouldArmPending {
+            pendingActivationTransfer = PendingActivationTransfer(
+                appKey: appKey,
+                windowID: windowID,
+                expiresAt: now + 2.5
+            )
+            scheduleActivationTransferRetries(appKey: appKey, windowID: windowID)
         }
+        performActivationTransfer(appKey: appKey, windowID: windowID)
+    }
+
+    private func performActivationTransfer(appKey: String, windowID: UInt32?) {
+        let entry = entries[appKey]
+        let pid = entry?.process.processIdentifier ?? ipcServer.childPID(for: appKey) ?? 0
+        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+        var yieldingPID: Int32 = ProcessInfo.processInfo.processIdentifier
+
+        if pid > 0 {
+            if let runningApp = NSRunningApplication(processIdentifier: pid) {
+                if runningApp.isHidden {
+                    _ = runningApp.unhide()
+                }
+                if #available(macOS 14.0, *) {
+                    if frontPID > 0, frontPID != pid,
+                       let frontKey = entries.first(where: { $0.value.process.isRunning && $0.value.process.processIdentifier == frontPID })?.key {
+                        yieldingPID = frontPID
+                        ipcServer.sendControl(
+                            ParentToProxyControl(kind: .yieldActivation, targetPID: pid),
+                            to: frontKey
+                        )
+                    }
+                    NSApp.yieldActivation(to: runningApp)
+                    _ = runningApp.activate(options: [.activateAllWindows])
+                } else {
+                    _ = runningApp.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+                }
+            } else if #available(macOS 14.0, *), let bundleID = entry?.bundleID {
+                NSApp.yieldActivation(toApplicationWithBundleIdentifier: bundleID)
+            }
+        } else if #available(macOS 14.0, *), let bundleID = entry?.bundleID {
+            NSApp.yieldActivation(toApplicationWithBundleIdentifier: bundleID)
+        }
+
         ipcServer.sendControl(
-            ParentToProxyControl(kind: .focusWindows, windowID: windowID),
+            ParentToProxyControl(kind: .focusWindows, windowID: windowID, targetPID: yieldingPID),
             to: appKey
         )
+    }
+
+    private func scheduleActivationTransferRetries(appKey: String, windowID: UInt32?) {
+        activationRetryTask?.cancel()
+        activationRetryTask = Task { @MainActor [weak self] in
+            for delayMs in [60, 140, 260, 480] {
+                try? await Task.sleep(for: .milliseconds(delayMs))
+                guard let self, !Task.isCancelled else { return }
+                guard let pending = self.pendingActivationTransfer,
+                      pending.appKey == appKey,
+                      CFAbsoluteTimeGetCurrent() <= pending.expiresAt else {
+                    return
+                }
+                let targetPID = self.entries[appKey]?.process.processIdentifier ?? self.ipcServer.childPID(for: appKey) ?? 0
+                let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+                if targetPID > 0, frontPID == targetPID {
+                    self.pendingActivationTransfer = nil
+                    return
+                }
+                if self.isOpenUUOrProxyFrontmost() {
+                    self.performActivationTransfer(appKey: appKey, windowID: windowID)
+                }
+            }
+            if self?.pendingActivationTransfer?.appKey == appKey {
+                self?.pendingActivationTransfer = nil
+            }
+        }
     }
 
     func updateBadge(_ badgeText: String, for appKey: String) {
@@ -243,6 +346,11 @@ final class DockProxyManager {
 
     func removeDockIcon(for appKey: String) {
         pendingTitleTasks.removeValue(forKey: appKey)?.cancel()
+        if pendingActivationTransfer?.appKey == appKey {
+            pendingActivationTransfer = nil
+            activationRetryTask?.cancel()
+            activationRetryTask = nil
+        }
         latestIcons.removeValue(forKey: appKey)
         activeWindowsByAppKey.removeValue(forKey: appKey)
         if let entry = entries.removeValue(forKey: appKey) {
@@ -262,6 +370,9 @@ final class DockProxyManager {
             task.cancel()
         }
         pendingTitleTasks.removeAll()
+        pendingActivationTransfer = nil
+        activationRetryTask?.cancel()
+        activationRetryTask = nil
         activeWindowsByAppKey.removeAll()
         for (appKey, entry) in entries {
             ipcServer.sendControl(ParentToProxyControl(kind: .terminate), to: appKey)
@@ -293,12 +404,13 @@ final class DockProxyManager {
         let macosDir = bundleDir.appendingPathComponent("Contents/MacOS", isDirectory: true)
         let symlinkExec = macosDir.appendingPathComponent("OpenUUProxy")
         let iconURL = slotDir.appendingPathComponent("icon.png")
+        let proxyBundleID = "ren.onekb.openuu.dockproxy.\(safeKey).g\(gen)"
 
         do {
             try fm.createDirectory(at: macosDir, withIntermediateDirectories: true)
             try fm.createSymbolicLink(atPath: symlinkExec.path, withDestinationPath: execPath)
             let plist = Self.buildInfoPlist(
-                bundleID: "ren.onekb.openuu.dockproxy.\(safeKey).g\(gen)",
+                bundleID: proxyBundleID,
                 displayName: title
             )
             try plist.write(
@@ -347,6 +459,7 @@ final class DockProxyManager {
             entries[appKey] = ProxyEntry(
                 process: proc,
                 title: title,
+                bundleID: proxyBundleID,
                 slotDir: slotDir,
                 iconPath: iconURL.path,
                 generation: gen
@@ -450,6 +563,7 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
     private var isTerminatingProgrammatically = false
     private var parentWatchTimer: Timer?
     private var hasLaunched = false
+    private var hasEverHostedNormalWindow = false
 
     init(
         appKey: String,
@@ -705,7 +819,7 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
         case .focusWindows:
             locallyClosedWindows.removeAll()
             fastVideoRouter.unsuppressAll()
-            focusHostedWindows(preferredWindowID: msg.windowID)
+            focusHostedWindows(preferredWindowID: msg.windowID, fromPID: msg.targetPID)
 
         case .cursorUpdate:
             if let kind = msg.cursorKind {
@@ -872,6 +986,17 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
         controller.onWindowMovedByUser = { [weak self] in
             self?.refreshFloatingPopoversPlacement()
         }
+        controller.onFirstNormalWindowShown = { [weak self] winID in
+            guard let self else { return }
+            self.hasEverHostedNormalWindow = true
+            self.activateCurrentProcessCooperatively(fromPID: nil)
+            if let win = self.proxyWindows[winID]?.window {
+                win.makeKeyAndOrderFront(nil)
+            }
+            self.ipcClient.sendControl(
+                ProxyToParentControl(kind: .firstWindowShown, windowID: winID)
+            )
+        }
         controller.onWindowClosedByUser = { [weak self] closedID in
             guard let self else { return }
             self.locallyClosedWindows.insert(closedID)
@@ -934,8 +1059,30 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func focusHostedWindows(preferredWindowID: UInt32?) {
-        NSApp.activate(ignoringOtherApps: true)
+    private func activateCurrentProcessCooperatively(fromPID: Int32?) {
+        if NSApp.isHidden {
+            NSApp.unhide(nil)
+        }
+        if #available(macOS 14.0, *) {
+            var activated = false
+            if let srcPID = fromPID, srcPID > 0,
+               let srcApp = NSRunningApplication(processIdentifier: srcPID) {
+                activated = NSRunningApplication.current.activate(from: srcApp, options: [.activateAllWindows])
+            }
+            if !activated, parentPID > 0,
+               let parentApp = NSRunningApplication(processIdentifier: parentPID) {
+                activated = NSRunningApplication.current.activate(from: parentApp, options: [.activateAllWindows])
+            }
+            if !activated {
+                NSApp.activate()
+            }
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
+    private func focusHostedWindows(preferredWindowID: UInt32?, fromPID: Int32? = nil) {
+        activateCurrentProcessCooperatively(fromPID: fromPID)
         if let winID = preferredWindowID, let ctrl = proxyWindows[winID], let win = ctrl.window {
             if win.isMiniaturized {
                 win.deminiaturize(nil)
@@ -962,7 +1109,9 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
         guard hasLaunched else { return }
         let normals = proxyWindows.values.filter { !$0.isFloatingPopover }
         if normals.isEmpty {
-            ipcClient.sendControl(ProxyToParentControl(kind: .reopenRequested))
+            if hasEverHostedNormalWindow {
+                ipcClient.sendControl(ProxyToParentControl(kind: .reopenRequested))
+            }
             return
         }
         // If all windows of this remote app were minimized into the Dock, restore the first one on Cmd+Tab.

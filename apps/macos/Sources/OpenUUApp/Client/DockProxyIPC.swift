@@ -132,6 +132,7 @@ struct ProxyToParentControl: Codable, Sendable {
         case cancelIncomingBlob
         case reopenRequested
         case openMainPanel
+        case firstWindowShown
         case debugLog
         case willTerminate
     }

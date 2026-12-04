@@ -42,7 +42,7 @@ final class AppState: ObservableObject {
     let virtualDisplayManager = VirtualDisplayManager()
     let clipboardSync = ClipboardSyncManager()
     let notificationMonitor = NotificationBadgeMonitor()
-    let clientNotificationManager = ClientNotificationManager()
+    let clientNotificationManager = ClientNotificationManager.shared
 
     // Multi-Host Device Book & Concurrent Sessions
     let deviceBook = DeviceBookStore()
@@ -588,9 +588,22 @@ final class AppState: ObservableObject {
         notificationMonitor.onBadgeChanged = { [weak self] bid, badgeText in
             self?.hostBridge.sendBadgeUpdate(bundleID: bid, badgeText: badgeText)
         }
-        clientNotificationManager.onNotificationClicked = { [weak self] compositeBid in
+        clientNotificationManager.onNotificationClicked = { [weak self] compositeBid, fallbackAppName in
             guard let self else { return }
-            self.handleDockOrNotificationFocus(compositeKey: compositeBid)
+            self.handleDockOrNotificationFocus(
+                compositeKey: compositeBid,
+                fallbackAppName: fallbackAppName,
+                fromNotification: true
+            )
+        }
+        MainPanelCoordinator.shared.onApplicationBecameActiveForPendingTransfer = { [weak self] in
+            self?.dockProxyManager.completePendingActivationTransferIfNeeded() ?? false
+        }
+        MainPanelCoordinator.shared.onExplicitMainPanelRequested = { [weak self] in
+            self?.dockProxyManager.clearPendingActivationTransfer()
+        }
+        MainPanelCoordinator.shared.onApplicationResignedActive = { [weak self] in
+            self?.dockProxyManager.noteParentResignedActive()
         }
 
         inputInjector.onDebugLog = { [weak self] msg in
@@ -843,9 +856,11 @@ final class AppState: ObservableObject {
         }
         sess.onPresentNotification = { [weak self] srcSess, bid, appTitle, title, subtitle, body, icon in
             guard let self else { return }
+            let rawAppName = srcSess.remoteApps.first(where: { $0.bundle_id == bid })?.name ?? ""
             self.clientNotificationManager.presentRemoteNotification(
                 bundleID: srcSess.dockKey(for: bid),
                 appName: appTitle,
+                rawAppName: rawAppName,
                 title: title,
                 subtitle: subtitle,
                 body: body,
@@ -862,16 +877,51 @@ final class AppState: ObservableObject {
         return sess
     }
 
-    private func handleDockOrNotificationFocus(compositeKey: String) {
-        MainPanelCoordinator.shared.markRemoteWindowFocusRequested()
-        let parts = compositeKey.components(separatedBy: "::")
-        if parts.count == 2, let sess = sessions[parts[0]] {
-            let subKey = parts[1]
-            if sess.openedBundleIDs.contains(subKey) || subKey.hasPrefix("win-") {
-                sess.focusWindows(subKey: subKey)
-            } else if let app = sess.remoteApps.first(where: { $0.bundle_id == subKey }) {
-                sess.openApp(app)
-            }
+    private func handleDockOrNotificationFocus(
+        compositeKey: String,
+        fallbackAppName: String = "",
+        fromNotification: Bool = false
+    ) {
+        if fromNotification {
+            MainPanelCoordinator.shared.cancelPendingAutoShowAndSuppressMainPanel(forNotificationClick: true)
+        } else {
+            MainPanelCoordinator.shared.markRemoteWindowFocusRequested()
+        }
+
+        guard let sep = compositeKey.range(of: "::") else {
+            OpenUULogger.shared.warn("NOTIF", "invalid focus compositeKey=\(compositeKey)")
+            return
+        }
+        let sessionID = String(compositeKey[..<sep.lowerBound])
+        let subKey = String(compositeKey[sep.upperBound...])
+        guard let sess = sessions[sessionID] else {
+            OpenUULogger.shared.warn("NOTIF", "focus target session not found sid=\(sessionID) subKey=\(subKey)")
+            return
+        }
+
+        if fromNotification {
+            OpenUULogger.shared.info(
+                "NOTIF",
+                "routing click sid=\(sessionID) subKey=\(subKey) connected=\(sess.phase.isConnected) opened=\(sess.openedBundleIDs.contains(subKey))"
+            )
+        }
+
+        guard sess.phase.isConnected else {
+            OpenUULogger.shared.warn("NOTIF", "session disconnected on click sid=\(sessionID) subKey=\(subKey)")
+            return
+        }
+
+        let matchedOpenedKey = sess.openedBundleIDs.first(where: { $0 == subKey })
+            ?? sess.openedBundleIDs.first(where: { $0.caseInsensitiveCompare(subKey) == .orderedSame })
+
+        if let openedKey = matchedOpenedKey {
+            sess.focusWindows(subKey: openedKey, fallbackAppName: fallbackAppName, fromNotification: fromNotification)
+        } else if subKey.hasPrefix("win-") {
+            sess.focusWindows(subKey: subKey, fallbackAppName: fallbackAppName, fromNotification: fromNotification)
+        } else if let app = sess.findRemoteApp(bundleID: subKey) {
+            sess.openApp(app, fromNotification: fromNotification)
+        } else if !subKey.isEmpty {
+            sess.openAppByBundleID(subKey, fallbackName: fallbackAppName, fromNotification: fromNotification)
         }
     }
 
@@ -1502,10 +1552,42 @@ final class MainPanelCoordinator {
     static let mainPanelSceneID = "main-panel"
     static let mainPanelWindowIdentifier = NSUserInterfaceItemIdentifier("openuu.main.panel")
 
+    private enum AutoOpenPriorState {
+        case none
+        case closed
+        case minimized
+    }
+
+    private nonisolated static let clickStateLock = NSLock()
+    private nonisolated(unsafe) static var lastNotificationClickTime: CFAbsoluteTime = 0
+
     weak var mainPanelWindow: NSWindow?
     var openMainScene: (() -> Void)?
+    var onApplicationBecameActiveForPendingTransfer: (() -> Bool)?
+    var onExplicitMainPanelRequested: (() -> Void)?
+    var onApplicationResignedActive: (() -> Void)?
+
     private var lastRemoteFocusRequestAt: CFAbsoluteTime = 0
+    private var lastBecameActiveAt: CFAbsoluteTime = 0
     private var hasFinishedInitialLaunch = false
+    private var pendingAutoShowTask: Task<Void, Never>?
+    private var showMainPanelGeneration: UInt64 = 0
+    private var lastAutoOpenedPanelAt: CFAbsoluteTime = 0
+    private var mainPanelStateBeforeAutoOpen: AutoOpenPriorState = .none
+    private var tuckMainPanelOnResignUntil: CFAbsoluteTime = 0
+
+    nonisolated static func noteNotificationClickReceivedNonisolated() {
+        clickStateLock.lock()
+        lastNotificationClickTime = CFAbsoluteTimeGetCurrent()
+        clickStateLock.unlock()
+    }
+
+    nonisolated static func wasNotificationClickRecentlyReceived(within seconds: CFAbsoluteTime = 0.8) -> Bool {
+        clickStateLock.lock()
+        let dt = CFAbsoluteTimeGetCurrent() - lastNotificationClickTime
+        clickStateLock.unlock()
+        return dt <= seconds
+    }
 
     func markInitialLaunchFinished() {
         hasFinishedInitialLaunch = true
@@ -1513,10 +1595,49 @@ final class MainPanelCoordinator {
 
     func markRemoteWindowFocusRequested() {
         lastRemoteFocusRequestAt = CFAbsoluteTimeGetCurrent()
+        pendingAutoShowTask?.cancel()
+        pendingAutoShowTask = nil
     }
 
-    func wasRemoteWindowFocusRecentlyRequested(within seconds: CFAbsoluteTime = 0.45) -> Bool {
+    func wasRemoteWindowFocusRecentlyRequested(within seconds: CFAbsoluteTime = 0.55) -> Bool {
         (CFAbsoluteTimeGetCurrent() - lastRemoteFocusRequestAt) <= seconds
+    }
+
+    /// Cancels any deferred main-panel auto-open and, if this notification click briefly caused
+    /// OpenUU's main panel to open or rise above other apps, restores or tucks it back cleanly
+    /// while focus transfers to the target remote app's proxy window.
+    func cancelPendingAutoShowAndSuppressMainPanel(forNotificationClick: Bool) {
+        let now = CFAbsoluteTimeGetCurrent()
+        lastRemoteFocusRequestAt = now
+        showMainPanelGeneration &+= 1
+        pendingAutoShowTask?.cancel()
+        pendingAutoShowTask = nil
+
+        guard forNotificationClick else { return }
+
+        if now - lastAutoOpenedPanelAt <= 1.2, mainPanelStateBeforeAutoOpen != .none {
+            let prior = mainPanelStateBeforeAutoOpen
+            lastAutoOpenedPanelAt = 0
+            mainPanelStateBeforeAutoOpen = .none
+            if let win = resolveMainPanelWindow() {
+                switch prior {
+                case .closed:
+                    win.orderOut(nil)
+                case .minimized:
+                    win.miniaturize(nil)
+                case .none:
+                    break
+                }
+            }
+            return
+        }
+
+        // If OpenUU was just brought to the foreground solely to deliver this notification click
+        // (rather than already being active while the user was looking at the main panel),
+        // gently tuck the main panel back once focus hands off to the remote app proxy.
+        if !NSApp.isActive || (now - lastBecameActiveAt <= 1.0) {
+            tuckMainPanelOnResignUntil = now + 2.5
+        }
     }
 
     func registerMainPanelWindow(_ window: NSWindow?) {
@@ -1561,9 +1682,53 @@ final class MainPanelCoordinator {
         return false
     }
 
+    /// Returns `true` when the cursor is inside a visible macOS Dock gutter (bottom, left, or right
+    /// outside `screen.visibleFrame`, and below the top menu bar), distinguishing genuine OpenUU Dock
+    /// icon clicks from NotificationCenter banner clicks (`kAEReopenApplication`).
+    private func isPointerInDockRegion() -> Bool {
+        let pt = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(pt) }) ?? NSScreen.main else {
+            return false
+        }
+        let vis = screen.visibleFrame
+        return pt.y < vis.maxY && !vis.contains(pt)
+    }
+
+    private func scheduleDeferredAutoShowMainPanel(delayMilliseconds: Int = 180) {
+        pendingAutoShowTask?.cancel()
+        pendingAutoShowTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(delayMilliseconds))
+            guard let self, !Task.isCancelled else { return }
+            self.pendingAutoShowTask = nil
+            guard NSApp.isActive else { return }
+            if self.onApplicationBecameActiveForPendingTransfer?() == true {
+                self.cancelPendingAutoShowAndSuppressMainPanel(forNotificationClick: true)
+                return
+            }
+            if self.wasRemoteWindowFocusRecentlyRequested()
+                || Self.wasNotificationClickRecentlyReceived()
+                || self.isUserClickingRemoteProxyWindow() {
+                return
+            }
+            self.showMainPanel(isAutoTriggered: true)
+        }
+    }
+
     func handleApplicationDidBecomeActive() {
+        lastBecameActiveAt = CFAbsoluteTimeGetCurrent()
         guard hasFinishedInitialLaunch else { return }
-        if wasRemoteWindowFocusRecentlyRequested() || isUserClickingRemoteProxyWindow() {
+
+        // If a notification click already queued a remote app activation transfer before OpenUU
+        // finished becoming active, complete the cooperative yield right now (while NSApp.isActive == true)
+        // and never open OpenUU's main control panel.
+        if onApplicationBecameActiveForPendingTransfer?() == true {
+            cancelPendingAutoShowAndSuppressMainPanel(forNotificationClick: true)
+            return
+        }
+
+        if wasRemoteWindowFocusRecentlyRequested()
+            || Self.wasNotificationClickRecentlyReceived()
+            || isUserClickingRemoteProxyWindow() {
             return
         }
         // Respect macOS native Cmd+Tab window restoration: if any OpenUU window (remote proxy
@@ -1577,11 +1742,62 @@ final class MainPanelCoordinator {
             )
         }
         if !hasVisibleWindow {
-            showMainPanel()
+            // Defer auto-opening briefly so a macOS Notification banner click (whose `didReceive`
+            // callback arrives shortly after activation) cancels it without flashing the main panel.
+            scheduleDeferredAutoShowMainPanel(delayMilliseconds: 180)
         }
     }
 
-    func showMainPanel() {
+    func handleApplicationReopen(hasVisibleWindows: Bool) {
+        if isPointerInDockRegion() {
+            showMainPanel(isAutoTriggered: false)
+            return
+        }
+        if onApplicationBecameActiveForPendingTransfer?() == true {
+            cancelPendingAutoShowAndSuppressMainPanel(forNotificationClick: true)
+            return
+        }
+        if wasRemoteWindowFocusRecentlyRequested() || Self.wasNotificationClickRecentlyReceived() {
+            return
+        }
+        scheduleDeferredAutoShowMainPanel(delayMilliseconds: 180)
+    }
+
+    func handleApplicationDidResignActive() {
+        pendingAutoShowTask?.cancel()
+        pendingAutoShowTask = nil
+        onApplicationResignedActive?()
+        if CFAbsoluteTimeGetCurrent() <= tuckMainPanelOnResignUntil {
+            tuckMainPanelOnResignUntil = 0
+            if let win = resolveMainPanelWindow(), win.isVisible && !win.isMiniaturized {
+                win.orderBack(nil)
+            }
+        }
+    }
+
+    func showMainPanel(isAutoTriggered: Bool = false) {
+        pendingAutoShowTask?.cancel()
+        pendingAutoShowTask = nil
+        showMainPanelGeneration &+= 1
+        let gen = showMainPanelGeneration
+
+        if isAutoTriggered {
+            let priorWin = resolveMainPanelWindow()
+            if priorWin?.isMiniaturized == true {
+                mainPanelStateBeforeAutoOpen = .minimized
+            } else if priorWin?.isVisible != true {
+                mainPanelStateBeforeAutoOpen = .closed
+            } else {
+                mainPanelStateBeforeAutoOpen = .none
+            }
+            lastAutoOpenedPanelAt = CFAbsoluteTimeGetCurrent()
+        } else {
+            lastAutoOpenedPanelAt = 0
+            mainPanelStateBeforeAutoOpen = .none
+            tuckMainPanelOnResignUntil = 0
+            onExplicitMainPanelRequested?()
+        }
+
         NSApp.activate(ignoringOtherApps: true)
         if let win = resolveMainPanelWindow() {
             if win.isMiniaturized {
@@ -1594,7 +1810,7 @@ final class MainPanelCoordinator {
         }
         openMainScene?()
         DispatchQueue.main.async { [weak self] in
-            guard let self, let win = self.resolveMainPanelWindow() else { return }
+            guard let self, self.showMainPanelGeneration == gen, let win = self.resolveMainPanelWindow() else { return }
             if win.isMiniaturized {
                 win.deminiaturize(nil)
             }
@@ -1606,6 +1822,7 @@ final class MainPanelCoordinator {
 @MainActor
 final class OpenUUAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        ClientNotificationManager.shared.configureDelegateOnLaunch()
         NSApp.setActivationPolicy(.regular)
         if Bundle.main.bundleURL.pathExtension != "app", let icon = IconCompositor.rawAppIcon {
             NSApp.applicationIconImage = icon
@@ -1617,12 +1834,16 @@ final class OpenUUAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        MainPanelCoordinator.shared.showMainPanel()
+        MainPanelCoordinator.shared.handleApplicationReopen(hasVisibleWindows: flag)
         return false
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
         MainPanelCoordinator.shared.handleApplicationDidBecomeActive()
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        MainPanelCoordinator.shared.handleApplicationDidResignActive()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

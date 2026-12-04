@@ -31,6 +31,7 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
     private var popoverPlacement: (parentFrame: NSRect, relX: CGFloat, relY: CGFloat, fallbackSize: CGSize)?
     var onWindowClosedByUser: ((UInt32) -> Void)?
     var onWindowMovedByUser: (() -> Void)?
+    var onFirstNormalWindowShown: ((UInt32) -> Void)?
     var onToggleAudioMute: (() -> Void)? {
         get { interactiveView.onToggleAudioMute }
         set { interactiveView.onToggleAudioMute = newValue }
@@ -295,7 +296,13 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
                 }
             } else if wasFirstAutoSize && !isFloatingPopover {
                 MainPanelCoordinator.shared.markRemoteWindowFocusRequested()
-                NSApp.activate(ignoringOtherApps: true)
+                if let onFirstNormalWindowShown {
+                    onFirstNormalWindowShown(windowID)
+                } else if #available(macOS 14.0, *) {
+                    NSApp.activate()
+                } else {
+                    NSApp.activate(ignoringOtherApps: true)
+                }
                 win.makeKeyAndOrderFront(nil)
                 if win.firstResponder !== interactiveView {
                     win.makeFirstResponder(interactiveView)

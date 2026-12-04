@@ -6,10 +6,18 @@ import UserNotifications
 /// Clicking a notification focuses (or opens) the corresponding remote app window.
 @MainActor
 final class ClientNotificationManager: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = ClientNotificationManager()
+
     var isEnabled: Bool = true
-    var onNotificationClicked: ((_ bundleID: String) -> Void)?
+    var onNotificationClicked: ((_ compositeKey: String, _ fallbackAppName: String) -> Void)? {
+        didSet {
+            flushPendingClickIfNeeded()
+        }
+    }
 
     private var hasConfiguredCenter = false
+    private var hasRequestedAuthorization = false
+    private var pendingClick: (compositeKey: String, fallbackAppName: String)?
     private let iconCacheDir: URL = {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("openuu-notif-icons", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -20,19 +28,33 @@ final class ClientNotificationManager: NSObject, UNUserNotificationCenterDelegat
         Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
     }
 
+    /// Must be called before `applicationDidFinishLaunching(_:)` returns so macOS `usernoted`
+    /// always delivers `userNotificationCenter(_:didReceive:withCompletionHandler:)` callbacks.
+    func configureDelegateOnLaunch() {
+        guard isBundledApp, !hasConfiguredCenter else { return }
+        hasConfiguredCenter = true
+        UNUserNotificationCenter.current().delegate = self
+        OpenUULogger.shared.info("NOTIF", "registered UNUserNotificationCenter delegate at launch")
+    }
+
     func requestPermissionIfNeeded() {
         guard isBundledApp else { return }
-        let center = UNUserNotificationCenter.current()
-        if !hasConfiguredCenter {
-            hasConfiguredCenter = true
-            center.delegate = self
+        configureDelegateOnLaunch()
+        guard !hasRequestedAuthorization else { return }
+        hasRequestedAuthorization = true
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
+            if let error {
+                OpenUULogger.shared.warn("NOTIF", "notification authorization error: \(error.localizedDescription)")
+            } else {
+                OpenUULogger.shared.info("NOTIF", "notification authorization granted=\(granted)")
+            }
         }
-        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
     func presentRemoteNotification(
         bundleID: String,
         appName: String,
+        rawAppName: String = "",
         title: String,
         subtitle: String,
         body: String,
@@ -50,7 +72,10 @@ final class ClientNotificationManager: NSObject, UNUserNotificationCenterDelegat
         }
         content.body = body.isEmpty ? L10n.t("notif.new_message") : body
         content.sound = .default
-        content.userInfo = ["bundle_id": bundleID]
+        content.userInfo = [
+            "bundle_id": bundleID,
+            "app_name": rawAppName.isEmpty ? appName : rawAppName,
+        ]
 
         if let icon, let attachment = makeIconAttachment(icon: icon, bundleID: bundleID) {
             content.attachments = [attachment]
@@ -58,7 +83,28 @@ final class ClientNotificationManager: NSObject, UNUserNotificationCenterDelegat
 
         let id = "openuu-\(bundleID)-\(UUID().uuidString)"
         let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        OpenUULogger.shared.info("NOTIF", "presenting notification key=\(bundleID) app=\(rawAppName.isEmpty ? appName : rawAppName)")
+        UNUserNotificationCenter.current().add(request) { error in
+            if let error {
+                OpenUULogger.shared.warn("NOTIF", "failed to schedule notification key=\(bundleID) err=\(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func flushPendingClickIfNeeded() {
+        guard let handler = onNotificationClicked, let pending = pendingClick else { return }
+        pendingClick = nil
+        handler(pending.compositeKey, pending.fallbackAppName)
+    }
+
+    private func handleClickedNotification(compositeKey: String, fallbackAppName: String) {
+        guard !compositeKey.isEmpty else { return }
+        OpenUULogger.shared.info("NOTIF", "notification clicked key=\(compositeKey) app=\(fallbackAppName)")
+        if let handler = onNotificationClicked {
+            handler(compositeKey, fallbackAppName)
+        } else {
+            pendingClick = (compositeKey, fallbackAppName)
+        }
     }
 
     private func makeIconAttachment(icon: NSImage, bundleID: String) -> UNNotificationAttachment? {
@@ -92,12 +138,26 @@ final class ClientNotificationManager: NSObject, UNUserNotificationCenterDelegat
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        let bundleID = response.notification.request.content.userInfo["bundle_id"] as? String ?? ""
-        Task { @MainActor [weak self] in
-            if !bundleID.isEmpty {
-                self?.onNotificationClicked?(bundleID)
+        if response.actionIdentifier == UNNotificationDismissActionIdentifier {
+            completionHandler()
+            return
+        }
+        let userInfo = response.notification.request.content.userInfo
+        let compositeKey = userInfo["bundle_id"] as? String ?? ""
+        let fallbackAppName = userInfo["app_name"] as? String ?? ""
+        if !compositeKey.isEmpty {
+            // Synchronously mark the click on the XPC callback thread so `applicationDidBecomeActive`
+            // / `applicationShouldHandleReopen` on the main thread immediately suppress OpenUU's main window.
+            MainPanelCoordinator.noteNotificationClickReceivedNonisolated()
+        }
+        nonisolated(unsafe) let finish = completionHandler
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                if !compositeKey.isEmpty {
+                    self?.handleClickedNotification(compositeKey: compositeKey, fallbackAppName: fallbackAppName)
+                }
+                finish()
             }
         }
-        completionHandler()
     }
 }

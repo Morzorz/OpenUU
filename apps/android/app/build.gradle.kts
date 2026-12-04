@@ -19,8 +19,8 @@ android {
         applicationId = "ren.onekb.openuu"
         minSdk = 26
         targetSdk = 35
-        versionCode = 715
-        versionName = "0.7.15"
+        versionCode = 716
+        versionName = "0.7.16"
 
         ndk {
             abiFilters += openuuAbis

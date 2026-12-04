@@ -353,9 +353,12 @@ final class RemotePeerSession: ObservableObject, Identifiable {
             }
         }
         if let until = pendingActivationUntilByAppKey[appKey], CFAbsoluteTimeGetCurrent() <= until {
-            pendingActivationUntilByAppKey.removeValue(forKey: appKey)
+            let hasHostedWindow = windowToDockKey.values.contains(appKey)
+            if hasHostedWindow {
+                pendingActivationUntilByAppKey.removeValue(forKey: appKey)
+            }
             if dockProxyManager.isOpenUUOrProxyFrontmost(forSessionPrefix: "\(id)::") {
-                dockProxyManager.activateAndFocus(appKey: appKey)
+                dockProxyManager.activateAndFocus(appKey: appKey, retryUntilFrontmost: true)
             }
         }
     }
@@ -434,6 +437,17 @@ final class RemotePeerSession: ObservableObject, Identifiable {
         case .windowClosedByUser:
             guard let closedID = msg.windowID else { return }
             handleWindowClosedByUser(closedID: closedID)
+
+        case .firstWindowShown:
+            let hasPending = (pendingActivationUntilByAppKey[appKey] ?? 0) >= CFAbsoluteTimeGetCurrent()
+            if hasPending || dockProxyManager.isOpenUUOrProxyFrontmost(forSessionPrefix: "\(id)::") {
+                pendingActivationUntilByAppKey.removeValue(forKey: appKey)
+                dockProxyManager.activateAndFocus(
+                    appKey: appKey,
+                    windowID: msg.windowID,
+                    retryUntilFrontmost: hasPending
+                )
+            }
 
         default:
             break
@@ -622,7 +636,33 @@ final class RemotePeerSession: ObservableObject, Identifiable {
         bridge.requestAppList()
     }
 
-    func openApp(_ app: RemoteAppSummary) {
+    func findRemoteApp(bundleID: String) -> RemoteAppSummary? {
+        if let exact = remoteApps.first(where: { $0.bundle_id == bundleID }) {
+            return exact
+        }
+        return remoteApps.first(where: { $0.bundle_id.caseInsensitiveCompare(bundleID) == .orderedSame })
+    }
+
+    func openAppByBundleID(_ bundleID: String, fallbackName: String = "", fromNotification: Bool = false) {
+        if let existing = findRemoteApp(bundleID: bundleID) {
+            openApp(existing, fromNotification: fromNotification)
+            return
+        }
+        let cleanTitle = fallbackName
+            .replacingOccurrences(of: " · \(alias)", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallback = RemoteAppSummary(
+            bundle_id: bundleID,
+            name: cleanTitle.isEmpty ? bundleID : cleanTitle,
+            pid: 0,
+            window_count: 1,
+            icon_png_b64: nil
+        )
+        openApp(fallback, fromNotification: fromNotification)
+        refreshApps()
+    }
+
+    func openApp(_ app: RemoteAppSummary, fromNotification: Bool = false) {
         locallyClosedWindows.removeAll()
         openedBundleIDs.insert(app.bundle_id)
         lastOpenedBundleID = app.bundle_id
@@ -633,7 +673,7 @@ final class RemotePeerSession: ObservableObject, Identifiable {
         compositedIcons[app.bundle_id] = icon
 
         let appKey = dockKey(for: app.bundle_id)
-        pendingActivationUntilByAppKey[appKey] = CFAbsoluteTimeGetCurrent() + 3.0
+        pendingActivationUntilByAppKey[appKey] = CFAbsoluteTimeGetCurrent() + (fromNotification ? 5.0 : 3.5)
         dockProxyManager.ensureDockIcon(for: appKey, title: app.name, compositedIcon: icon)
         dockProxyManager.ipcServer.sendControl(
             ParentToProxyControl(
@@ -645,7 +685,7 @@ final class RemotePeerSession: ObservableObject, Identifiable {
             ),
             to: appKey
         )
-        dockProxyManager.activateAndFocus(appKey: appKey)
+        dockProxyManager.activateAndFocus(appKey: appKey, retryUntilFrontmost: true)
         bridge.startRemoteSession(bundleID: app.bundle_id, windowID: 0)
         onStatusLog?(L10n.f("log.session_opening_app", alias, app.name))
     }
@@ -955,10 +995,15 @@ final class RemotePeerSession: ObservableObject, Identifiable {
 
             if !wasPreviouslyKnown {
                 newlyAnnouncedNormalIDs.append(item.window_id)
-                if dockProxyManager.isOpenUUOrProxyFrontmost(forSessionPrefix: "\(id)::") {
+                let hasPending = (pendingActivationUntilByAppKey[targetKey] ?? 0) >= CFAbsoluteTimeGetCurrent()
+                if hasPending || dockProxyManager.isOpenUUOrProxyFrontmost(forSessionPrefix: "\(id)::") {
                     pendingActivationUntilByAppKey[targetKey] = CFAbsoluteTimeGetCurrent() + 2.5
                     if dockProxyManager.ipcServer.childPID(for: targetKey) != nil {
-                        dockProxyManager.activateAndFocus(appKey: targetKey, windowID: item.window_id)
+                        dockProxyManager.activateAndFocus(
+                            appKey: targetKey,
+                            windowID: item.window_id,
+                            retryUntilFrontmost: hasPending
+                        )
                     }
                 }
             }
@@ -1046,30 +1091,47 @@ final class RemotePeerSession: ObservableObject, Identifiable {
         }
     }
 
-    func focusWindows(subKey: String) {
+    func focusWindows(subKey: String, fallbackAppName: String = "", fromNotification: Bool = false) {
         if subKey.hasPrefix("win-"),
            let winID = UInt32(subKey.dropFirst(4)) {
             let key = windowToDockKey[winID] ?? dockKey(for: subKey)
-            dockProxyManager.activateAndFocus(appKey: key, windowID: winID)
-            return
-        }
-
-        let bundleKey = dockKey(for: subKey)
-        if windowToDockKey.values.contains(bundleKey) {
-            dockProxyManager.activateAndFocus(appKey: bundleKey, windowID: primaryWindowByBundleID[subKey])
-            return
-        }
-
-        // Fallback: focus any secondary window belonging to this bundle ID
-        for (winID, bid) in windowToBundleID where bid == subKey && !locallyClosedWindows.contains(winID) {
-            if let key = windowToDockKey[winID] {
-                dockProxyManager.activateAndFocus(appKey: key, windowID: winID)
+            if dockProxyManager.hasRunningProxy(for: key) {
+                dockProxyManager.activateAndFocus(
+                    appKey: key,
+                    windowID: winID,
+                    retryUntilFrontmost: fromNotification
+                )
                 return
             }
         }
 
-        if let app = remoteApps.first(where: { $0.bundle_id == subKey }) {
-            openApp(app)
+        let bundleKey = dockKey(for: subKey)
+        if windowToDockKey.values.contains(bundleKey),
+           dockProxyManager.hasRunningProxy(for: bundleKey) {
+            dockProxyManager.activateAndFocus(
+                appKey: bundleKey,
+                windowID: primaryWindowByBundleID[subKey],
+                retryUntilFrontmost: fromNotification
+            )
+            return
+        }
+
+        // Fallback: focus any secondary window belonging to this bundle ID
+        for (winID, bid) in windowToBundleID where bid.caseInsensitiveCompare(subKey) == .orderedSame && !locallyClosedWindows.contains(winID) {
+            if let key = windowToDockKey[winID], dockProxyManager.hasRunningProxy(for: key) {
+                dockProxyManager.activateAndFocus(
+                    appKey: key,
+                    windowID: winID,
+                    retryUntilFrontmost: fromNotification
+                )
+                return
+            }
+        }
+
+        if let app = findRemoteApp(bundleID: subKey) {
+            openApp(app, fromNotification: fromNotification)
+        } else if !subKey.isEmpty, !subKey.hasPrefix("win-") {
+            openAppByBundleID(subKey, fallbackName: fallbackAppName, fromNotification: fromNotification)
         }
     }
 
