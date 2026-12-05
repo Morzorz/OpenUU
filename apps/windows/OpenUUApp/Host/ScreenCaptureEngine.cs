@@ -14,7 +14,8 @@ public sealed record ClientStreamQualityConfig(
     int MaxLongEdge = 0,
     int MaxFps = 0,
     int MaxBitrateKbps = 0,
-    bool PreferHevc = false
+    bool PreferHevc = false,
+    bool HevcUnsupported = false
 );
 
 public sealed unsafe class ScreenCaptureEngine : IDisposable
@@ -466,7 +467,7 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
                     reportedH = dims.ReportedH;
 
                     int bitrate = ComputeBitrate(activeEncW, activeEncH, activeFps, tier, rtt, cong, q);
-                    bool wantHevc = !_isFloatingPopover && (tier.PrefersHevc() || q.PreferHevc || q.Mode is 3 or 4);
+                    bool wantHevc = !q.HevcUnsupported && !_isFloatingPopover && (tier.PrefersHevc() || q.PreferHevc || q.Mode is 3 or 4);
                     byte preferredCodec = wantHevc ? (byte)2 : (byte)1;
                     encoder = OpenUUNativeMethods.openuu_encoder_create(
                         activeEncW,

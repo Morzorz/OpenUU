@@ -806,7 +806,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
                 clientQuality = evt
                 emitHostLog(
                     L10n.t("hsvc.log_quality_req", evt.qualityMode, evt.maxLongEdge) +
-                        "fps=${evt.maxFps} kbps=${evt.maxBitrateKbps} hevc=${evt.preferHevc}"
+                        "fps=${evt.maxFps} kbps=${evt.maxBitrateKbps} hevc=${evt.preferHevc} noHevc=${evt.hevcUnsupported}"
                 )
                 serviceScope.launch(Dispatchers.IO) {
                     applyEffectiveStreamParams("client_stream_quality")
@@ -945,6 +945,12 @@ class AndroidHostService : Service(), NativeCallbackListener {
                 kbps = (kbps * 0.48).toInt().coerceAtLeast(450)
                 preferHevc = true
             }
+        }
+
+        // Highest-priority outer guard: never emit HEVC to a client that reports no HEVC decoder,
+        // even during low-quality presets or congestion fallback.
+        if (cq?.hevcUnsupported == true) {
+            preferHevc = false
         }
 
         val clampedEdge = maxEdge.coerceIn(720, 2560)

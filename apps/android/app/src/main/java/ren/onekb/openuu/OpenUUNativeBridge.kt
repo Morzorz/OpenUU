@@ -141,7 +141,8 @@ object OpenUUNativeBridge {
         maxLongEdge: Int,
         maxFps: Int,
         maxBitrateKbps: Int,
-        preferHevc: Boolean
+        preferHevc: Boolean,
+        hevcUnsupported: Boolean = false
     ): Int
 
     @JvmStatic

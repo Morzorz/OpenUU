@@ -609,6 +609,7 @@ enum ControlEventJson {
         max_fps: u32,
         max_bitrate_kbps: u32,
         prefer_hevc: bool,
+        hevc_unsupported: bool,
     },
     CongestionHint {
         window_id: u32,
@@ -741,6 +742,7 @@ fn envelope_to_json(env: &pb::ControlEnvelope) -> String {
             max_fps: sq.max_fps,
             max_bitrate_kbps: sq.max_bitrate_kbps,
             prefer_hevc: sq.prefer_hevc,
+            hevc_unsupported: sq.hevc_unsupported,
         },
         Some(pb::control_envelope::Payload::Notification(n)) => ControlEventJson::Notification {
             app_bundle_id: n.app_bundle_id.clone(),
@@ -3333,6 +3335,7 @@ pub unsafe extern "C" fn openuu_send_stream_quality(
     max_fps: u32,
     max_bitrate_kbps: u32,
     prefer_hevc: bool,
+    hevc_unsupported: bool,
 ) -> i32 {
     if rt.is_null() {
         return -1;
@@ -3344,7 +3347,8 @@ pub unsafe extern "C" fn openuu_send_stream_quality(
             max_long_edge,
             max_fps,
             max_bitrate_kbps,
-            prefer_hevc,
+            prefer_hevc: prefer_hevc && !hevc_unsupported,
+            hevc_unsupported,
         }),
     )
 }
@@ -5447,6 +5451,90 @@ mod tests {
             drop(_stalled_iroh);
             drop(_stalled_lease);
             drop(_stalled_lan);
+            openuu_disconnect(client_rt);
+            openuu_stop_host(host_rt);
+            openuu_runtime_destroy(client_rt);
+            openuu_runtime_destroy(host_rt);
+            let _ = std::fs::remove_dir_all(&tmp_h);
+            let _ = std::fs::remove_dir_all(&tmp_c);
+        }
+    }
+
+    #[test]
+    fn ffi_stream_quality_hevc_unsupported_roundtrip() {
+        let _guard = FFI_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let suffix = uuid::Uuid::new_v4().to_string();
+        let tmp_h = std::env::temp_dir().join(format!("openuu-hevc-host-{suffix}"));
+        let tmp_c = std::env::temp_dir().join(format!("openuu-hevc-client-{suffix}"));
+        let _ = std::fs::remove_dir_all(&tmp_h);
+        let _ = std::fs::remove_dir_all(&tmp_c);
+
+        unsafe {
+            let h_dir = CString::new(tmp_h.to_string_lossy().as_ref()).unwrap();
+            let c_dir = CString::new(tmp_c.to_string_lossy().as_ref()).unwrap();
+            let h_name = CString::new("HEVC-Host").unwrap();
+            let c_name = CString::new("Win10-Client").unwrap();
+
+            let host_rt = openuu_runtime_create_with_dir(h_name.as_ptr(), h_dir.as_ptr());
+            let client_rt = openuu_runtime_create_with_dir(c_name.as_ptr(), c_dir.as_ptr());
+            let (h_ctrl_tx, h_ctrl_rx) = std_mpsc::channel::<String>();
+            let mut pin_buf = [0 as c_char; 16];
+            let port = openuu_start_host(
+                host_rt,
+                0,
+                pin_buf.as_mut_ptr(),
+                pin_buf.len(),
+                Some(test_ctrl_cb),
+                None,
+                None,
+                (&h_ctrl_tx as *const _) as *mut c_void,
+            );
+            assert!(port > 0);
+
+            let host_ip = CString::new("127.0.0.1").unwrap();
+            let pin_c = CString::new(CStr::from_ptr(pin_buf.as_ptr()).to_str().unwrap()).unwrap();
+            assert_eq!(
+                openuu_connect_client(
+                    client_rt,
+                    host_ip.as_ptr(),
+                    port,
+                    pin_c.as_ptr(),
+                    None,
+                    None,
+                    None,
+                    std::ptr::null_mut(),
+                ),
+                0
+            );
+
+            // Send StreamQuality with hevc_unsupported=true (even if prefer_hevc=true was passed,
+            // core sanitizes prefer_hevc to false so older hosts also stop preferring HEVC).
+            let mut sent = false;
+            for _ in 0..30 {
+                if openuu_send_stream_quality(client_rt, 3, 1280, 30, 1500, true, true) == 0 {
+                    sent = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            assert!(sent, "client must send stream_quality once connected");
+
+            let mut received_val: Option<serde_json::Value> = None;
+            for _ in 0..10 {
+                if let Ok(raw) = h_ctrl_rx.recv_timeout(Duration::from_millis(400)) {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        if v.get("type").and_then(|t| t.as_str()) == Some("stream_quality") {
+                            received_val = Some(v);
+                            break;
+                        }
+                    }
+                }
+            }
+            let v = received_val.expect("host must receive stream_quality control event");
+            assert_eq!(v["quality_mode"], 3);
+            assert_eq!(v["prefer_hevc"], false);
+            assert_eq!(v["hevc_unsupported"], true);
+
             openuu_disconnect(client_rt);
             openuu_stop_host(host_rt);
             openuu_runtime_destroy(client_rt);

@@ -4,6 +4,40 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.7.21] - 2026-12-04
+
+### English
+
+#### 🎬 Auto-Fallback to H.264 When Client Lacks HEVC Decoder (#2)
+- **Protocol & core (`openuu-core`)**:
+  - Added backward-compatible `bool hevc_unsupported = 6` to `StreamQualityRequest` (`proto/openuu.proto`) and extended `openuu_send_stream_quality` (`openuu_core.h`, `ffi.rs`) so clients without HEVC decoding can explicitly instruct Hosts to stay on H.264 (sanitizing `prefer_hevc = false` automatically for older Hosts as well).
+  - Added `ffi_stream_quality_hevc_unsupported_roundtrip` regression test.
+- **Cross-platform Host H.264 lock (macOS / Windows / Android)**:
+  - **macOS (`ScreenCaptureEngine.swift`, `OpenUUApp.swift`)**: Gated `wantHEVC` with `!clientQuality.hevcUnsupported` across all link tiers and presets, and switched Host status/control dispatch to FIFO `DispatchQueue.main.async` so an asynchronous `client connected:` reset can never overwrite an immediately received `stream_quality(hevc_unsupported = true)`.
+  - **Android (`AndroidHostService.kt`, `openuu_jni.cpp`, `OpenUUModels.kt`)**: Enforced `if (cq?.hevcUnsupported == true) preferHevc = false` after preset and congestion-fallback logic, automatically switching active basic and multi-window encoders to H.264.
+  - **Windows (`ScreenCaptureEngine.cs`, `AppState.cs`)**: Gated `wantHevc` with `!q.HevcUnsupported` so Smooth/Low presets also respect client H.264 lock.
+- **Windows Client proactive HEVC probe, runtime fallback & 10-language UI notice**:
+  - Added one-time cached `VideoDisplayRenderer.ProbeHevcDecoderSupported()` and sent `StreamQuality(hevcUnsupported: true)` before `RequestAppList` / `StartSession` so updated Hosts stream H.264 from the very first frame on Windows 10 machines without Microsoft HEVC Video Extensions.
+  - Hardened `VideoDisplayRenderer` runtime fallback for both `openuu_decoder_create(2) == NULL` and repeated HEVC keyframe decode errors (3 consecutive failures before first decoded frame), deduplicating warning logs and decoder creation retries.
+  - Added a clear localized notice inside `ProxyWindow` (all 10 languages) when HEVC cannot be decoded (e.g. while waiting for fallback or connected to an older Host), automatically clearing as soon as the first H.264 frame renders.
+
+### 简体中文
+
+#### 🎬 修复控制端缺少 HEVC 解码器时持续黑屏：支持自动回退 H.264 与明确提示（#2）
+- **协议与核心层（`openuu-core`）**：
+  - 在 `proto/openuu.proto` 的 `StreamQualityRequest` 中新增向后兼容字段 `bool hevc_unsupported = 6`，并在 `openuu_send_stream_quality`（`openuu_core.h` / `ffi.rs`）中透传（当 `hevc_unsupported == true` 时同时将 `prefer_hevc` 置 `false` 以兼容旧端）；
+  - 新增 `ffi_stream_quality_hevc_unsupported_roundtrip` 回归测试。
+- **全平台被控端强制锁定 H.264（macOS / Windows / Android）**：
+  - **macOS**：`ScreenCaptureEngine.swift` 在最外层用 `!clientQuality.hevcUnsupported` 封死 HEVC（覆盖非 LAN 链路与流畅/省流档位）；`OpenUUApp.swift` 改用串行 `DispatchQueue.main.async` 派发，消除 `client connected:` 异步任务反超覆盖刚收到的 `hevc_unsupported = true` 的竞态；
+  - **Android**：`AndroidHostService.kt` 在拥塞降级逻辑**之后**强制应用 `if (cq?.hevcUnsupported == true) preferHevc = false`，自动触发基础模式与高阶多窗编码器切换至 H.264；
+  - **Windows**：`ScreenCaptureEngine.cs` 与 `AppState.cs` 同步在 `wantHevc` 外层校验 `!q.HevcUnsupported`，避免流畅/省流档位绕过限制。
+- **Windows 控制端前置探测、运行期兜底与 10 国语言窗口提示**：
+  - 新增进程级缓存探测 `VideoDisplayRenderer.ProbeHevcDecoderSupported()`，在建连成功后、`RequestAppList` / `StartSession` 之前主动下发 `hevc_unsupported = true`，未安装 HEVC 视频扩展的 Win10 设备连接新版被控端时首帧直接走 H.264；
+  - 运行期同时兜底 `openuu_decoder_create(2) == NULL` 及首帧前连续 3 次 HEVC 关键帧解码失败（坏显卡驱动场景），对报错日志和解码器重建做去重；
+  - 在 `ProxyWindow` 新增 10 国语言清晰提示（连接旧版被控端无法回退时直接提示升级远端 OpenUU 或安装 HEVC 扩展，不再无限黑屏），切回 H.264 首帧渲染后自动隐藏。
+
+---
+
 ## [v0.7.19] - 2026-12-04
 
 ### English

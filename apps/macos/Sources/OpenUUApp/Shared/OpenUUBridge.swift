@@ -128,6 +128,7 @@ struct ControlEventMessage: Codable, Sendable {
     let max_fps: UInt32?
     let max_bitrate_kbps: UInt32?
     let prefer_hevc: Bool?
+    let hevc_unsupported: Bool?
     let windows: [WindowTopologyItem]?
     let apps: [RemoteAppSummary]?
 }
@@ -356,7 +357,8 @@ final class OpenUUBridge: @unchecked Sendable {
         maxLongEdge: UInt32 = 0,
         maxFPS: UInt32 = 0,
         maxBitrateKbps: UInt32 = 0,
-        preferHEVC: Bool = true
+        preferHEVC: Bool = true,
+        hevcUnsupported: Bool = false
     ) {
         _ = openuu_send_stream_quality(
             runtime,
@@ -364,7 +366,8 @@ final class OpenUUBridge: @unchecked Sendable {
             maxLongEdge,
             maxFPS,
             maxBitrateKbps,
-            preferHEVC
+            preferHEVC && !hevcUnsupported,
+            hevcUnsupported
         )
     }
 

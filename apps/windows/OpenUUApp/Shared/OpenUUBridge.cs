@@ -323,6 +323,27 @@ public sealed unsafe class OpenUUBridge : IDisposable
         OpenUUNativeMethods.openuu_send_audio_control(_runtime, enabled, muteHost);
     }
 
+    public void SendStreamQuality(
+        uint qualityMode = 0,
+        uint maxLongEdge = 0,
+        uint maxFps = 0,
+        uint maxBitrateKbps = 0,
+        bool preferHevc = false,
+        bool hevcUnsupported = false
+    )
+    {
+        if (_disposed || _runtime == IntPtr.Zero) return;
+        OpenUUNativeMethods.openuu_send_stream_quality(
+            _runtime,
+            qualityMode,
+            maxLongEdge,
+            maxFps,
+            maxBitrateKbps,
+            preferHevc && !hevcUnsupported,
+            hevcUnsupported
+        );
+    }
+
     public void SendMouse(
         uint windowId,
         float x,

@@ -695,7 +695,8 @@ Java_ren_onekb_openuu_OpenUUNativeBridge_nativeSendStreamQuality(
     jint max_long_edge,
     jint max_fps,
     jint max_bitrate_kbps,
-    jboolean prefer_hevc
+    jboolean prefer_hevc,
+    jboolean hevc_unsupported
 ) {
     auto entry = lookup_entry(static_cast<uint64_t>(handle));
     if (!entry || !entry->rt) return -1;
@@ -705,7 +706,8 @@ Java_ren_onekb_openuu_OpenUUNativeBridge_nativeSendStreamQuality(
         static_cast<uint32_t>(max_long_edge),
         static_cast<uint32_t>(max_fps),
         static_cast<uint32_t>(max_bitrate_kbps),
-        prefer_hevc == JNI_TRUE
+        prefer_hevc == JNI_TRUE,
+        hevc_unsupported == JNI_TRUE
     );
 }
 

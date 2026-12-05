@@ -168,7 +168,8 @@ internal static unsafe class OpenUUNativeMethods
         uint maxLongEdge,
         uint maxFps,
         uint maxBitrateKbps,
-        [MarshalAs(UnmanagedType.I1)] bool preferHevc
+        [MarshalAs(UnmanagedType.I1)] bool preferHevc,
+        [MarshalAs(UnmanagedType.I1)] bool hevcUnsupported
     );
 
     [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]

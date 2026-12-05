@@ -377,33 +377,41 @@ final class AppState: ObservableObject {
 
     private func setupHostCallbacks() {
         hostBridge.onStatus = { [weak self] msg in
-            Task { @MainActor in
-                guard let self else { return }
-                self.statusLog = L10n.f("log.host_prefix", L10n.translateCoreMessage(msg))
-                if msg.hasPrefix("client connected:") {
-                    self.clientRequestedAudioEnabled = true
-                    self.clientRequestedMuteHost = nil
-                    self.captureManager.clientQuality = .default
-                    self.syncHostAudioPreferences()
-                    self.refreshIdentitySnapshot()
-                    self.clipboardSync.start()
-                    await self.pushHostAppListToClient()
-                    self.notificationMonitor.start()
-                    self.captureManager.requestAllKeyframes()
-                } else if msg.contains("disconnected") {
-                    self.clientRequestedAudioEnabled = true
-                    self.clientRequestedMuteHost = nil
-                    self.lastHostLinkTier = nil
-                    self.lastHostLinkRTT = 0
-                    self.hostLinkBadge = ""
-                    self.captureManager.networkTier = .lan
-                    self.captureManager.linkRTTMs = 0
-                    self.captureManager.clientQuality = .default
-                    self.notificationMonitor.stop()
-                    if self.connectedHostCount == 0 {
-                        self.clipboardSync.stop()
+            // Use FIFO DispatchQueue.main.async so synchronous state resets on `client connected:`
+            // always execute strictly before subsequent `stream_quality` / `start_session` control events.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.statusLog = L10n.f("log.host_prefix", L10n.translateCoreMessage(msg))
+                    if msg.hasPrefix("client connected:") {
+                        self.clientRequestedAudioEnabled = true
+                        self.clientRequestedMuteHost = nil
+                        self.captureManager.clientQuality = .default
+                        self.syncHostAudioPreferences()
+                        self.refreshIdentitySnapshot()
+                        self.clipboardSync.start()
+                        self.notificationMonitor.start()
+                        self.captureManager.requestAllKeyframes()
+                        Task { @MainActor in
+                            await self.pushHostAppListToClient()
+                        }
+                    } else if msg.contains("disconnected") {
+                        self.clientRequestedAudioEnabled = true
+                        self.clientRequestedMuteHost = nil
+                        self.lastHostLinkTier = nil
+                        self.lastHostLinkRTT = 0
+                        self.hostLinkBadge = ""
+                        self.captureManager.networkTier = .lan
+                        self.captureManager.linkRTTMs = 0
+                        self.captureManager.clientQuality = .default
+                        self.notificationMonitor.stop()
+                        if self.connectedHostCount == 0 {
+                            self.clipboardSync.stop()
+                        }
+                        Task { @MainActor in
+                            await self.stopAllHostStreams()
+                        }
                     }
-                    await self.stopAllHostStreams()
                 }
             }
         }
@@ -415,42 +423,56 @@ final class AppState: ObservableObject {
                 let modeRaw = evt.link_mode ?? "lan"
                 let rtt = evt.rtt_ms ?? 0
                 let tier = StreamNetworkTier(rawValue: modeRaw) ?? .lan
-                Task { @MainActor in
-                    self.captureManager.networkTier = tier
-                    self.captureManager.linkRTTMs = rtt
-                    self.lastHostLinkTier = tier
-                    self.lastHostLinkRTT = rtt
-                    self.hostLinkBadge = rtt > 0 ? "\(tier.label) · \(rtt)ms" : tier.label
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self.captureManager.networkTier = tier
+                        self.captureManager.linkRTTMs = rtt
+                        self.lastHostLinkTier = tier
+                        self.lastHostLinkRTT = rtt
+                        self.hostLinkBadge = rtt > 0 ? "\(tier.label) · \(rtt)ms" : tier.label
+                    }
                 }
             case "stream_quality":
                 let qMode = StreamQualityMode(rawValue: evt.quality_mode ?? 0) ?? .auto
+                let hevcUnsupported = evt.hevc_unsupported ?? false
                 let cfg = ClientStreamQualityConfig(
                     mode: qMode,
                     maxLongEdge: Int(evt.max_long_edge ?? 0),
                     maxFPS: Int(evt.max_fps ?? 0),
                     maxBitrateKbps: Int(evt.max_bitrate_kbps ?? 0),
-                    preferHEVC: evt.prefer_hevc ?? false
+                    preferHEVC: (evt.prefer_hevc ?? false) && !hevcUnsupported,
+                    hevcUnsupported: hevcUnsupported
                 )
-                Task { @MainActor in
-                    self.captureManager.clientQuality = cfg
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self.captureManager.clientQuality = cfg
+                    }
                 }
             case "congestion_hint":
                 let winID = evt.window_id ?? 0
-                Task { @MainActor in
-                    self.captureManager.handleCongestion(windowID: winID)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self.captureManager.handleCongestion(windowID: winID)
+                    }
                 }
             case "list_apps_req":
-                Task { @MainActor in
-                    await self.pushHostAppListToClient()
+                DispatchQueue.main.async {
+                    Task { @MainActor in
+                        await self.pushHostAppListToClient()
+                    }
                 }
             case "start_session":
                 let bid = evt.bundle_id ?? ""
-                Task { @MainActor in
-                    self.captureManager.isRelocationPaused = false
-                    if self.captureScheme == .virtualDisplay {
-                        self.inputInjector.setVirtualDisplayID(self.virtualDisplayManager.displayID)
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        self.captureManager.isRelocationPaused = false
+                        if self.captureScheme == .virtualDisplay {
+                            self.inputInjector.setVirtualDisplayID(self.virtualDisplayManager.displayID)
+                        }
+                        Task { @MainActor in
+                            await self.captureManager.addSharedApp(bundleID: bid)
+                        }
                     }
-                    await self.captureManager.addSharedApp(bundleID: bid)
                 }
             case "stop_session":
                 if let winID = evt.window_id {

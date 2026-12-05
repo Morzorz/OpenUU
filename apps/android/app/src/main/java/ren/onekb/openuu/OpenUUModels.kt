@@ -587,7 +587,8 @@ sealed class ControlEvent {
         val maxLongEdge: Int,
         val maxFps: Int,
         val maxBitrateKbps: Int,
-        val preferHevc: Boolean
+        val preferHevc: Boolean,
+        val hevcUnsupported: Boolean = false
     ) : ControlEvent()
     data class CongestionHint(val windowId: Int) : ControlEvent()
     data class ResizeWindow(val windowId: Int, val width: Float, val height: Float) : ControlEvent()
@@ -679,7 +680,8 @@ sealed class ControlEvent {
                         maxLongEdge = obj.optInt("max_long_edge", 0),
                         maxFps = obj.optInt("max_fps", 0),
                         maxBitrateKbps = obj.optInt("max_bitrate_kbps", 0),
-                        preferHevc = obj.optBoolean("prefer_hevc", false)
+                        preferHevc = obj.optBoolean("prefer_hevc", false),
+                        hevcUnsupported = obj.optBoolean("hevc_unsupported", false)
                     )
                     "congestion_hint" -> CongestionHint(
                         windowId = obj.optLong("window_id", 0L).toInt()

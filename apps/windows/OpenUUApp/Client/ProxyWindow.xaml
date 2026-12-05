@@ -37,11 +37,32 @@
         <StackPanel x:Name="ConnectingPlaceholder"
                     VerticalAlignment="Center"
                     HorizontalAlignment="Center"
+                    MaxWidth="440"
+                    Margin="24"
                     IsHitTestVisible="False">
-            <TextBlock Text="{DynamicResource L_proxy_syncing}"
+            <TextBlock x:Name="SyncingText"
+                       Text="{DynamicResource L_proxy_syncing}"
                        Foreground="#94A3B8"
                        FontSize="13"
                        HorizontalAlignment="Center" />
+            <StackPanel x:Name="HevcNoticePanel"
+                        Visibility="Collapsed"
+                        HorizontalAlignment="Center">
+                <TextBlock Text="{DynamicResource L_proxy_hevc_missing_title}"
+                           Foreground="#FBBF24"
+                           FontSize="14"
+                           FontWeight="SemiBold"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap"
+                           HorizontalAlignment="Center" />
+                <TextBlock Text="{DynamicResource L_proxy_hevc_missing_hint}"
+                           Foreground="#CBD5E1"
+                           FontSize="12"
+                           Margin="0,8,0,0"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap"
+                           HorizontalAlignment="Center" />
+            </StackPanel>
         </StackPanel>
 
         <!-- Translucent Top-Edge Hover Titlebar Capsule (drag to move, close remote or local stream) -->

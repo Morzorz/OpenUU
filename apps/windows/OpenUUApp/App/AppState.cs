@@ -752,12 +752,14 @@ public sealed class AppState : ObservableBase, IDisposable
                 }
                 case "stream_quality":
                 {
+                    bool hevcUnsupported = evt.HevcUnsupported ?? false;
                     var cfg = new OpenUU.Host.ClientStreamQualityConfig(
                         Mode: evt.QualityMode ?? 0,
                         MaxLongEdge: (int)(evt.MaxLongEdge ?? 0),
                         MaxFps: (int)(evt.MaxFps ?? 0),
                         MaxBitrateKbps: (int)(evt.MaxBitrateKbps ?? 0),
-                        PreferHevc: evt.PreferHevc ?? false
+                        PreferHevc: (evt.PreferHevc ?? false) && !hevcUnsupported,
+                        HevcUnsupported: hevcUnsupported
                     );
                     System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
                     {

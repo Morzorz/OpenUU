@@ -88,6 +88,7 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
     private string _statusMessage = L10n.T("sess.disconnected");
     private StreamNetworkTier? _lastLinkTier;
     private uint _lastLinkRttMs;
+    private volatile bool _hevcWarnLoggedThisSession;
     public string StatusMessage
     {
         get => _statusMessage;
@@ -225,6 +226,43 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
 
     private void SetupCallbacks()
     {
+        // Warm up one-time HEVC decoder capability probe in background so `connected to host` has zero stall.
+        _ = Task.Run(() => VideoDisplayRenderer.ProbeHevcDecoderSupported());
+
+        VideoRouter.OnHevcUnsupported = windowId =>
+        {
+            if (IsConnected)
+            {
+                Bridge.SendStreamQuality(
+                    qualityMode: 0,
+                    maxLongEdge: 0,
+                    maxFps: 0,
+                    maxBitrateKbps: 0,
+                    preferHevc: false,
+                    hevcUnsupported: true
+                );
+                if (windowId != 0)
+                    Bridge.RequestKeyframe(windowId);
+            }
+            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                if (!_hevcWarnLoggedThisSession)
+                {
+                    _hevcWarnLoggedThisSession = true;
+                    OnStatusLog?.Invoke($"[{Alias}] {L10n.T("video.hevc_missing")}");
+                }
+                if (windowId != 0 && _proxyWindows.TryGetValue(windowId, out var pw))
+                {
+                    pw.ShowHevcUnsupportedNotice();
+                }
+                else
+                {
+                    foreach (var win in _proxyWindows.Values)
+                        win.ShowHevcUnsupportedNotice();
+                }
+            });
+        };
+
         Bridge.OnStatus = msg =>
         {
             System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
@@ -243,9 +281,23 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
                     RemoteHostName = rawName;
                     ConnectingStartedAtUtc = null;
                     ErrorMessage = "";
+                    _hevcWarnLoggedThisSession = false;
                     Phase = RemoteSessionPhase.Connected;
                     AudioPlayer.SetMuted(_isAudioMuted);
                     Bridge.SendAudioControl(enabled: !_isAudioMuted, muteHost: _muteHostSpeakers);
+                    // Send HEVC capability before RequestAppList / StartSession so updated Hosts emit H.264 from frame 1.
+                    if (!VideoDisplayRenderer.ProbeHevcDecoderSupported())
+                    {
+                        Bridge.SendStreamQuality(
+                            qualityMode: 0,
+                            maxLongEdge: 0,
+                            maxFps: 0,
+                            maxBitrateKbps: 0,
+                            preferHevc: false,
+                            hevcUnsupported: true
+                        );
+                        OpenUULogger.Shared.Info("VIDEO", $"[{Alias}] HEVC decoder unavailable; requested H.264 stream from host");
+                    }
                     Bridge.RequestAppList();
 
                     string remoteDevId = Bridge.GetIdentitySnapshot()?.TrustedPeers.FirstOrDefault()?.DeviceId ?? "";
@@ -689,9 +741,10 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
         string appUserModelId = $"ren.onekb.openuu.proxy.{Id}.{subId}.{windowId}";
         var icon = info != null ? ResolveCompositedIcon(info) : (_compositedIcons.Values.FirstOrDefault() ?? IconCompositor.CompositeWithOpenUUBadge(null));
 
+        var renderer = VideoRouter.RendererFor(windowId);
         var pw = new ProxyWindow(
             Bridge,
-            VideoRouter.RendererFor(windowId),
+            renderer,
             title,
             appUserModelId,
             origin,
@@ -701,6 +754,8 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
         {
             MapCtrlToMacCommand = _mapCtrlToMacCommandPref && _remoteIsMacOs
         };
+        if (renderer.IsHevcFallbackActive)
+            pw.ShowHevcUnsupportedNotice();
 
         pw.SetDebugHudVisible(_showDebugHud);
         pw.SetAudioMuted(_isAudioMuted);

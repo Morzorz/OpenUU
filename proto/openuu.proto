@@ -141,6 +141,7 @@ message StreamQualityRequest {
   uint32 max_fps = 3;          // 0 = Auto, otherwise max FPS cap (e.g. 60, 45, 30, 24)
   uint32 max_bitrate_kbps = 4; // 0 = Auto, otherwise max bitrate cap in kbps
   bool prefer_hevc = 5;        // true = prefer HEVC for higher transmission efficiency
+  bool hevc_unsupported = 6;   // true = client cannot decode HEVC; Host must lock encoder to H.264
 }
 
 message MouseEvent {

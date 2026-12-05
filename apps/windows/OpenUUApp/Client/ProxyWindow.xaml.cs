@@ -90,6 +90,7 @@ public partial class ProxyWindow : Window
         Renderer.OnBitmapReplaced = bmp =>
         {
             VideoImage.Source = bmp;
+            HevcNoticePanel.Visibility = Visibility.Collapsed;
             ConnectingPlaceholder.Visibility = Visibility.Collapsed;
         };
         Renderer.OnRequestKeyframe = wid => _bridge.RequestKeyframe(wid);
@@ -132,6 +133,15 @@ public partial class ProxyWindow : Window
         DragOver += OnWindowDragOver;
         DragLeave += OnWindowDragLeave;
         Drop += OnWindowDrop;
+    }
+
+    public void ShowHevcUnsupportedNotice()
+    {
+        if (VideoImage.Source != null && Renderer.TotalDecodedFrames > 0)
+            return;
+        SyncingText.Visibility = Visibility.Collapsed;
+        HevcNoticePanel.Visibility = Visibility.Visible;
+        ConnectingPlaceholder.Visibility = Visibility.Visible;
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)

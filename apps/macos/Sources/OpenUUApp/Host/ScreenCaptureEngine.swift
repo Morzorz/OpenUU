@@ -37,6 +37,7 @@ struct ClientStreamQualityConfig: Sendable, Equatable {
     var maxFPS: Int = 0
     var maxBitrateKbps: Int = 0
     var preferHEVC: Bool = false
+    var hevcUnsupported: Bool = false
 
     static let `default` = ClientStreamQualityConfig()
 }
@@ -530,7 +531,7 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
         if let cfg = currentConfig {
             cfg.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(effFPS))
         }
-        let wantHEVC = !isFloatingPopover && (
+        let wantHEVC = !clientQuality.hevcUnsupported && !isFloatingPopover && (
             networkTier.prefersHEVC ||
             clientQuality.preferHEVC ||
             clientQuality.mode == .smooth ||
@@ -745,7 +746,7 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
         let effFPS = effectiveTargetFPS(baseFPS: fps)
         // Always prefer universally-compatible H.264 for compact floating popovers/context menus so small
         // menu dimensions never hit hardware HEVC minimum-dimension quirks on Apple Silicon or mobile decoders.
-        let wantHEVC = !forceH264 && !isFloatingPopover && (
+        let wantHEVC = !forceH264 && !clientQuality.hevcUnsupported && !isFloatingPopover && (
             networkTier.prefersHEVC ||
             clientQuality.preferHEVC ||
             clientQuality.mode == .smooth ||

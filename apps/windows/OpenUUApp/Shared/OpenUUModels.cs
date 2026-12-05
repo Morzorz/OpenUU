@@ -453,6 +453,9 @@ public sealed class ControlEventMessage
     [JsonPropertyName("prefer_hevc")]
     public bool? PreferHevc { get; set; }
 
+    [JsonPropertyName("hevc_unsupported")]
+    public bool? HevcUnsupported { get; set; }
+
     [JsonPropertyName("windows")]
     public List<WindowTopologyItem>? Windows { get; set; }
 

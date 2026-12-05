@@ -858,6 +858,8 @@ public static class L10n
 
         // ProxyWindow & DragOut Transfer
         ["proxy.syncing"] = ("正在同步远端应用画面...", "正在同步遠端應用畫面...", "Syncing remote app display..."),
+        ["proxy.hevc_missing_title"] = ("系统缺少 HEVC 解码器，正在尝试回退 H.264...", "系統缺少 HEVC 解碼器，正在嘗試回退 H.264...", "HEVC decoder unavailable — falling back to H.264..."),
+        ["proxy.hevc_missing_hint"] = ("已请求远端切换为 H.264 编码。若画面仍未恢复，请将远端 OpenUU 升级至最新版本，或在 Microsoft Store 安装 HEVC 视频扩展。", "已請求遠端切換為 H.264 編碼。若畫面仍未恢復，請將遠端 OpenUU 升級至最新版本，或在 Microsoft Store 安裝 HEVC 視訊延伸模組。", "Requested H.264 from the remote host. If video still does not appear, update OpenUU on the remote host or install HEVC Video Extensions from Microsoft Store."),
         ["proxy.close_remote"] = ("✕ 关对端窗", "✕ 關對端窗", "✕ Close App"),
         ["proxy.close_remote_tip"] = ("关闭被控端上的这个软件窗口 (⌘W / Alt+F4)", "關閉被控端上的這個軟體視窗 (⌘W / Alt+F4)", "Close this window on the remote computer (⌘W / Alt+F4)"),
         ["proxy.default_title"] = ("远程窗口", "遠端視窗", "Remote Window"),

@@ -265,6 +265,8 @@ internal static class L10nStrings_fr
         ["editor.favorite_chk"] = "Épingler en haut des favoris",
         ["editor.save_btn"] = "Enregistrer",
         ["proxy.syncing"] = "Synchronisation de l'affichage distant...",
+        ["proxy.hevc_missing_title"] = "Décodeur HEVC indisponible — bascule vers H.264...",
+        ["proxy.hevc_missing_hint"] = "Le passage en H.264 a été demandé à l'hôte distant. Si l'image n'apparaît toujours pas, mettez à jour OpenUU sur l'hôte distant ou installez les Extensions vidéo HEVC depuis le Microsoft Store.",
         ["proxy.close_remote"] = "✕ Fermer app",
         ["proxy.close_remote_tip"] = "Fermer cette fenêtre sur l'ordinateur distant (⌘W / Alt+F4)",
         ["proxy.default_title"] = "Fenêtre distante",

@@ -265,6 +265,8 @@ internal static class L10nStrings_ko
         ["editor.favorite_chk"] = "자주 쓰는 기기 상단에 고정",
         ["editor.save_btn"] = "기기 저장",
         ["proxy.syncing"] = "원격 앱 화면 동기화 중...",
+        ["proxy.hevc_missing_title"] = "HEVC 디코더가 없어 H.264로 자동 전환하는 중...",
+        ["proxy.hevc_missing_hint"] = "원격 호스트에 H.264 전환을 요청했습니다. 화면이 계속 표시되지 않으면 원격 OpenUU를 최신 버전으로 업데이트하거나 Microsoft Store에서 HEVC 비디오 확장을 설치하세요.",
         ["proxy.close_remote"] = "✕ 앱 닫기",
         ["proxy.close_remote_tip"] = "원격 컴퓨터에서 이 창 닫기 (⌘W / Alt+F4)",
         ["proxy.default_title"] = "원격 창",

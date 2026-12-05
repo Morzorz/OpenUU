@@ -265,6 +265,8 @@ internal static class L10nStrings_ru
         ["editor.favorite_chk"] = "Закрепить вверху частых устройств",
         ["editor.save_btn"] = "Сохранить",
         ["proxy.syncing"] = "Синхронизация удалённого окна...",
+        ["proxy.hevc_missing_title"] = "Декодер HEVC недоступен — переключение на H.264...",
+        ["proxy.hevc_missing_hint"] = "Удалённому хосту отправлен запрос на H.264. Если изображение не появляется, обновите OpenUU на удалённом хосте или установите Расширения видео HEVC из Microsoft Store.",
         ["proxy.close_remote"] = "✕ Закр. прил.",
         ["proxy.close_remote_tip"] = "Закрыть это окно на удалённом компьютере (⌘W / Alt+F4)",
         ["proxy.default_title"] = "Удалённое окно",

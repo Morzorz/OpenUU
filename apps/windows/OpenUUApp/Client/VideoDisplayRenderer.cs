@@ -26,6 +26,8 @@ public sealed class FastVideoRouter : IDisposable
     private readonly HashSet<uint> _suppressedWindowIds = new();
     private bool _isWanMode;
 
+    public Action<uint>? OnHevcUnsupported { get; set; }
+
     public void SetWanJitterMode(bool enabled)
     {
         List<VideoDisplayRenderer> renderers;
@@ -48,6 +50,7 @@ public sealed class FastVideoRouter : IDisposable
 
             var created = new VideoDisplayRenderer();
             created.SetWanJitterMode(_isWanMode);
+            created.OnHevcUnsupported = wid => OnHevcUnsupported?.Invoke(wid);
             _entries[windowId] = new Entry { Renderer = created, Width = 0, Height = 0 };
             return created;
         }
@@ -77,6 +80,7 @@ public sealed class FastVideoRouter : IDisposable
             {
                 var created = new VideoDisplayRenderer();
                 created.SetWanJitterMode(_isWanMode);
+                created.OnHevcUnsupported = wid => OnHevcUnsupported?.Invoke(wid);
                 _entries[packet.WindowId] = new Entry
                 {
                     Renderer = created,
@@ -170,12 +174,51 @@ public sealed class VideoDisplayRenderer : IDisposable
     private int _stagingH;
     private readonly object _stagingLock = new();
 
+    private static int _hevcProbeState = -1; // -1 = unknown, 0 = unsupported, 1 = supported
+
+    /// <summary>
+    /// Probes once whether Windows Media Foundation can instantiate an HEVC (codec=2) video decoder.
+    /// </summary>
+    public static bool ProbeHevcDecoderSupported()
+    {
+        int cached = Volatile.Read(ref _hevcProbeState);
+        if (cached >= 0) return cached == 1;
+
+        bool supported = false;
+        try
+        {
+            OpenUUNativeMethods.openuu_media_startup();
+            IntPtr dec = OpenUUNativeMethods.openuu_decoder_create(2);
+            if (dec != IntPtr.Zero)
+            {
+                OpenUUNativeMethods.openuu_decoder_destroy(dec);
+                supported = true;
+            }
+        }
+        catch
+        {
+            supported = false;
+        }
+
+        Volatile.Write(ref _hevcProbeState, supported ? 1 : 0);
+        OpenUULogger.Shared.Info("VIDEO", $"HEVC decoder capability probe: supported={supported}");
+        return supported;
+    }
+
+    public static void MarkHevcDecoderUnsupported()
+    {
+        Volatile.Write(ref _hevcProbeState, 0);
+    }
+
     private long _totalDecodedFrames;
+    private int _hevcFallbackActive;
     public long TotalDecodedFrames => Interlocked.Read(ref _totalDecodedFrames);
+    public bool IsHevcFallbackActive => Volatile.Read(ref _hevcFallbackActive) != 0;
 
     public Action<WriteableBitmap>? OnBitmapReplaced { get; set; }
     public Action<VideoStreamTelemetry>? OnTelemetryUpdated { get; set; }
     public Action<uint>? OnRequestKeyframe { get; set; }
+    public Action<uint>? OnHevcUnsupported { get; set; }
 
     public WriteableBitmap? CurrentBitmap => _bitmap;
 
@@ -217,6 +260,9 @@ public sealed class VideoDisplayRenderer : IDisposable
 
         IntPtr decoder = IntPtr.Zero;
         byte activeCodec = 0;
+        bool hevcCreateFailed = false;
+        bool hevcFallbackReported = false;
+        int consecutiveHevcKeyframeErrors = 0;
 
         var sw = Stopwatch.StartNew();
         long statsWindowStartMs = 0;
@@ -260,19 +306,42 @@ public sealed class VideoDisplayRenderer : IDisposable
                     var packet = batch[i];
                     if (packet.Data.Length == 0) continue;
 
-                    if (decoder == IntPtr.Zero || activeCodec != packet.Codec)
+                    byte pktCodec = packet.Codec == 2 ? (byte)2 : (byte)1;
+
+                    // Deduplicate repeated HEVC packets after decoder creation/decode fallback has already fired
+                    if (pktCodec == 2 && hevcCreateFailed)
+                        continue;
+
+                    if (pktCodec == 1 && hevcCreateFailed)
+                    {
+                        hevcCreateFailed = false;
+                        consecutiveHevcKeyframeErrors = 0;
+                        Volatile.Write(ref _hevcFallbackActive, 0);
+                    }
+
+                    if (decoder == IntPtr.Zero || activeCodec != pktCodec)
                     {
                         if (decoder != IntPtr.Zero)
                         {
                             OpenUUNativeMethods.openuu_decoder_destroy(decoder);
                             decoder = IntPtr.Zero;
                         }
-                        activeCodec = packet.Codec == 2 ? (byte)2 : (byte)1;
+                        activeCodec = pktCodec;
                         decoder = OpenUUNativeMethods.openuu_decoder_create(activeCodec);
                         if (decoder == IntPtr.Zero)
                         {
                             if (activeCodec == 2)
-                                OpenUULogger.Shared.Warn("VIDEO", L10n.T("video.hevc_missing"));
+                            {
+                                hevcCreateFailed = true;
+                                Volatile.Write(ref _hevcFallbackActive, 1);
+                                MarkHevcDecoderUnsupported();
+                                if (!hevcFallbackReported)
+                                {
+                                    hevcFallbackReported = true;
+                                    OpenUULogger.Shared.Warn("VIDEO", L10n.T("video.hevc_missing"));
+                                    OnHevcUnsupported?.Invoke(packet.WindowId);
+                                }
+                            }
                             continue;
                         }
                     }
@@ -284,12 +353,33 @@ public sealed class VideoDisplayRenderer : IDisposable
 
                     if (rc < 0)
                     {
+                        if (activeCodec == 2 && Interlocked.Read(ref _totalDecodedFrames) == 0 && (packet.Flags & 0x01) != 0)
+                        {
+                            consecutiveHevcKeyframeErrors++;
+                            if (consecutiveHevcKeyframeErrors >= 3)
+                            {
+                                OpenUUNativeMethods.openuu_decoder_destroy(decoder);
+                                decoder = IntPtr.Zero;
+                                hevcCreateFailed = true;
+                                Volatile.Write(ref _hevcFallbackActive, 1);
+                                MarkHevcDecoderUnsupported();
+                                if (!hevcFallbackReported)
+                                {
+                                    hevcFallbackReported = true;
+                                    OpenUULogger.Shared.Warn("VIDEO", L10n.T("video.hevc_missing"));
+                                    OnHevcUnsupported?.Invoke(packet.WindowId);
+                                }
+                                continue;
+                            }
+                        }
                         OnRequestKeyframe?.Invoke(packet.WindowId);
                         continue;
                     }
 
                     if (rc == 1 && decW > 0 && decH > 0)
                     {
+                        consecutiveHevcKeyframeErrors = 0;
+                        Volatile.Write(ref _hevcFallbackActive, 0);
                         long total = Interlocked.Increment(ref _totalDecodedFrames);
                         if (total == 1 || total == 5 || total % 60 == 0)
                         {

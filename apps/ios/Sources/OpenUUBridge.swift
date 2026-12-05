@@ -435,6 +435,7 @@ struct ControlEventMessage: Codable, Sendable {
     let max_fps: UInt32?
     let max_bitrate_kbps: UInt32?
     let prefer_hevc: Bool?
+    let hevc_unsupported: Bool?
     let windows: [WindowTopologyItem]?
     let apps: [RemoteAppSummary]?
 }
@@ -656,14 +657,15 @@ final class OpenUUBridge: @unchecked Sendable {
         _ = openuu_send_audio_control(runtime, enabled, muteHost)
     }
 
-    func sendStreamQuality(_ quality: ResolvedStreamQuality) {
+    func sendStreamQuality(_ quality: ResolvedStreamQuality, hevcUnsupported: Bool = false) {
         _ = openuu_send_stream_quality(
             runtime,
             quality.qualityMode,
             quality.maxLongEdge,
             quality.maxFPS,
             quality.maxBitrateKbps,
-            quality.preferHEVC
+            quality.preferHEVC && !hevcUnsupported,
+            hevcUnsupported
         )
     }
 

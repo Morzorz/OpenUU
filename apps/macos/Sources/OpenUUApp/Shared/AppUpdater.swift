@@ -4,7 +4,7 @@ import Foundation
 import SwiftUI
 
 enum AppVersion {
-    static let fallback = "0.7.19"
+    static let fallback = "0.7.21"
 
     static var current: String {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,

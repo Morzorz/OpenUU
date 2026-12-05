@@ -1213,7 +1213,8 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
             resolved.maxLongEdge,
             resolved.maxFps,
             resolved.maxBitrateKbps,
-            resolved.preferHevc
+            resolved.preferHevc,
+            false
         )
         appendLog(
             L10n.t("vm.log_quality_synced", _streamQualityPreset.value.shortLabel) +

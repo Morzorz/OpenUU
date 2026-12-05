@@ -265,6 +265,8 @@ internal static class L10nStrings_ja
         ["editor.favorite_chk"] = "よく使うデバイスの先頭に固定",
         ["editor.save_btn"] = "デバイスを保存",
         ["proxy.syncing"] = "リモートアプリ画面を同期中...",
+        ["proxy.hevc_missing_title"] = "HEVC デコーダーが見つかりません。H.264 へフォールバック中...",
+        ["proxy.hevc_missing_hint"] = "リモートホストに H.264 への切り替えを要求しました。画面が表示されない場合は、リモート側の OpenUU を最新版に更新するか、Microsoft Store から HEVC ビデオ拡張機能をインストールしてください。",
         ["proxy.close_remote"] = "✕ 相手側を閉じる",
         ["proxy.close_remote_tip"] = "ホスト側でこのウィンドウを閉じます (⌘W / Alt+F4)",
         ["proxy.default_title"] = "リモートウィンドウ",

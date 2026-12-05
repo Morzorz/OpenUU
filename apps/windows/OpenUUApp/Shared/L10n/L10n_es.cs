@@ -265,6 +265,8 @@ internal static class L10nStrings_es
         ["editor.favorite_chk"] = "Fijar arriba en dispositivos frecuentes",
         ["editor.save_btn"] = "Guardar dispositivo",
         ["proxy.syncing"] = "Sincronizando pantalla de la app remota...",
+        ["proxy.hevc_missing_title"] = "Decodificador HEVC no disponible — cambiando a H.264...",
+        ["proxy.hevc_missing_hint"] = "Se solicitó H.264 al host remoto. Si el video sigue sin aparecer, actualiza OpenUU en el host remoto o instala las Extensiones de video HEVC desde Microsoft Store.",
         ["proxy.close_remote"] = "✕ Cerrar app",
         ["proxy.close_remote_tip"] = "Cerrar esta ventana en la computadora remota (⌘W / Alt+F4)",
         ["proxy.default_title"] = "Ventana remota",
