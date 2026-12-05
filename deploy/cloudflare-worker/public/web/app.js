@@ -6,19 +6,19 @@
 // - Always-on-top Document Picture-in-Picture (Chrome/Edge 116+)
 // - Native CJK IME input, cross-OS shortcut translation, clipboard sync, drag-drop file transfer
 
-import { detectLang, setLang, t } from "./i18n.js?v=0.8.0-exp.3-r2";
-import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp.3-r2";
+import { detectLang, setLang, t } from "./i18n.js?v=0.8.0-exp.3-r3";
+import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp.3-r3";
 import {
   probeHevcWebCodecsSupport,
   WindowVideoDecoder,
   RemoteAudioPlayer,
-} from "./media.js?v=0.8.0-exp.3-r2";
+} from "./media.js?v=0.8.0-exp.3-r3";
 import {
   OpenUUHybridClient,
   DEFAULT_COORD_URL,
   DEFAULT_RELAY_URL,
   DEFAULT_RELAY_AUTH_TOKEN,
-} from "./transport.js?v=0.8.0-exp.3-r2";
+} from "./transport.js?v=0.8.0-exp.3-r3";
 
 // Tag the master workbench window so child pop-outs spawned by other pop-outs can resolve it directly.
 window.__openuuMaster = true;
@@ -130,6 +130,20 @@ const stageCtx = el.stageCanvas.getContext("2d", { alpha: false });
 // Localization & UI Helpers
 // ============================================================================
 
+// Inline stroke icons (24px grid; sized and stroked via `.ico` in styles.css)
+const ICON_PATHS = {
+  monitor: '<rect x="3" y="4" width="18" height="12.5" rx="2"/><path d="M8.5 20h7M12 16.5V20"/>',
+  window: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9h17"/><path d="M6.75 6.75h.01M9.25 6.75h.01"/>',
+  popout: '<path d="M14 4.5h5.5V10"/><path d="M19.5 4.5L12 12"/><path d="M17.5 14v4a2 2 0 0 1-2 2H6.5a2 2 0 0 1-2-2V8.5a2 2 0 0 1 2-2H10"/>',
+  pip: '<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11.5" width="6" height="4.5" rx="1"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/>',
+  close: '<path d="M7 7l10 10M17 7L7 17"/>',
+};
+
+function icon(name, extraClass = "") {
+  return `<svg class="ico ${extraClass}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name] || ""}</svg>`;
+}
+
 function applyI18n() {
   document.title = t("title", state.lang);
   document.documentElement.lang = state.lang;
@@ -138,6 +152,11 @@ function applyI18n() {
   });
   document.querySelectorAll("[data-i18n-placeholder]").forEach((node) => {
     node.placeholder = t(node.dataset.i18nPlaceholder, state.lang);
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach((node) => {
+    const label = t(node.dataset.i18nTitle, state.lang);
+    node.title = label;
+    node.setAttribute("aria-label", label);
   });
   renderBrowserCapabilities();
   renderRecentDevices();
@@ -177,7 +196,7 @@ function renderBrowserCapabilities() {
   if (hasWebCodecs && hasWebRtc) {
     el.capPill.className = "cap-pill";
     const hevcNote = state.hevcSupported ? " · HEVC + H.264" : " · H.264";
-    el.capPill.textContent = `✓ ${t("capabilityOk", state.lang)}${hevcNote}`;
+    el.capPill.textContent = `${t("capabilityOk", state.lang)}${hevcNote}`;
   } else {
     el.capPill.className = "cap-pill warn";
     el.capPill.textContent = t("capabilityNoWebCodecs", state.lang);
@@ -306,6 +325,9 @@ function renderRecentDevices() {
   for (const item of list) {
     const row = document.createElement("div");
     row.className = "recent-item";
+    const glyph = document.createElement("span");
+    glyph.className = "recent-glyph";
+    glyph.innerHTML = icon(item.mode === "ticket" ? "link" : "monitor");
     const meta = document.createElement("div");
     meta.className = "recent-meta";
     const name = document.createElement("div");
@@ -318,8 +340,10 @@ function renderRecentDevices() {
 
     const rm = document.createElement("button");
     rm.type = "button";
-    rm.className = "btn btn-xs";
-    rm.textContent = t("removeRecent", state.lang);
+    rm.className = "icon-btn recent-remove";
+    rm.title = t("removeRecent", state.lang);
+    rm.setAttribute("aria-label", rm.title);
+    rm.innerHTML = icon("close");
     rm.addEventListener("click", (e) => {
       e.stopPropagation();
       removeRecentDevice(item.key);
@@ -337,7 +361,7 @@ function renderRecentDevices() {
       }
     });
 
-    row.append(meta, rm);
+    row.append(glyph, meta, rm);
     el.recentList.appendChild(row);
   }
 }
@@ -400,8 +424,12 @@ function renderHud() {
 
 function renderAudioButtons() {
   el.audioToggleLabel.textContent = t(state.audioEnabled ? "audioOn" : "audioOff", state.lang);
+  el.btnAudioToggle.title = el.audioToggleLabel.textContent;
+  el.btnAudioToggle.classList.toggle("is-on", state.audioEnabled);
   el.btnMuteHost.hidden = !state.audioEnabled;
   el.muteHostLabel.textContent = t(state.muteHost ? "muteHostOn" : "muteHostOff", state.lang);
+  el.btnMuteHost.title = el.muteHostLabel.textContent;
+  el.btnMuteHost.classList.toggle("is-on", state.muteHost);
 }
 
 function sendStreamQuality(mode) {
@@ -1446,24 +1474,31 @@ function renderAppsSidebar() {
   const deskPopped = isWindowPoppedOut(FULL_DESKTOP_WINDOW_ID);
   const deskPip = isWindowInPip(FULL_DESKTOP_WINDOW_ID);
   const deskDetached = deskPopped || deskPip;
-  const deskSub = deskPopped
-    ? `↗ ${t("poppedOutTag", state.lang)}`
-    : deskPip
-      ? `📌 ${t("pipActiveTag", state.lang)}`
-      : state.remoteName || "Host";
   deskRow.className = `app-row ${state.activeWindowId === FULL_DESKTOP_WINDOW_ID && !deskDetached ? "active" : ""} ${deskOpen ? "opened" : ""} ${deskDetached ? "detached" : ""}`;
-  deskRow.innerHTML = `
-    <div class="app-icon-wrap">🖥️</div>
-    <div class="app-info">
-      <div class="app-name">${t("entireDesktop", state.lang)}</div>
-      <div class="app-sub">${deskSub}</div>
-    </div>
-  `;
+  const deskIconWrap = document.createElement("div");
+  deskIconWrap.className = "app-icon-wrap app-icon-glyph";
+  deskIconWrap.innerHTML = icon("monitor");
+  const deskInfo = document.createElement("div");
+  deskInfo.className = "app-info";
+  const deskName = document.createElement("div");
+  deskName.className = "app-name";
+  deskName.textContent = t("entireDesktop", state.lang);
+  const deskSubEl = document.createElement("div");
+  deskSubEl.className = "app-sub";
+  if (deskDetached) {
+    deskSubEl.innerHTML = icon(deskPopped ? "popout" : "pip", "ico-xs");
+    deskSubEl.append(t(deskPopped ? "poppedOutTag" : "pipActiveTag", state.lang));
+  } else {
+    deskSubEl.textContent = state.remoteName || "Host";
+  }
+  deskInfo.append(deskName, deskSubEl);
+  deskRow.append(deskIconWrap, deskInfo);
   const deskPop = document.createElement("button");
   deskPop.type = "button";
-  deskPop.className = "btn btn-xs app-popout-btn";
+  deskPop.className = "icon-btn app-popout-btn";
   deskPop.title = t("popOutWindow", state.lang);
-  deskPop.textContent = "↗";
+  deskPop.setAttribute("aria-label", deskPop.title);
+  deskPop.innerHTML = icon("popout");
   deskPop.addEventListener("click", (e) => {
     e.stopPropagation();
     openRemoteApp(FULL_DESKTOP_BUNDLE_ID, 0, true);
@@ -1488,7 +1523,8 @@ function renderAppsSidebar() {
       img.alt = "";
       iconWrap.appendChild(img);
     } else {
-      iconWrap.textContent = "🗔";
+      iconWrap.classList.add("app-icon-glyph");
+      iconWrap.innerHTML = icon("window");
     }
     const badge = state.appBadges.get(app.bundle_id);
     if (badge) {
@@ -1505,18 +1541,20 @@ function renderAppsSidebar() {
     nm.textContent = app.name || app.bundle_id;
     const sub = document.createElement("div");
     sub.className = "app-sub";
-    sub.textContent = popped
-      ? `↗ ${t("poppedOutTag", state.lang)}`
-      : inPip
-        ? `📌 ${t("pipActiveTag", state.lang)}`
-        : `${app.window_count || 1} win`;
+    if (detached) {
+      sub.innerHTML = icon(popped ? "popout" : "pip", "ico-xs");
+      sub.append(t(popped ? "poppedOutTag" : "pipActiveTag", state.lang));
+    } else {
+      sub.textContent = `${app.window_count || 1} win`;
+    }
     info.append(nm, sub);
 
     const popBtn = document.createElement("button");
     popBtn.type = "button";
-    popBtn.className = "btn btn-xs app-popout-btn";
+    popBtn.className = "icon-btn app-popout-btn";
     popBtn.title = t("popOutWindow", state.lang);
-    popBtn.textContent = "↗";
+    popBtn.setAttribute("aria-label", popBtn.title);
+    popBtn.innerHTML = icon("popout");
     popBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       openRemoteApp(app.bundle_id, 0, true);
@@ -1656,8 +1694,8 @@ function renderWindowTabs() {
       tab.appendChild(iconImg);
     } else {
       const iconSpan = document.createElement("span");
-      iconSpan.className = "win-tab-icon-emoji";
-      iconSpan.textContent = wid === FULL_DESKTOP_WINDOW_ID ? "🖥️" : "🗔";
+      iconSpan.className = "win-tab-icon-glyph";
+      iconSpan.innerHTML = icon(wid === FULL_DESKTOP_WINDOW_ID ? "monitor" : "window");
       tab.appendChild(iconSpan);
     }
 
@@ -1669,7 +1707,8 @@ function renderWindowTabs() {
     closeBtn.type = "button";
     closeBtn.className = "win-tab-close";
     closeBtn.title = t("closeRemoteWin", state.lang);
-    closeBtn.textContent = "×";
+    closeBtn.setAttribute("aria-label", closeBtn.title);
+    closeBtn.innerHTML = icon("close");
     closeBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       closeRemoteWindow(wid);
@@ -2367,7 +2406,15 @@ el.btnFullscreen.addEventListener("click", async () => {
 
 document.addEventListener("fullscreenchange", () => {
   const isFs = Boolean(document.fullscreenElement);
-  el.btnFullscreen.textContent = t(isFs ? "exitFullscreen" : "fullscreen", state.lang);
+  const fsKey = isFs ? "exitFullscreen" : "fullscreen";
+  const fsLabel = el.btnFullscreen.querySelector("[data-i18n]");
+  if (fsLabel) {
+    fsLabel.dataset.i18n = fsKey;
+    fsLabel.textContent = t(fsKey, state.lang);
+  }
+  el.btnFullscreen.dataset.i18nTitle = fsKey;
+  el.btnFullscreen.title = t(fsKey, state.lang);
+  el.btnFullscreen.setAttribute("aria-label", el.btnFullscreen.title);
   if (!isFs && navigator.keyboard && typeof navigator.keyboard.unlock === "function") {
     navigator.keyboard.unlock();
   }
