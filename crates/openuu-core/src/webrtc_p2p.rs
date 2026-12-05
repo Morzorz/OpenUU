@@ -305,7 +305,8 @@ impl ChunkReassembler {
     }
 }
 
-/// Discovers usable local Global Unicast IPv6 addresses without transmitting any packets.
+/// Discovers usable local Global Unicast IPv6 addresses without transmitting any packets,
+/// combining a routing-table probe with OS interface enumeration (resilient to TUN proxies).
 fn local_global_ipv6s() -> Vec<Ipv6Addr> {
     let mut out = Vec::new();
     for target in ["[2400:3200::1]:53", "[2606:4700:4700::1111]:53"] {
@@ -323,25 +324,41 @@ fn local_global_ipv6s() -> Vec<Ipv6Addr> {
             }
         }
     }
+    if let Ok(ifaces) = if_addrs::get_if_addrs() {
+        for iface in ifaces {
+            if iface.is_loopback() {
+                continue;
+            }
+            if let IpAddr::V6(ip) = iface.ip() {
+                if !is_unusable_direct_ip(IpAddr::V6(ip))
+                    && !ip.is_loopback()
+                    && !ip.is_unicast_link_local()
+                    && !out.contains(&ip)
+                {
+                    out.push(ip);
+                }
+            }
+        }
+    }
     out
 }
 
 /// Fast RFC 5389 STUN probe directly on an already-bound IPv4 UDP socket so `str0m` can advertise
 /// a server-reflexive (`srflx`) candidate matching this exact socket's NAT mapping.
 async fn probe_srflx_on_socket(sock: &UdpSocket) -> Option<SocketAddr> {
-    let mut targets = Vec::new();
-    for &srv in WEBRTC_STUN_SERVERS {
-        if let Ok(Ok(iter)) = tokio::time::timeout(
-            Duration::from_millis(200),
-            tokio::net::lookup_host(srv),
-        )
-        .await
-        {
-            if let Some(sa) = iter.into_iter().find(|a| a.is_ipv4()) {
-                targets.push(sa);
-            }
-        }
+    async fn resolve_v4(srv: &str) -> Option<SocketAddr> {
+        tokio::time::timeout(Duration::from_millis(180), tokio::net::lookup_host(srv))
+            .await
+            .ok()?
+            .ok()?
+            .find(|a| a.is_ipv4())
     }
+    let (r0, r1, r2) = tokio::join!(
+        resolve_v4(WEBRTC_STUN_SERVERS[0]),
+        resolve_v4(WEBRTC_STUN_SERVERS[1]),
+        resolve_v4(WEBRTC_STUN_SERVERS[2]),
+    );
+    let targets: Vec<SocketAddr> = [r0, r1, r2].into_iter().flatten().collect();
     if targets.is_empty() {
         return None;
     }
@@ -354,7 +371,7 @@ async fn probe_srflx_on_socket(sock: &UdpSocket) -> Option<SocketAddr> {
             tx_ids.push(tx_id);
         }
     }
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(280);
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(240);
     let mut buf = [0u8; 256];
     while tokio::time::Instant::now() < deadline {
         let rem = deadline.saturating_duration_since(tokio::time::Instant::now());

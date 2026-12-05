@@ -2794,6 +2794,7 @@ dependencies = [
  "bytes",
  "dirs",
  "hex",
+ "if-addrs",
  "iroh",
  "jni 0.22.4",
  "libadb",

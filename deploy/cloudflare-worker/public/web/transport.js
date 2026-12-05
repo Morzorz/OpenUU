@@ -13,7 +13,6 @@ const PUBLIC_STUN_URLS = [
   "stun:stun.miwifi.com:3478",
   "stun:stun.qq.com:3478",
   "stun:stun.cloudflare.com:3478",
-  "stun:stun.l.google.com:19302",
 ];
 
 const DC_KIND_CONTROL = 0x00;
@@ -35,9 +34,9 @@ let wasmModulePromise = null;
 export async function ensureWasmLoaded() {
   if (!wasmModulePromise) {
     wasmModulePromise = (async () => {
-      const mod = await import("./pkg/openuu_web.js?v=0.8.0-exp2");
+      const mod = await import("./pkg/openuu_web.js?v=0.8.0-exp3");
       await mod.default({
-        module_or_path: new URL("./pkg/openuu_web_bg.wasm?v=0.8.0-exp2", import.meta.url),
+        module_or_path: new URL("./pkg/openuu_web_bg.wasm?v=0.8.0-exp3", import.meta.url),
       });
       return mod;
     })();
@@ -208,6 +207,12 @@ export class OpenUUHybridClient {
     this.closed = false;
     this.pendingRemoteCandidates = [];
     this.remoteDescApplied = false;
+    this.webrtcDiag = {
+      answerReceived: false,
+      answerCandidates: [],
+      iceState: "new",
+      reason: "",
+    };
   }
 
   async resolveDeviceCode(coordUrl, rawCode, pin) {
@@ -318,7 +323,7 @@ export class OpenUUHybridClient {
     // Immediately kick off Scheme B WebRTC P2P upgrade over the live `iroh` control channel
     this.startWebRtcUpgrade(opts.turnConfig).catch((err) => {
       console.warn("[OpenUU WebRTC] upgrade init failed, falling back to iroh relay:", err);
-      this.activateRelayFallback();
+      this.activateRelayFallback(true, "init_error");
     });
 
     // Periodic ping for live RTT telemetry
@@ -337,9 +342,16 @@ export class OpenUUHybridClient {
 
   async startWebRtcUpgrade(turnConfig) {
     if (this.closed || typeof RTCPeerConnection === "undefined") {
-      this.activateRelayFallback();
+      this.activateRelayFallback(true, "unsupported");
       return;
     }
+
+    this.webrtcDiag = {
+      answerReceived: false,
+      answerCandidates: [],
+      iceState: "new",
+      reason: "",
+    };
 
     const iceServers = [{ urls: PUBLIC_STUN_URLS }];
     if (turnConfig && turnConfig.url && turnConfig.url.trim()) {
@@ -372,10 +384,12 @@ export class OpenUUHybridClient {
         dcMedia.readyState === "open"
       ) {
         this.p2pActive = true;
+        this.webrtcDiag.reason = "";
         if (this.fallbackTimer) {
           clearTimeout(this.fallbackTimer);
           this.fallbackTimer = null;
         }
+        console.info("[OpenUU WebRTC] P2P DataChannels opened; switching off relay");
         this.sendIrohSignal(SIGNAL_UPGRADE_READY, "");
         this.inspectWebRtcPath();
         this.callbacks.onTransportUpgraded?.();
@@ -437,7 +451,7 @@ export class OpenUUHybridClient {
       if (this.p2pActive) {
         console.info("[OpenUU WebRTC] P2P DataChannel dropped; falling back to iroh-relay");
         this.p2pActive = false;
-        this.activateRelayFallback();
+        this.activateRelayFallback(true, "dc_closed");
       }
     };
     dcCtrl.onclose = handleDrop;
@@ -456,23 +470,26 @@ export class OpenUUHybridClient {
     pc.oniceconnectionstatechange = () => {
       if (this.closed) return;
       const st = pc.iceConnectionState;
+      this.webrtcDiag.iceState = st;
+      console.info("[OpenUU WebRTC] iceConnectionState =", st);
       if (st === "connected" || st === "completed") {
         this.inspectWebRtcPath();
-      } else if (st === "failed" || st === "disconnected" || st === "closed") {
-        if (this.p2pActive) {
-          this.p2pActive = false;
-          this.activateRelayFallback();
-        }
+      } else if (st === "failed") {
+        this.p2pActive = false;
+        this.activateRelayFallback(true, "ice_failed");
+      } else if ((st === "disconnected" || st === "closed") && this.p2pActive) {
+        this.p2pActive = false;
+        this.activateRelayFallback(true, "ice_disconnected");
       }
     };
 
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
 
-    // Wait briefly (up to 350ms) to bundle initial local/STUN candidates inside the SDP Offer for faster ICE
+    // Wait briefly (up to 150ms) to bundle initial local candidates; remaining candidates trickle live.
     await new Promise((resolve) => {
       if (pc.iceGatheringState === "complete") return resolve();
-      const timer = setTimeout(resolve, 350);
+      const timer = setTimeout(resolve, 150);
       pc.addEventListener(
         "icegatheringstatechange",
         () => {
@@ -486,18 +503,24 @@ export class OpenUUHybridClient {
     });
 
     if (this.closed) return;
+    console.info("[OpenUU WebRTC] sending SDP Offer to Host...");
     this.sendIrohSignal(SIGNAL_OFFER, pc.localDescription.sdp);
 
-    // Scheme B P2P priority window: if WebRTC P2P hasn't opened within 2.2s, activate iroh-relay
-    // fallback seamlessly (WebRTC still upgrades automatically if ICE completes right after!).
+    // Scheme B P2P priority window: if WebRTC P2P hasn't opened within 2.5s, show relay mode and let
+    // media flow over iroh-relay WITHOUT tearing down the Host's str0m bridge — so if ICE completes
+    // a moment later, it still upgrades seamlessly to zero-relay P2P!
     this.fallbackTimer = setTimeout(() => {
       if (!this.closed && !this.p2pActive) {
-        this.activateRelayFallback();
+        const reason = this.webrtcDiag.answerReceived ? "ice_timeout" : "host_no_answer";
+        console.info(
+          `[OpenUU WebRTC] soft relay fallback (${reason}); answerReceived=${this.webrtcDiag.answerReceived}, iceState=${this.webrtcDiag.iceState}, hostCandidates=${this.webrtcDiag.answerCandidates.length}`
+        );
+        this.activateRelayFallback(false, reason);
       }
-    }, 2200);
+    }, 2500);
   }
 
-  activateRelayFallback() {
+  activateRelayFallback(hardTeardown = false, reason = "") {
     if (this.closed) return;
     if (this.fallbackTimer) {
       clearTimeout(this.fallbackTimer);
@@ -505,7 +528,14 @@ export class OpenUUHybridClient {
     }
     this.p2pActive = false;
     this.linkMode = "relay";
-    this.sendIrohSignal(SIGNAL_FALLBACK_RELAY, "");
+    if (reason) {
+      this.webrtcDiag.reason = reason;
+    }
+    // Only instruct Host to destroy its WebRTC bridge on genuine failure/close; on soft timeout
+    // keep the bridge alive so delayed LAN/WAN ICE completion can still auto-upgrade to P2P.
+    if (hardTeardown) {
+      this.sendIrohSignal(SIGNAL_FALLBACK_RELAY, "");
+    }
     this.emitTelemetry();
     this.callbacks.onRelayFallback?.();
   }
@@ -544,6 +574,8 @@ export class OpenUUHybridClient {
       mode: this.linkMode,
       p2pActive: this.p2pActive,
       rttMs: this.rttMs,
+      diagReason: this.webrtcDiag?.reason || "",
+      answerCandidates: this.webrtcDiag?.answerCandidates || [],
     });
   }
 
@@ -565,6 +597,14 @@ export class OpenUUHybridClient {
   async handleWebRtcSignal(evt) {
     if (this.closed || !this.pc) return;
     if (evt.kind === SIGNAL_ANSWER && evt.sdp_or_candidate) {
+      this.webrtcDiag.answerReceived = true;
+      this.webrtcDiag.answerCandidates = evt.sdp_or_candidate
+        .split(/\r?\n/)
+        .filter((l) => l.startsWith("a=candidate:"));
+      console.info(
+        "[OpenUU WebRTC] received SDP Answer from Host; candidates:",
+        this.webrtcDiag.answerCandidates
+      );
       try {
         await this.pc.setRemoteDescription({ type: "answer", sdp: evt.sdp_or_candidate });
         this.remoteDescApplied = true;
@@ -574,7 +614,7 @@ export class OpenUUHybridClient {
         this.pendingRemoteCandidates = [];
       } catch (e) {
         console.warn("[OpenUU WebRTC] setRemoteDescription failed:", e);
-        this.activateRelayFallback();
+        this.activateRelayFallback(true, "sdp_error");
       }
     } else if (evt.kind === SIGNAL_ICE_CANDIDATE && evt.sdp_or_candidate) {
       const init = {

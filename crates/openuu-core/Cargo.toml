@@ -13,6 +13,7 @@ base64 = "0.22"
 bytes = "1"
 dirs = "5"
 hex = "0.4"
+if-addrs = "0.13"
 iroh = "1"
 libadb = { version = "0.9", default-features = false, features = ["tokio", "keys", "tls", "pairing"] }
 mdns-sd = "0.11"

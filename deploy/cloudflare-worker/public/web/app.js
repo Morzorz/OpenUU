@@ -6,19 +6,19 @@
 // - Always-on-top Document Picture-in-Picture (Chrome/Edge 116+)
 // - Native CJK IME input, cross-OS shortcut translation, clipboard sync, drag-drop file transfer
 
-import { detectLang, setLang, t } from "./i18n.js?v=0.8.0-exp2";
-import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp2";
+import { detectLang, setLang, t } from "./i18n.js?v=0.8.0-exp3";
+import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp3";
 import {
   probeHevcWebCodecsSupport,
   WindowVideoDecoder,
   RemoteAudioPlayer,
-} from "./media.js?v=0.8.0-exp2";
+} from "./media.js?v=0.8.0-exp3";
 import {
   OpenUUHybridClient,
   DEFAULT_COORD_URL,
   DEFAULT_RELAY_URL,
   DEFAULT_RELAY_AUTH_TOKEN,
-} from "./transport.js?v=0.8.0-exp2";
+} from "./transport.js?v=0.8.0-exp3";
 
 const FULL_DESKTOP_BUNDLE_ID = "__openuu_full_desktop__";
 const FULL_DESKTOP_WINDOW_ID = 0x7fffff00;
@@ -350,7 +350,12 @@ function formatLinkLabel(tel) {
   let base = t("modeRacing", state.lang);
   if (tel.mode === "p2p_lan") base = t("modeP2pLan", state.lang);
   else if (tel.mode === "p2p_wan") base = t("modeP2pWan", state.lang);
-  else if (tel.mode === "relay") base = t("modeRelay", state.lang);
+  else if (tel.mode === "relay") {
+    base =
+      tel.diagReason === "host_no_answer"
+        ? t("modeRelayOldHost", state.lang)
+        : t("modeRelay", state.lang);
+  }
   return tel.rttMs > 0 ? `${base} · ${tel.rttMs}ms` : base;
 }
 
@@ -359,6 +364,13 @@ function renderTelemetryBadge() {
   const label = formatLinkLabel(tel);
   el.linkModePill.className = `link-pill ${tel.p2pActive ? "p2p" : tel.mode === "relay" ? "relay" : ""}`;
   el.linkModeText.textContent = label;
+  if (tel.mode === "relay" && tel.diagReason === "host_no_answer") {
+    el.linkModePill.title = t("modeRelayHintOldHost", state.lang);
+  } else if (tel.mode === "relay" && (tel.diagReason === "ice_timeout" || tel.diagReason === "ice_failed")) {
+    el.linkModePill.title = t("modeRelayHintIce", state.lang);
+  } else {
+    el.linkModePill.title = "";
+  }
 
   // Broadcast live link status to all open independent pop-out windows
   for (const [, p] of state.popups.entries()) {

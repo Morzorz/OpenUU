@@ -277,19 +277,60 @@ pub fn is_lan_or_private_ip(ip: IpAddr) -> bool {
 }
 
 /// Returns local non-loopback private IPv4 addresses on this machine (used to check whether a
-/// remote ticket's RFC1918 LAN IP sits on the exact same `/24` subnet when mDNS is AP-isolated).
+/// remote ticket's RFC1918 LAN IP sits on the exact same `/24` subnet when mDNS is AP-isolated,
+/// and to bind Host LAN UDP sockets for direct WebRTC P2P).
+///
+/// Combines a fast routing-table probe (to put the default-route LAN IP first) with direct OS
+/// interface enumeration via `if-addrs` so TUN VPNs / Clash / Surge fake-IP routes never hide
+/// the real physical LAN interface.
 pub fn local_private_ipv4s() -> Vec<Ipv4Addr> {
     let mut out = Vec::new();
-    // Fast UDP routing-table probe to common private/public targets (transmits zero packets on wire)
+    // 1. Fast UDP routing-table probe so the active default LAN IP stays prioritized first
     for target in ["192.168.1.1:80", "10.0.0.1:80", "172.16.0.1:80", "223.5.5.5:53"] {
         if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
             if sock.connect(target).is_ok() {
                 if let Ok(SocketAddr::V4(local)) = sock.local_addr() {
                     let ip = *local.ip();
-                    if ip.is_private() && !out.contains(&ip) {
+                    if ip.is_private() && !is_unusable_direct_ip(IpAddr::V4(ip)) && !out.contains(&ip) {
                         out.push(ip);
                     }
                 }
+            }
+        }
+    }
+    // 2. Direct OS interface enumeration (resilient to TUN proxy default routes like 198.18.x.x)
+    if let Ok(ifaces) = if_addrs::get_if_addrs() {
+        let mut secondary = Vec::new();
+        for iface in ifaces {
+            if iface.is_loopback() {
+                continue;
+            }
+            if let IpAddr::V4(ip) = iface.ip() {
+                if !ip.is_private() || is_unusable_direct_ip(IpAddr::V4(ip)) || out.contains(&ip) {
+                    continue;
+                }
+                let name = iface.name.to_ascii_lowercase();
+                let is_virtual = name.starts_with("utun")
+                    || name.starts_with("tun")
+                    || name.starts_with("tap")
+                    || name.starts_with("docker")
+                    || name.starts_with("veth")
+                    || name.starts_with("bridge")
+                    || name.starts_with("awdl")
+                    || name.starts_with("llw")
+                    || name.starts_with("vmnet");
+                if is_virtual {
+                    if !secondary.contains(&ip) {
+                        secondary.push(ip);
+                    }
+                } else {
+                    out.push(ip);
+                }
+            }
+        }
+        for ip in secondary {
+            if !out.contains(&ip) {
+                out.push(ip);
             }
         }
     }
