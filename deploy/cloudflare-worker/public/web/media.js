@@ -78,7 +78,23 @@ function buildAvcConfig(sps, pps) {
 }
 
 /**
- * Builds an ISO/IEC 14496-15 `hvcC` decoder configuration record from HEVC VPS, SPS, PPS NALUs.
+ * Removes H.264/HEVC emulation prevention bytes (`00 00 03` -> `00 00`) from an Annex-B NALU payload.
+ */
+function stripEmulationPrevention(bytes, maxOut = 32) {
+  const out = [];
+  for (let i = 0; i < bytes.length && out.length < maxOut; i++) {
+    if (i >= 2 && bytes[i] === 0x03 && bytes[i - 1] === 0x00 && bytes[i - 2] === 0x00) {
+      continue;
+    }
+    out.push(bytes[i]);
+  }
+  return new Uint8Array(out);
+}
+
+/**
+ * Builds an ISO/IEC 14496-15 `hvcC` decoder configuration record from HEVC VPS, SPS, PPS NALUs,
+ * extracting the real 12-byte `profile_tier_level` from the HEVC SPS RBSP so high-resolution
+ * Retina / 4K Full Desktop streams (Level 5.0 / 5.1+) never fail WebCodecs configuration.
  */
 function buildHevcConfig(vps, sps, pps) {
   const arrays = [
@@ -90,10 +106,34 @@ function buildHevcConfig(vps, sps, pps) {
   for (const a of arrays) total += 5 + a.data.length;
   const desc = new Uint8Array(total);
   desc[0] = 1; // configurationVersion
-  desc[1] = 0x01; // general_profile_idc = 1 (Main)
-  desc[2] = 0x60; // general_profile_compatibility_flags
-  desc[6] = 0x90; // general_constraint_indicator_flags
-  desc[12] = 120; // general_level_idc (4.0)
+
+  // Default Main Profile Level 5.1 (covers up to 4K60) if SPS is shorter than expected
+  let profileSpace = 0;
+  let tierFlag = 0;
+  let profileIdc = 1;
+  let compatFlags = new Uint8Array([0x60, 0x00, 0x00, 0x00]);
+  let constraintFlags = new Uint8Array([0x90, 0x00, 0x00, 0x00, 0x00, 0x00]);
+  let levelIdc = 153;
+
+  // ITU-T H.265 §7.3.2.2.1: after 2-byte NALU header + 1-byte (vps_id/max_sub_layers/temporal_id_nesting),
+  // bytes [1..13] of the RBSP are the byte-aligned 12-byte general profile_tier_level structure.
+  if (sps && sps.length > 14) {
+    const rbsp = stripEmulationPrevention(sps.subarray(2), 20);
+    if (rbsp.length >= 13) {
+      const p0 = rbsp[1];
+      profileSpace = (p0 >> 6) & 0x03;
+      tierFlag = (p0 >> 5) & 0x01;
+      profileIdc = p0 & 0x1f;
+      compatFlags = rbsp.subarray(2, 6);
+      constraintFlags = rbsp.subarray(6, 12);
+      levelIdc = rbsp[12] || 153;
+    }
+  }
+
+  desc[1] = ((profileSpace & 0x03) << 6) | ((tierFlag & 0x01) << 5) | (profileIdc & 0x1f);
+  desc.set(compatFlags, 2);
+  desc.set(constraintFlags, 6);
+  desc[12] = levelIdc;
   desc[13] = 0xf0;
   desc[15] = 0xfc;
   desc[16] = 0xfd; // chromaFormat = 4:2:0
@@ -112,7 +152,24 @@ function buildHevcConfig(vps, sps, pps) {
     desc.set(a.data, o);
     o += a.data.length;
   }
-  return { codec: "hvc1.1.6.L120.90", description: desc };
+
+  // RFC 6381 HEVC codec string: hvc1.<profile>.<reversed-compat-hex>.<L|H><level>.<constraint-hex>
+  const compatVal =
+    ((compatFlags[0] << 24) | (compatFlags[1] << 16) | (compatFlags[2] << 8) | compatFlags[3]) >>> 0;
+  let revCompat = 0;
+  for (let i = 0; i < 32; i++) {
+    revCompat = (revCompat << 1) | ((compatVal >>> i) & 1);
+  }
+  const compatHex = (revCompat >>> 0).toString(16).toUpperCase();
+  const tierChar = tierFlag ? "H" : "L";
+  let lastNonZero = 5;
+  while (lastNonZero > 0 && constraintFlags[lastNonZero] === 0) lastNonZero--;
+  const constraintParts = [];
+  for (let i = 0; i <= lastNonZero; i++) {
+    constraintParts.push(constraintFlags[i].toString(16).toUpperCase());
+  }
+  const codec = `hvc1.${profileIdc}.${compatHex}.${tierChar}${levelIdc}.${constraintParts.join(".")}`;
+  return { codec, description: desc };
 }
 
 /**
@@ -157,10 +214,12 @@ export async function probeHevcWebCodecsSupport() {
  * Per-window WebCodecs VideoDecoder pipeline.
  */
 export class WindowVideoDecoder {
-  constructor(windowId, onFrame, onNeedKeyframe) {
+  constructor(windowId, onFrame, onNeedKeyframe, onHevcUnsupported = null) {
     this.windowId = windowId;
     this.onFrame = onFrame;
     this.onNeedKeyframe = onNeedKeyframe;
+    this.onHevcUnsupported = onHevcUnsupported;
+    this.hevcFailCount = 0;
     this.decoder = null;
     this.configuredCodec = 0;
     this.lastVps = null;
@@ -209,6 +268,12 @@ export class WindowVideoDecoder {
       },
       error: (err) => {
         console.warn(`[OpenUU WebCodecs] window ${this.windowId} decode error:`, err);
+        if (this.configuredCodec === 2) {
+          this.hevcFailCount += 1;
+          if (this.hevcFailCount >= 2 && this.onHevcUnsupported) {
+            this.onHevcUnsupported(this.windowId);
+          }
+        }
         this.resetAndRequestKeyframe();
       },
     });
@@ -331,6 +396,12 @@ export class WindowVideoDecoder {
         this.waitingForKey = true;
       } catch (e) {
         console.warn(`[OpenUU WebCodecs] configure failed for window ${this.windowId}:`, e);
+        if (isHevc) {
+          this.hevcFailCount += 1;
+          if (this.hevcFailCount >= 2 && this.onHevcUnsupported) {
+            this.onHevcUnsupported(this.windowId);
+          }
+        }
         this.resetAndRequestKeyframe();
         return;
       }

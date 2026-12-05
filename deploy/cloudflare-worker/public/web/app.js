@@ -6,19 +6,19 @@
 // - Always-on-top Document Picture-in-Picture (Chrome/Edge 116+)
 // - Native CJK IME input, cross-OS shortcut translation, clipboard sync, drag-drop file transfer
 
-import { detectLang, setLang, t } from "./i18n.js?v=0.8.0-exp.4";
-import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp.4";
+import { detectLang, setLang, t } from "./i18n.js?v=0.8.0-exp.3-r2";
+import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp.3-r2";
 import {
   probeHevcWebCodecsSupport,
   WindowVideoDecoder,
   RemoteAudioPlayer,
-} from "./media.js?v=0.8.0-exp.4";
+} from "./media.js?v=0.8.0-exp.3-r2";
 import {
   OpenUUHybridClient,
   DEFAULT_COORD_URL,
   DEFAULT_RELAY_URL,
   DEFAULT_RELAY_AUTH_TOKEN,
-} from "./transport.js?v=0.8.0-exp.4";
+} from "./transport.js?v=0.8.0-exp.3-r2";
 
 // Tag the master workbench window so child pop-outs spawned by other pop-outs can resolve it directly.
 window.__openuuMaster = true;
@@ -61,6 +61,9 @@ const state = {
   isDragging: false,
   dragButton: 0,
   isComposing: false,
+  lastPaintByWindow: new Map(), // window_id -> performance.now()
+  stageWatchTimer: null,
+  lastStageRecoverAt: 0,
 };
 
 // DOM references
@@ -434,11 +437,46 @@ function getOrCreateDecoder(windowId) {
       (wid, frame, meta) => handleDecodedVideoFrame(wid, frame, meta),
       (wid) => {
         state.client?.sendControl({ type: "request_keyframe", window_id: wid });
+      },
+      () => {
+        // Runtime HEVC decode failure (e.g. high-level Retina desktop unsupported by GPU) -> lock Host to H.264
+        if (state.hevcSupported) {
+          state.hevcSupported = false;
+          renderBrowserCapabilities();
+          sendStreamQuality(Number(el.selQuality.value) || 0);
+        }
       }
     );
     state.decoders.set(windowId, dec);
   }
   return dec;
+}
+
+function triggerWindowKeyframeRecovery(windowId, minIntervalMs = 1300) {
+  if (!windowId || !state.client) return;
+  const now = performance.now();
+  if (now - state.lastStageRecoverAt < minIntervalMs) return;
+  state.lastStageRecoverAt = now;
+  const dec = state.decoders.get(windowId);
+  if (dec && dec.stalledChunksSinceOutput >= 4) {
+    dec.resetAndRequestKeyframe();
+  } else {
+    state.client.sendControl({ type: "request_keyframe", window_id: windowId });
+  }
+}
+
+function armInteractionFrameWatchdog(windowId) {
+  if (!windowId || !state.client) return;
+  const paintBefore = state.lastPaintByWindow.get(windowId) || 0;
+  if (state.stageWatchTimer) clearTimeout(state.stageWatchTimer);
+  state.stageWatchTimer = setTimeout(() => {
+    state.stageWatchTimer = null;
+    if (!state.client || document.visibilityState !== "visible") return;
+    const latest = state.lastPaintByWindow.get(windowId) || 0;
+    if (latest === paintBefore) {
+      triggerWindowKeyframeRecovery(windowId, 1300);
+    }
+  }, 550);
 }
 
 // In OpenUU WindowTopologyUpdate:
@@ -656,6 +694,7 @@ function handleDecodedVideoFrame(windowId, frame, meta) {
         canvas.height = frame.displayHeight;
       }
       ctx.drawImage(frame, 0, 0);
+      state.lastPaintByWindow.set(windowId, performance.now());
       if (windowId === parentId) {
         state.lastHud = meta;
         renderHud();
@@ -781,6 +820,7 @@ function handleDecodedVideoFrame(windowId, frame, meta) {
         fitStageCanvas();
       }
       stageCtx.drawImage(frame, 0, 0);
+      state.lastPaintByWindow.set(windowId, performance.now());
       state.lastHud = meta;
       renderHud();
     }
@@ -1894,6 +1934,7 @@ function bindStagePointerInput(canvasEl, getWinId, getSize, focusTarget = el.sta
       click_count: e.detail || 1,
       modifiers: buildModifierMask(e, state.remoteOs),
     });
+    armInteractionFrameWatchdog(wid);
   });
 
   canvasEl.addEventListener("pointermove", (e) => {
@@ -1953,6 +1994,7 @@ function bindStagePointerInput(canvasEl, getWinId, getSize, focusTarget = el.sta
         is_continuous: e.deltaMode === 0,
         modifiers: buildModifierMask(e, state.remoteOs),
       });
+      armInteractionFrameWatchdog(wid);
     },
     { passive: false }
   );
@@ -2016,6 +2058,7 @@ window.addEventListener("keydown", (e) => {
     is_repeat: e.repeat,
     modifiers: buildModifierMask(e, state.remoteOs),
   });
+  armInteractionFrameWatchdog(state.activeWindowId);
 });
 
 window.addEventListener("keyup", (e) => {
@@ -2071,6 +2114,14 @@ el.viewportWrap.addEventListener("drop", async (e) => {
 });
 
 window.addEventListener("resize", () => fitStageCanvas());
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && state.client && state.activeWindowId && !isWindowDetached(state.activeWindowId)) {
+    const last = state.lastPaintByWindow.get(state.activeWindowId) || 0;
+    if (performance.now() - last > 800) {
+      triggerWindowKeyframeRecovery(state.activeWindowId, 800);
+    }
+  }
+});
 
 // ============================================================================
 // Connect / Disconnect Lifecycle
@@ -2214,6 +2265,11 @@ function teardownSessionUI() {
   state.seenInTopology.clear();
   state.bundleToWindowIds.clear();
   state.openMainWindows.clear();
+  if (state.stageWatchTimer) {
+    clearTimeout(state.stageWatchTimer);
+    state.stageWatchTimer = null;
+  }
+  state.lastPaintByWindow.clear();
   state.pendingSelect = null;
   state.activeWindowId = 0;
   for (const entry of state.stageSubCanvases.values()) entry.canvas.remove();

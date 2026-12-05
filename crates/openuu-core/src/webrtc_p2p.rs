@@ -12,7 +12,7 @@
 //! 5. If ICE fails (e.g. double Symmetric NAT4) or disconnects, [`PeerSession`] seamlessly falls
 //!    back to the existing `iroh` QUIC streams without needing Coturn/TURN.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -50,8 +50,11 @@ pub const DC_CHUNK_HEADER_LEN: usize = 9;
 /// Safe cross-browser SCTP chunk payload size (well below Safari/Firefox/Chrome 16-64 KiB limits).
 pub const DC_MAX_CHUNK_PAYLOAD: usize = 15_000;
 /// Backpressure threshold on `"openuu-media"` before shedding non-keyframe video frames.
-const MEDIA_BACKPRESSURE_DROP_BYTES: usize = 256 * 1024;
+/// Sized at 1 MiB so high-resolution 2K/Retina Full Desktop keyframes don't trip false shedding on LAN.
+const MEDIA_BACKPRESSURE_DROP_BYTES: usize = 1024 * 1024;
 const SCTP_MAX_BUFFERED_BYTES: usize = 4 * 1024 * 1024;
+/// Minimum interval between automatic internal `RequestKeyframe` recoveries per window.
+const KEYFRAME_RECOVERY_INTERVAL: Duration = Duration::from_millis(350);
 
 const WEBRTC_STUN_SERVERS: &[&str] = &[
     "stun.miwifi.com:3478",
@@ -73,12 +76,37 @@ enum BridgeCommand {
 #[derive(Clone)]
 pub struct WebRtcBridgeHandle {
     cmd_tx: mpsc::Sender<BridgeCommand>,
+    host_ctrl_out_tx: mpsc::Sender<pb::ControlEnvelope>,
     media_ready: Arc<AtomicBool>,
     ctrl_ready: Arc<AtomicBool>,
     alive: Arc<AtomicBool>,
     rtt_ms: Arc<AtomicU32>,
     remote_peer_addr: Arc<Mutex<Option<SocketAddr>>>,
-    dropped_pframe_windows: Arc<Mutex<HashSet<u32>>>,
+    dropped_pframe_windows: Arc<Mutex<HashMap<u32, Instant>>>,
+    last_kf_request: Arc<Mutex<HashMap<u32, Instant>>>,
+}
+
+fn trigger_host_keyframe_recovery(
+    host_ctrl_out_tx: &mpsc::Sender<pb::ControlEnvelope>,
+    last_kf_request: &Mutex<HashMap<u32, Instant>>,
+    win_id: u32,
+) {
+    let now = Instant::now();
+    if let Ok(mut map) = last_kf_request.lock() {
+        if let Some(prev) = map.get(&win_id) {
+            if now.duration_since(*prev) < KEYFRAME_RECOVERY_INTERVAL {
+                return;
+            }
+        }
+        map.insert(win_id, now);
+    }
+    let env = pb::ControlEnvelope {
+        seq: 0,
+        payload: Some(pb::control_envelope::Payload::RequestKeyframe(
+            pb::RequestKeyframe { window_id: win_id },
+        )),
+    };
+    let _ = host_ctrl_out_tx.try_send(env);
 }
 
 impl WebRtcBridgeHandle {
@@ -126,11 +154,18 @@ impl WebRtcBridgeHandle {
                 encoded_frame[6],
             ]);
             if is_idr {
-                if let Ok(mut set) = self.dropped_pframe_windows.lock() {
-                    set.remove(&win_id);
+                if let Ok(mut map) = self.dropped_pframe_windows.lock() {
+                    map.remove(&win_id);
                 }
-            } else if let Ok(set) = self.dropped_pframe_windows.lock() {
-                if set.contains(&win_id) {
+            } else if let Ok(map) = self.dropped_pframe_windows.lock() {
+                if map.contains_key(&win_id) {
+                    drop(map);
+                    // Keep nudging Host encoder for an IDR recovery frame so the window never freezes!
+                    trigger_host_keyframe_recovery(
+                        &self.host_ctrl_out_tx,
+                        &self.last_kf_request,
+                        win_id,
+                    );
                     return true; // Intentionally shed P-frame until next IDR
                 }
             }
@@ -141,9 +176,14 @@ impl WebRtcBridgeHandle {
                 Ok(()) => true,
                 Err(_) => {
                     if !is_idr {
-                        if let Ok(mut set) = self.dropped_pframe_windows.lock() {
-                            set.insert(win_id);
+                        if let Ok(mut map) = self.dropped_pframe_windows.lock() {
+                            map.insert(win_id, Instant::now());
                         }
+                        trigger_host_keyframe_recovery(
+                            &self.host_ctrl_out_tx,
+                            &self.last_kf_request,
+                            win_id,
+                        );
                     }
                     true
                 }
@@ -521,16 +561,19 @@ pub async fn accept_browser_webrtc_offer(
     let alive = Arc::new(AtomicBool::new(true));
     let rtt_ms = Arc::new(AtomicU32::new(0));
     let remote_peer_addr = Arc::new(Mutex::new(None));
-    let dropped_pframe_windows = Arc::new(Mutex::new(HashSet::new()));
+    let dropped_pframe_windows = Arc::new(Mutex::new(HashMap::new()));
+    let last_kf_request = Arc::new(Mutex::new(HashMap::new()));
 
     let handle = WebRtcBridgeHandle {
         cmd_tx,
+        host_ctrl_out_tx: host_ctrl_out_tx.clone(),
         media_ready: Arc::clone(&media_ready),
         ctrl_ready: Arc::clone(&ctrl_ready),
         alive: Arc::clone(&alive),
         rtt_ms: Arc::clone(&rtt_ms),
         remote_peer_addr: Arc::clone(&remote_peer_addr),
         dropped_pframe_windows: Arc::clone(&dropped_pframe_windows),
+        last_kf_request: Arc::clone(&last_kf_request),
     };
 
     tokio::spawn(run_host_webrtc_loop(
@@ -545,6 +588,7 @@ pub async fn accept_browser_webrtc_offer(
         rtt_ms,
         remote_peer_addr,
         dropped_pframe_windows,
+        last_kf_request,
     ));
 
     Ok((handle, answer_sdp))
@@ -568,7 +612,8 @@ async fn run_host_webrtc_loop(
     alive: Arc<AtomicBool>,
     rtt_ms: Arc<AtomicU32>,
     remote_peer_addr: Arc<Mutex<Option<SocketAddr>>>,
-    dropped_pframe_windows: Arc<Mutex<HashSet<u32>>>,
+    dropped_pframe_windows: Arc<Mutex<HashMap<u32, Instant>>>,
+    last_kf_request: Arc<Mutex<HashMap<u32, Instant>>>,
 ) {
     let (udp_rx_tx, mut udp_rx) = mpsc::channel::<IncomingUdpPacket>(256);
     let mut reader_tasks = Vec::with_capacity(sockets.len());
@@ -825,15 +870,23 @@ async fn run_host_webrtc_loop(
                                     let win_id = u32::from_be_bytes([
                                         payload[3], payload[4], payload[5], payload[6],
                                     ]);
-                                    if !is_idr && buffered > MEDIA_BACKPRESSURE_DROP_BYTES {
-                                        if let Ok(mut set) = dropped_pframe_windows.lock() {
-                                            set.insert(win_id);
+                                    if !is_idr
+                                        && (buffered > MEDIA_BACKPRESSURE_DROP_BYTES
+                                            || buffered.saturating_add(payload.len()) > SCTP_MAX_BUFFERED_BYTES)
+                                    {
+                                        if let Ok(mut map) = dropped_pframe_windows.lock() {
+                                            map.insert(win_id, Instant::now());
                                         }
+                                        trigger_host_keyframe_recovery(
+                                            &host_ctrl_out_tx,
+                                            &last_kf_request,
+                                            win_id,
+                                        );
                                         continue;
                                     }
                                     if is_idr {
-                                        if let Ok(mut set) = dropped_pframe_windows.lock() {
-                                            set.remove(&win_id);
+                                        if let Ok(mut map) = dropped_pframe_windows.lock() {
+                                            map.remove(&win_id);
                                         }
                                     }
                                 } else if kind == DC_KIND_AUDIO {
@@ -852,9 +905,14 @@ async fn run_host_webrtc_loop(
                                                 let win_id = u32::from_be_bytes([
                                                     payload[3], payload[4], payload[5], payload[6],
                                                 ]);
-                                                if let Ok(mut set) = dropped_pframe_windows.lock() {
-                                                    set.insert(win_id);
+                                                if let Ok(mut map) = dropped_pframe_windows.lock() {
+                                                    map.insert(win_id, Instant::now());
                                                 }
+                                                trigger_host_keyframe_recovery(
+                                                    &host_ctrl_out_tx,
+                                                    &last_kf_request,
+                                                    win_id,
+                                                );
                                             }
                                             break;
                                         }
@@ -1086,5 +1144,59 @@ mod tests {
         assert_eq!(tel.mode, LinkMode::Lan);
 
         host_bridge.shutdown();
+    }
+
+    #[tokio::test]
+    async fn pframe_shed_triggers_host_keyframe_recovery_and_clears_on_idr() {
+        let (cmd_tx, _cmd_rx) = mpsc::channel::<BridgeCommand>(1);
+        let (host_ctrl_tx, mut host_ctrl_rx) = mpsc::channel::<pb::ControlEnvelope>(8);
+        let dropped = Arc::new(Mutex::new(HashMap::new()));
+        let last_kf = Arc::new(Mutex::new(HashMap::new()));
+
+        let handle = WebRtcBridgeHandle {
+            cmd_tx,
+            host_ctrl_out_tx: host_ctrl_tx,
+            media_ready: Arc::new(AtomicBool::new(true)),
+            ctrl_ready: Arc::new(AtomicBool::new(true)),
+            alive: Arc::new(AtomicBool::new(true)),
+            rtt_ms: Arc::new(AtomicU32::new(1)),
+            remote_peer_addr: Arc::new(Mutex::new(None)),
+            dropped_pframe_windows: Arc::clone(&dropped),
+            last_kf_request: Arc::clone(&last_kf),
+        };
+
+        let make_frame = |is_idr: bool, win_id: u32| -> Bytes {
+            VideoFrame {
+                codec: VideoCodec::H264,
+                flags: if is_idr { VIDEO_FLAG_KEYFRAME } else { 0 },
+                window_id: win_id,
+                timestamp_us: 1000,
+                width: 1920,
+                height: 1080,
+                payload: Bytes::from_static(&[0, 0, 0, 1, 0x65, 0x88]),
+            }
+            .encode_frame()
+        };
+
+        const FULL_DESKTOP_ID: u32 = 0x7FFF_FF00;
+        // Fill cmd_tx (capacity 1) with an initial P-frame
+        assert!(handle.try_send_media(DC_KIND_VIDEO, make_frame(false, FULL_DESKTOP_ID)));
+        // Second P-frame hits queue full -> sheds and MUST emit RequestKeyframe(FULL_DESKTOP_ID) to Host
+        assert!(handle.try_send_media(DC_KIND_VIDEO, make_frame(false, FULL_DESKTOP_ID)));
+        assert!(dropped.lock().unwrap().contains_key(&FULL_DESKTOP_ID));
+
+        let env = host_ctrl_rx
+            .try_recv()
+            .expect("P-frame shedding must immediately notify Host with RequestKeyframe");
+        match env.payload {
+            Some(pb::control_envelope::Payload::RequestKeyframe(rk)) => {
+                assert_eq!(rk.window_id, FULL_DESKTOP_ID);
+            }
+            other => panic!("expected RequestKeyframe, got {other:?}"),
+        }
+
+        // Subsequent IDR clears the shed state for that window
+        assert!(handle.try_send_media(DC_KIND_VIDEO, make_frame(true, FULL_DESKTOP_ID)));
+        assert!(!dropped.lock().unwrap().contains_key(&FULL_DESKTOP_ID));
     }
 }

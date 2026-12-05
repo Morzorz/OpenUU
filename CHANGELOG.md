@@ -4,6 +4,36 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.8.0-exp.3] - 2026-12-05 (Experimental / 实验分支 `exp/web-client`)
+
+### English
+
+#### ⚡ Fix Full Desktop & Pop-Out Video Freeze on WebRTC P2P + Child Pop-Out & Tab Icon Polish
+- **Host WebRTC P2P backpressure keyframe recovery (`crates/openuu-core/src/webrtc_p2p.rs`)**:
+  - Fixed the root cause of Full Remote Desktop and independent pop-out windows freezing while clicks continued working: when high-resolution 2K/Retina frames briefly exceeded the 256 KiB DataChannel buffer threshold, `webrtc_p2p.rs` entered P-frame shedding (`dropped_pframe_windows`) without requesting a recovery IDR keyframe from the Host encoder (whose automatic keyframe interval is 60 seconds).
+  - Raised the WebRTC media backpressure threshold to `1 MiB` (preventing false shedding on normal 2K/Retina keyframes) and added automatic per-window `RequestKeyframe` recovery injection into `host_ctrl_out_tx` (throttled every 350ms) whenever P-frame shedding triggers, backed by a new regression test (`pframe_shed_triggers_host_keyframe_recovery_and_clears_on_idr`).
+- **Web Client WebCodecs HEVC Retina Support & Self-Healing Rendering (`deploy/cloudflare-worker/public/web/`)**:
+  - Updated `buildHevcConfig` (`media.js`) to extract the true 12-byte `profile_tier_level` from the HEVC SPS RBSP instead of hardcoding Level 4.0 (`L120`), fixing high-resolution Retina / 4K HEVC decoding, and added automatic H.264 fallback (`hevc_unsupported`) if runtime HEVC decode fails.
+  - Added periodic keyframe retry (650ms) & output-stall decoder auto-reset (1.5s) in `media.js`, upgraded independent pop-out windows (`popup.html`) to paint cloned `VideoFrame`s inside their own visible `requestAnimationFrame` VSync commit cycle, and added click/focus stale-frame watchdogs across both main workbench (Full Desktop & app tabs) and pop-out windows.
+  - Added automatic child pop-out spawning when opening secondary windows from an already detached window, 1:1 exact remote window sizing (`computeMatchedWindowSize` + `fitPopupToRemoteSize`), and 16×16 app logos on workbench tabs.
+- **Single Active Beta Retention Policy (`AGENTS.md`)**:
+  - Published `v0.8.0-exp.3` and retired previous Beta Pre-releases (`v0.8.0-exp.1`, `v0.8.0-exp.2`) so GitHub Releases keeps only the current Beta alongside Stable `v0.7.21`.
+
+### 简体中文
+
+#### ⚡ 彻底修复 WebRTC P2P 下整屏桌面与独立窗口画面卡住但点击透传 + 子弹窗/尺寸匹配/Tab 图标优化
+- **修复主机端 WebRTC P2P 拥塞丢 P 帧后长达 60 秒不恢复关键帧的根因（`crates/openuu-core/src/webrtc_p2p.rs`）**：
+  - 此前 2K/Retina 整屏桌面或高动态窗口的单帧稍大就容易触碰 256 KiB DataChannel 缓冲阈值，触发 P 帧丢弃后主机端未向编码器下发 `RequestKeyframe`（而 macOS 自动关键帧间隔为 60 秒），导致控制通道点击完全正常、视频画面却长时间定格（只有改应用窗口大小强迫重建编码器才恢复）；
+  - 现将 WebRTC 媒体通道背压阈值提升至 `1 MiB` 避免高分屏误丢帧，并在触发 P 帧丢弃时立即自动向宿主控制通道注入 `RequestKeyframe`（350ms 节流重试），并新增回归测试 `pframe_shed_triggers_host_keyframe_recovery_and_clears_on_idr`。
+- **网页端 WebCodecs Retina HEVC 解析与画布渲染自愈（`deploy/cloudflare-worker/public/web/`）**：
+  - 修复 `media.js` 中 `buildHevcConfig` 硬编码 HEVC Level 4.0（`L120`）的问题，改为从 HEVC SPS RBSP 解析真实的 12 字节 `profile_tier_level` 以原生支持 2K/3K/4K 高分屏，并在运行期 HEVC 失败时自动回退 H.264；
+  - 新增解码器等待关键帧 650ms 自动重试与 1.5s 输出停滞自动复位；独立弹窗升级为弹窗自身可见 `requestAnimationFrame` + `VideoFrame.clone()` 渲染提交；主工作台（含整屏远程桌面）与独立弹窗均补齐点击/聚焦后 550ms 画面未刷新自愈看门狗；
+  - 同步包含：独立窗口内新开二级窗口继续以独立窗弹出、新开弹窗与置顶小窗 1:1 匹配被控端窗口尺寸、Tab 标签栏展示应用图标 Logo。
+- **Beta 版本清理规范（`AGENTS.md`）**：
+  - 发布最新测试版 `v0.8.0-exp.3` 后自动下架旧测试版（`v0.8.0-exp.1`、`v0.8.0-exp.2`），GitHub Releases 仅保留当前唯一 Beta 与所有正式版（`Latest` 仍为 `v0.7.21`）。
+
+---
+
 ## [v0.8.0-exp.2] - 2026-12-05 (Experimental / 实验分支 `exp/web-client`)
 
 ### English

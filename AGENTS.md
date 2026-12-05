@@ -9,6 +9,10 @@
    - **Breaking / milestone changes (`MAJOR`)**: Increment `MAJOR` normally starting at `X.0.0`, followed by odd patch revisions (`X.0.1` → `X.0.3` → ...).
    - Always sync versions via `./scripts/bump-version.sh <X.Y.Z>` (which enforces the `PATCH == 0 || PATCH % 2 == 1` rule and generates strictly monotonic build numbers `MAJOR*10000 + MINOR*100 + PATCH`).
 
+2. **Beta / Experimental Pre-release Lifecycle (Keep Only Current Beta)**:
+   - Increment the prerelease revision monotonically when publishing a new Beta build (`vX.Y.Z-exp.1` → `vX.Y.Z-exp.2` → `vX.Y.Z-exp.3`) rather than overwriting an existing tag.
+   - Immediately after the new Beta Pre-release is published and verified, **remove older Beta Pre-releases** (`gh release delete <old-beta-tag> --yes --cleanup-tag`) so GitHub Releases retains **only the single latest Beta Pre-release** alongside all Stable releases (never delete or modify Stable `Latest` releases).
+
 ## Bilingual Documentation & Release Notes (Required)
 
 1. **README files must always be maintained in both English and Simplified Chinese**:
