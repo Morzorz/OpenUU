@@ -699,6 +699,10 @@ enum L10n {
         "gesture.g13_d": Entry(zhHans: "远端打开新子窗口时自动聚焦并短暂浮现顶部窗口标签栏", zhHant: "遠端開啟新子視窗時自動聚焦並短暫浮現頂部視窗分頁列", en: "Auto-focus newly opened child windows with tab bar preview"),
 
         // Updater
+        "settings.update_channel": Entry(zhHans: "更新通道", zhHant: "更新通道", en: "Update Channel"),
+        "upd.channel.stable": Entry(zhHans: "稳定版（推荐）", zhHant: "穩定版（推薦）", en: "Stable (Recommended)"),
+        "upd.channel.beta": Entry(zhHans: "测试版（Beta，含实验性功能）", zhHant: "測試版（Beta，含實驗性功能）", en: "Beta (Experimental)"),
+        "upd.sheet.beta_badge": Entry(zhHans: "测试版 Beta", zhHant: "測試版 Beta", en: "Beta"),
         "upd.policy.launch_daily": Entry(zhHans: "打开时与每天检查", zhHant: "啟動時與每日檢查", en: "On launch & daily"),
         "upd.policy.daily": Entry(zhHans: "每天检查一次", zhHant: "每日檢查一次", en: "Daily"),
         "upd.policy.manual": Entry(zhHans: "仅手动检查", zhHant: "僅手動檢查", en: "Manual only"),

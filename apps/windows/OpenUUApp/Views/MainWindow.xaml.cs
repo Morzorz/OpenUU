@@ -141,6 +141,11 @@ public partial class MainWindow : Window
             foreach (var pol in Enum.GetValues<UpdateCheckPolicy>())
                 UpdatePolicyCombo.Items.Add(pol.GetLabel());
             UpdatePolicyCombo.SelectedIndex = (int)_state.Updater.Policy;
+
+            UpdateChannelCombo.Items.Clear();
+            foreach (var ch in Enum.GetValues<UpdateChannel>())
+                UpdateChannelCombo.Items.Add(ch.GetLabel());
+            UpdateChannelCombo.SelectedIndex = (int)_state.Updater.Channel;
         }
         finally
         {
@@ -345,6 +350,7 @@ public partial class MainWindow : Window
             CheckUpdatesNowBtn.Content = _state.Updater.IsChecking ? L10n.T("upd.btn.checking") : L10n.T("upd.btn.check_now");
             CheckUpdatesNowBtn.IsEnabled = !_state.Updater.IsChecking;
             UpdatePolicyCombo.SelectedIndex = (int)_state.Updater.Policy;
+            UpdateChannelCombo.SelectedIndex = (int)_state.Updater.Channel;
 
             // Network Page (sync only if not actively editing)
             if (!WanCoordBox.IsKeyboardFocused) WanCoordBox.Text = _state.WanCoordUrl;
@@ -1779,6 +1785,20 @@ public partial class MainWindow : Window
         if (_syncingUi || !IsInitialized) return;
         if (UpdatePolicyCombo.SelectedIndex >= 0)
             _state.Updater.Policy = (UpdateCheckPolicy)UpdatePolicyCombo.SelectedIndex;
+    }
+
+    private async void UpdateChannelCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_syncingUi || !IsInitialized) return;
+        if (UpdateChannelCombo.SelectedIndex >= 0)
+        {
+            var next = (UpdateChannel)UpdateChannelCombo.SelectedIndex;
+            if (_state.Updater.Channel != next)
+            {
+                _state.Updater.Channel = next;
+                await _state.Updater.CheckForUpdatesAsync(manual: false, suppressDialog: true);
+            }
+        }
     }
 
     private void CopyDiagLogsBtn_Click(object sender, RoutedEventArgs e) => _state.CopyDiagnosticLogs();

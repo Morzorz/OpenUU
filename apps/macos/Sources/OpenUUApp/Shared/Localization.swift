@@ -1028,6 +1028,10 @@ enum L10n {
         "device.remote_desktop_title": Entry(zhHans: "远程桌面 - %@", zhHant: "遠端桌面 - %@", en: "Remote Desktop - %@"),
 
         // App Updater
+        "settings.update_channel": Entry(zhHans: "更新通道", zhHant: "更新通道", en: "Update Channel"),
+        "upd.channel.stable": Entry(zhHans: "稳定版（推荐）", zhHant: "穩定版（推薦）", en: "Stable (Recommended)"),
+        "upd.channel.beta": Entry(zhHans: "测试版（Beta，含实验性功能）", zhHant: "測試版（Beta，含實驗性功能）", en: "Beta (Experimental)"),
+        "upd.sheet.beta_badge": Entry(zhHans: "测试版 Beta", zhHant: "測試版 Beta", en: "Beta"),
         "upd.policy.launch_daily": Entry(zhHans: "打开时与每天自动检查（推荐）", zhHant: "啟動時與每日自動檢查（推薦）", en: "On launch & daily (Recommended)"),
         "upd.policy.daily": Entry(zhHans: "每天自动检查一次", zhHant: "每日自動檢查一次", en: "Daily"),
         "upd.policy.manual": Entry(zhHans: "仅手动检查", zhHant: "僅手動檢查", en: "Manual only"),

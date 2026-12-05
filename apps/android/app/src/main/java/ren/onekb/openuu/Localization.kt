@@ -610,6 +610,10 @@ object L10n {
         "settings.no_logs" to Entry("暂无日志输出", "尚無日誌輸出", "No logs yet"),
 
         // Updater & Update Dialog
+        "settings.update_channel" to Entry("更新通道", "更新通道", "Update Channel"),
+        "upd.channel.stable" to Entry("稳定版（推荐）", "穩定版（推薦）", "Stable (Recommended)"),
+        "upd.channel.beta" to Entry("测试版（Beta，含实验性功能）", "測試版（Beta，含實驗性功能）", "Beta (Experimental)"),
+        "upd.sheet.beta_badge" to Entry("测试版 Beta", "測試版 Beta", "Beta"),
         "upd.policy.launch_daily" to Entry("打开时与每天检查", "開啟時與每天檢查", "On Launch & Daily"),
         "upd.policy.daily" to Entry("每天检查一次", "每天檢查一次", "Once Daily"),
         "upd.policy.manual" to Entry("仅手动检查", "僅手動檢查", "Manual Only"),

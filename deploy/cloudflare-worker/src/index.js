@@ -573,11 +573,64 @@ async function handleResolveBatch(request, env) {
   return jsonResponse({ items });
 }
 
+function parseSemverParts(raw) {
+  if (typeof raw !== "string") return null;
+  let clean = raw.trim().replace(/^[vV]+/, "");
+  const plusIdx = clean.indexOf("+");
+  if (plusIdx >= 0) clean = clean.slice(0, plusIdx);
+  const dashIdx = clean.indexOf("-");
+  const coreStr = dashIdx >= 0 ? clean.slice(0, dashIdx) : clean;
+  const preStr = dashIdx >= 0 ? clean.slice(dashIdx + 1) : "";
+  const nums = coreStr.split(".");
+  if (nums.length === 0) return null;
+  const maj = Number.parseInt(nums[0], 10);
+  const min = nums.length > 1 ? Number.parseInt(nums[1], 10) : 0;
+  const pat = nums.length > 2 ? Number.parseInt(nums[2], 10) : 0;
+  if (!Number.isFinite(maj) || !Number.isFinite(min) || !Number.isFinite(pat)) return null;
+  const pre = preStr ? preStr.split(".").filter(Boolean) : [];
+  return { maj, min, pat, pre };
+}
+
+function compareSemver(aRaw, bRaw) {
+  const a = parseSemverParts(aRaw);
+  const b = parseSemverParts(bRaw);
+  if (!a && !b) return 0;
+  if (!a) return -1;
+  if (!b) return 1;
+  if (a.maj !== b.maj) return a.maj - b.maj;
+  if (a.min !== b.min) return a.min - b.min;
+  if (a.pat !== b.pat) return a.pat - b.pat;
+  // SemVer 2.0.0: release without prerelease > release with prerelease
+  if (a.pre.length === 0 && b.pre.length === 0) return 0;
+  if (a.pre.length === 0) return 1;
+  if (b.pre.length === 0) return -1;
+  const len = Math.max(a.pre.length, b.pre.length);
+  for (let i = 0; i < len; i++) {
+    if (i >= a.pre.length) return -1;
+    if (i >= b.pre.length) return 1;
+    const ai = a.pre[i];
+    const bi = b.pre[i];
+    if (ai === bi) continue;
+    const aNum = /^\d+$/.test(ai);
+    const bNum = /^\d+$/.test(bi);
+    if (aNum && bNum) return Number(ai) - Number(bi);
+    if (aNum) return -1;
+    if (bNum) return 1;
+    return ai < bi ? -1 : 1;
+  }
+  return 0;
+}
+
 async function handleLatestRelease(reqUrl) {
   try {
     const forceRefresh = reqUrl?.searchParams?.get("refresh") === "1";
+    const rawChannel = (reqUrl?.searchParams?.get("channel") || "stable").trim().toLowerCase();
+    const channel = rawChannel === "beta" || rawChannel === "prerelease" ? "beta" : "stable";
     const bucket = forceRefresh ? Date.now() : Math.floor(Date.now() / 60000);
-    const ghUrl = `https://api.github.com/repos/onekb/OpenUU/releases/latest?_b=${bucket}`;
+    const ghUrl =
+      channel === "beta"
+        ? `https://api.github.com/repos/onekb/OpenUU/releases?per_page=15&_b=${bucket}`
+        : `https://api.github.com/repos/onekb/OpenUU/releases/latest?_b=${bucket}`;
     const upstream = await fetch(ghUrl, {
       headers: {
         Accept: "application/vnd.github+json",
@@ -591,7 +644,21 @@ async function handleLatestRelease(reqUrl) {
     if (!upstream.ok) {
       return jsonResponse({ error: `github_upstream_${upstream.status}` }, 502);
     }
-    const rel = await upstream.json();
+    const payload = await upstream.json();
+    let rel = null;
+    if (channel === "beta" && Array.isArray(payload)) {
+      const candidates = payload.filter((r) => r && !r.draft && typeof r.tag_name === "string" && r.tag_name.trim());
+      for (const item of candidates) {
+        if (!rel || compareSemver(item.tag_name, rel.tag_name) > 0) {
+          rel = item;
+        }
+      }
+      if (!rel) {
+        return jsonResponse({ error: "no_release_found" }, 404);
+      }
+    } else {
+      rel = payload;
+    }
     const assets = Array.isArray(rel.assets)
       ? rel.assets.map((a) => ({
           name: String(a.name || ""),
@@ -602,6 +669,7 @@ async function handleLatestRelease(reqUrl) {
       : [];
     return new Response(
       JSON.stringify({
+        channel,
         tag_name: String(rel.tag_name || ""),
         name: String(rel.name || ""),
         body: String(rel.body || ""),

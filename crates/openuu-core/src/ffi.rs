@@ -3856,6 +3856,27 @@ pub unsafe extern "C" fn openuu_check_update(
     on_result: Option<OpenUUStatusCallback>,
     user_ctx: *mut c_void,
 ) -> i32 {
+    openuu_check_update_channel(
+        rt,
+        current_version,
+        platform,
+        arch,
+        std::ptr::null(),
+        on_result,
+        user_ctx,
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_check_update_channel(
+    rt: *mut OpenUURuntime,
+    current_version: *const c_char,
+    platform: *const c_char,
+    arch: *const c_char,
+    channel: *const c_char,
+    on_result: Option<OpenUUStatusCallback>,
+    user_ctx: *mut c_void,
+) -> i32 {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if rt.is_null() {
             return -1;
@@ -3878,18 +3899,24 @@ pub unsafe extern "C" fn openuu_check_update(
         } else {
             CStr::from_ptr(arch).to_string_lossy().into_owned()
         };
+        let chan = if channel.is_null() {
+            crate::updater::UpdateChannel::Stable
+        } else {
+            crate::updater::UpdateChannel::from_str_lossy(&CStr::from_ptr(channel).to_string_lossy())
+        };
         let id = rt_ref.snapshot_identity();
         let coord_url = id.wan_config.coord_url.clone();
         let allow_insecure = id.wan_config.allow_insecure_tls;
         let ctx = SendPtr::new(user_ctx);
 
         rt_ref.tokio_rt.spawn(async move {
-            let res = crate::updater::check_latest_release(
+            let res = crate::updater::check_latest_release_for_channel(
                 &coord_url,
                 allow_insecure,
                 &cur_ver,
                 &plat,
                 &arch_str,
+                chan,
             )
             .await;
             if let Ok(json) = serde_json::to_string(&res) {

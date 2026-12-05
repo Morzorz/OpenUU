@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -7,12 +8,40 @@ use crate::error::{OpenUUError, Result};
 pub const CORE_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const GITHUB_LATEST_RELEASE_API: &str =
     "https://api.github.com/repos/onekb/OpenUU/releases/latest";
+pub const GITHUB_RELEASES_LIST_API: &str =
+    "https://api.github.com/repos/onekb/OpenUU/releases?per_page=15";
 pub const GITHUB_RELEASES_PAGE: &str = "https://github.com/onekb/OpenUU/releases/latest";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Beta,
+}
+
+impl UpdateChannel {
+    pub fn from_str_lossy(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "beta" | "prerelease" | "pre" | "exp" | "experimental" => Self::Beta,
+            _ => Self::Stable,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Beta => "beta",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateCheckResult {
     pub ok: bool,
     pub has_update: bool,
+    pub channel: String,
+    pub is_prerelease: bool,
     pub current_version: String,
     pub latest_version: String,
     pub tag_name: String,
@@ -42,6 +71,8 @@ struct GithubReleasePayload {
     #[serde(default)]
     draft: bool,
     #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
     assets: Vec<GithubReleaseAsset>,
 }
 
@@ -57,7 +88,7 @@ struct GithubReleaseAsset {
     digest: Option<String>,
 }
 
-/// Parses `"v0.7.0"`, `"0.7.0-windows"`, or `"0.7.1"` into `(major, minor, patch)`.
+/// Parses `"v0.7.0"`, `"0.8.0-exp.1"`, or `"0.7.1"` into `(major, minor, patch)`.
 pub fn parse_semver(raw: &str) -> Option<(u32, u32, u32)> {
     let trimmed = raw.trim().trim_start_matches(['v', 'V']);
     let core = trimmed.split(['-', '+']).next()?.trim();
@@ -68,20 +99,76 @@ pub fn parse_semver(raw: &str) -> Option<(u32, u32, u32)> {
     Some((major, minor, patch))
 }
 
+fn parse_semver_full(raw: &str) -> Option<((u32, u32, u32), Vec<String>)> {
+    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    let no_build = trimmed.split('+').next()?.trim();
+    let (core, pre) = match no_build.split_once('-') {
+        Some((c, p)) => (
+            c.trim(),
+            p.trim()
+                .split('.')
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>(),
+        ),
+        None => (no_build, Vec::new()),
+    };
+    let mut parts = core.split('.');
+    let major: u32 = parts.next()?.parse().ok()?;
+    let minor: u32 = parts.next().unwrap_or("0").parse().ok()?;
+    let patch: u32 = parts.next().unwrap_or("0").parse().ok()?;
+    Some(((major, minor, patch), pre))
+}
+
+/// SemVer 2.0.0 precedence comparison (including prerelease identifiers such as `-exp.1`, `-beta.2`).
+pub fn compare_semver(a: &str, b: &str) -> Option<Ordering> {
+    let (ac, ap) = parse_semver_full(a)?;
+    let (bc, bp) = parse_semver_full(b)?;
+    match ac.cmp(&bc) {
+        Ordering::Equal => {}
+        ord => return Some(ord),
+    }
+    match (ap.is_empty(), bp.is_empty()) {
+        (true, true) => return Some(Ordering::Equal),
+        (true, false) => return Some(Ordering::Greater),
+        (false, true) => return Some(Ordering::Less),
+        (false, false) => {}
+    }
+    let max_len = ap.len().max(bp.len());
+    for i in 0..max_len {
+        match (ap.get(i), bp.get(i)) {
+            (None, Some(_)) => return Some(Ordering::Less),
+            (Some(_), None) => return Some(Ordering::Greater),
+            (Some(ai), Some(bi)) if ai != bi => {
+                let ord = match (ai.parse::<u64>(), bi.parse::<u64>()) {
+                    (Ok(an), Ok(bn)) => an.cmp(&bn),
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => ai.cmp(bi),
+                };
+                return Some(ord);
+            }
+            _ => {}
+        }
+    }
+    Some(Ordering::Equal)
+}
+
 pub fn normalize_version_str(raw: &str) -> String {
-    if let Some((maj, min, pat)) = parse_semver(raw) {
-        format!("{maj}.{min}.{pat}")
+    if let Some(((maj, min, pat), pre)) = parse_semver_full(raw) {
+        if pre.is_empty() {
+            format!("{maj}.{min}.{pat}")
+        } else {
+            format!("{maj}.{min}.{pat}-{}", pre.join("."))
+        }
     } else {
         raw.trim().trim_start_matches(['v', 'V']).to_string()
     }
 }
 
-/// Returns `true` strictly when `latest` > `current` according to SemVer `(major, minor, patch)`.
+/// Returns `true` strictly when `latest` > `current` according to SemVer 2.0.0 precedence.
 pub fn is_newer_version(current: &str, latest: &str) -> bool {
-    match (parse_semver(current), parse_semver(latest)) {
-        (Some(cur), Some(lat)) => lat > cur,
-        _ => false,
-    }
+    compare_semver(latest, current) == Some(Ordering::Greater)
 }
 
 fn select_platform_asset<'a>(
@@ -150,14 +237,40 @@ fn select_platform_asset<'a>(
     }
 }
 
+fn select_best_release_for_channel(
+    releases: Vec<GithubReleasePayload>,
+    channel: UpdateChannel,
+) -> Option<GithubReleasePayload> {
+    let mut best: Option<GithubReleasePayload> = None;
+    for item in releases {
+        if item.draft || item.tag_name.trim().is_empty() {
+            continue;
+        }
+        if channel == UpdateChannel::Stable && item.prerelease {
+            continue;
+        }
+        let is_better = match &best {
+            None => true,
+            Some(cur) => {
+                compare_semver(&item.tag_name, &cur.tag_name) == Some(Ordering::Greater)
+            }
+        };
+        if is_better {
+            best = Some(item);
+        }
+    }
+    best
+}
+
 fn parse_release_payload(
     payload: GithubReleasePayload,
+    channel: UpdateChannel,
     current_version: &str,
     platform: &str,
     arch: &str,
 ) -> Result<UpdateCheckResult> {
     if payload.draft || payload.tag_name.trim().is_empty() {
-        return Err(OpenUUError::Wan("未获取到有效的正式发布版本信息".into()));
+        return Err(OpenUUError::Wan("未获取到有效的发布版本信息".into()));
     }
     let cur_norm = normalize_version_str(if current_version.trim().is_empty() {
         CORE_VERSION
@@ -196,10 +309,13 @@ fn parse_release_payload(
     } else {
         payload.name
     };
+    let is_prerelease = payload.prerelease || payload.tag_name.contains('-');
 
     Ok(UpdateCheckResult {
         ok: true,
         has_update,
+        channel: channel.as_str().to_string(),
+        is_prerelease,
         current_version: cur_norm,
         latest_version: latest_norm,
         tag_name: payload.tag_name,
@@ -238,14 +354,57 @@ async fn fetch_release_from_url(
         .map_err(|e| OpenUUError::Wan(format!("解析版本信息失败: {e}")))
 }
 
-/// Checks for updates by querying `{coord_url}/v1/latest-release` first (edge-cached, Mainland-friendly),
-/// automatically falling back to GitHub's official Releases API.
+async fn fetch_releases_list_from_url(
+    client: &reqwest::Client,
+    url: &str,
+) -> Result<Vec<GithubReleasePayload>> {
+    let resp = client
+        .get(url)
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", format!("OpenUU/{CORE_VERSION}"))
+        .send()
+        .await
+        .map_err(|e| OpenUUError::Wan(format!("请求更新列表失败: {e}")))?;
+
+    if !resp.status().is_success() {
+        return Err(OpenUUError::Wan(format!(
+            "更新接口返回 HTTP {}",
+            resp.status()
+        )));
+    }
+    resp.json::<Vec<GithubReleasePayload>>()
+        .await
+        .map_err(|e| OpenUUError::Wan(format!("解析版本列表失败: {e}")))
+}
+
+/// Checks for updates on the default Stable channel.
 pub async fn check_latest_release(
     coord_url: &str,
     allow_insecure_tls: bool,
     current_version: &str,
     platform: &str,
     arch: &str,
+) -> UpdateCheckResult {
+    check_latest_release_for_channel(
+        coord_url,
+        allow_insecure_tls,
+        current_version,
+        platform,
+        arch,
+        UpdateChannel::Stable,
+    )
+    .await
+}
+
+/// Checks for updates by querying `{coord_url}/v1/latest-release?channel=...` first (edge-cached,
+/// Mainland-friendly), automatically falling back to GitHub's official Releases API.
+pub async fn check_latest_release_for_channel(
+    coord_url: &str,
+    allow_insecure_tls: bool,
+    current_version: &str,
+    platform: &str,
+    arch: &str,
+    channel: UpdateChannel,
 ) -> UpdateCheckResult {
     let cur_norm = normalize_version_str(if current_version.trim().is_empty() {
         CORE_VERSION
@@ -261,34 +420,69 @@ pub async fn check_latest_release(
     {
         Ok(c) => c,
         Err(e) => {
-            return UpdateCheckResult::failure(&cur_norm, format!("HTTP 客户端初始化失败: {e}"));
+            return UpdateCheckResult::failure(
+                &cur_norm,
+                channel,
+                format!("HTTP 客户端初始化失败: {e}"),
+            );
         }
     };
 
     let base_coord = coord_url.trim().trim_end_matches('/');
     if !base_coord.is_empty() {
-        let mirror_url = format!("{base_coord}/v1/latest-release");
+        let mirror_url = match channel {
+            UpdateChannel::Stable => format!("{base_coord}/v1/latest-release"),
+            UpdateChannel::Beta => format!("{base_coord}/v1/latest-release?channel=beta"),
+        };
         if let Ok(payload) = fetch_release_from_url(&client, &mirror_url).await {
-            if let Ok(res) = parse_release_payload(payload, &cur_norm, platform, arch) {
+            if let Ok(res) = parse_release_payload(payload, channel, &cur_norm, platform, arch) {
                 return res;
             }
         }
     }
 
-    match fetch_release_from_url(&client, GITHUB_LATEST_RELEASE_API).await {
-        Ok(payload) => match parse_release_payload(payload, &cur_norm, platform, arch) {
-            Ok(res) => res,
-            Err(e) => UpdateCheckResult::failure(&cur_norm, format!("{e}")),
-        },
-        Err(e) => UpdateCheckResult::failure(&cur_norm, format!("{e}")),
+    match channel {
+        UpdateChannel::Stable => {
+            match fetch_release_from_url(&client, GITHUB_LATEST_RELEASE_API).await {
+                Ok(payload) => {
+                    match parse_release_payload(payload, channel, &cur_norm, platform, arch) {
+                        Ok(res) => res,
+                        Err(e) => UpdateCheckResult::failure(&cur_norm, channel, format!("{e}")),
+                    }
+                }
+                Err(e) => UpdateCheckResult::failure(&cur_norm, channel, format!("{e}")),
+            }
+        }
+        UpdateChannel::Beta => {
+            match fetch_releases_list_from_url(&client, GITHUB_RELEASES_LIST_API).await {
+                Ok(list) => match select_best_release_for_channel(list, UpdateChannel::Beta) {
+                    Some(payload) => {
+                        match parse_release_payload(payload, channel, &cur_norm, platform, arch) {
+                            Ok(res) => res,
+                            Err(e) => {
+                                UpdateCheckResult::failure(&cur_norm, channel, format!("{e}"))
+                            }
+                        }
+                    }
+                    None => UpdateCheckResult::failure(
+                        &cur_norm,
+                        channel,
+                        "未获取到有效的测试版发布信息".into(),
+                    ),
+                },
+                Err(e) => UpdateCheckResult::failure(&cur_norm, channel, format!("{e}")),
+            }
+        }
     }
 }
 
 impl UpdateCheckResult {
-    pub fn failure(current_version: &str, error: String) -> Self {
+    pub fn failure(current_version: &str, channel: UpdateChannel, error: String) -> Self {
         Self {
             ok: false,
             has_update: false,
+            channel: channel.as_str().to_string(),
+            is_prerelease: false,
             current_version: current_version.to_string(),
             latest_version: String::new(),
             tag_name: String::new(),
@@ -319,6 +513,15 @@ mod tests {
         assert!(!is_newer_version("0.7.0", "v0.7.0"));
         assert!(!is_newer_version("0.8.0", "v0.7.0"));
 
+        // SemVer 2.0.0 prerelease precedence for Stable vs Beta channels
+        assert!(is_newer_version("0.7.16", "v0.8.0-exp.1"));
+        assert!(is_newer_version("0.7.21", "v0.8.0-exp.1"));
+        assert!(is_newer_version("0.8.0-exp.1", "v0.8.0-exp.2"));
+        assert!(is_newer_version("0.8.0-exp.2", "v0.8.0-exp.10"));
+        assert!(is_newer_version("0.8.0-exp.2", "v0.8.0"));
+        assert!(!is_newer_version("0.8.0", "v0.8.0-exp.1"));
+        assert!(!is_newer_version("0.8.0-exp.2", "v0.8.0-exp.1"));
+
         let sample_json = r####"{
             "tag_name": "v0.8.0",
             "name": "OpenUU v0.8.0",
@@ -326,6 +529,7 @@ mod tests {
             "html_url": "https://github.com/onekb/OpenUU/releases/tag/v0.8.0",
             "published_at": "2026-11-23T08:00:00Z",
             "draft": false,
+            "prerelease": false,
             "assets": [
                 {
                     "name": "OpenUU-v0.8.0-macOS-arm64.dmg",
@@ -352,23 +556,65 @@ mod tests {
         }"####;
 
         let payload: GithubReleasePayload = serde_json::from_str(sample_json).unwrap();
-        let mac_res =
-            parse_release_payload(payload.clone(), "v0.7.0", "macos", "aarch64").unwrap();
+        let mac_res = parse_release_payload(
+            payload.clone(),
+            UpdateChannel::Stable,
+            "v0.7.0",
+            "macos",
+            "aarch64",
+        )
+        .unwrap();
         assert!(mac_res.has_update);
         assert_eq!(mac_res.latest_version, "0.8.0");
         assert_eq!(mac_res.asset_name, "OpenUU-v0.8.0-macOS-arm64.dmg");
         assert_eq!(mac_res.asset_sha256, "abcdef0123456789");
 
-        let win_res = parse_release_payload(payload.clone(), "0.8.0", "windows", "x86_64").unwrap();
+        let win_res = parse_release_payload(
+            payload.clone(),
+            UpdateChannel::Stable,
+            "0.8.0",
+            "windows",
+            "x86_64",
+        )
+        .unwrap();
         assert!(!win_res.has_update);
         assert_eq!(win_res.asset_name, "OpenUU-v0.8.0-Windows-x64.zip");
 
-        let and_res = parse_release_payload(payload.clone(), "0.7.0", "android", "arm64").unwrap();
+        let and_res = parse_release_payload(
+            payload.clone(),
+            UpdateChannel::Stable,
+            "0.7.0",
+            "android",
+            "arm64",
+        )
+        .unwrap();
         assert!(and_res.has_update);
         assert_eq!(and_res.asset_name, "OpenUU-v0.8.0-Android-arm64.apk");
 
-        let ios_res = parse_release_payload(payload, "0.7.0", "ios", "arm64").unwrap();
+        let ios_res =
+            parse_release_payload(payload, UpdateChannel::Stable, "0.7.0", "ios", "arm64").unwrap();
         assert!(ios_res.has_update);
         assert_eq!(ios_res.asset_name, "OpenUU-v0.8.0-iOS-unsigned.ipa");
+
+        // Channel selection across stable + prerelease list
+        let mixed: Vec<GithubReleasePayload> = serde_json::from_str(
+            r#"[
+                {"tag_name": "v0.8.0-exp.1", "draft": false, "prerelease": true, "assets": []},
+                {"tag_name": "v0.7.21", "draft": false, "prerelease": false, "assets": []}
+            ]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            select_best_release_for_channel(mixed.clone(), UpdateChannel::Stable)
+                .unwrap()
+                .tag_name,
+            "v0.7.21"
+        );
+        assert_eq!(
+            select_best_release_for_channel(mixed, UpdateChannel::Beta)
+                .unwrap()
+                .tag_name,
+            "v0.8.0-exp.1"
+        );
     }
 }

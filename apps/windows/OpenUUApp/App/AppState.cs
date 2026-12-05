@@ -32,6 +32,7 @@ public sealed class UserPrefsModel
     public double DrawerHeight { get; set; } = 215.0;
     public bool SuppressAntiFraudWarning { get; set; } = false;
     public string UpdatePolicy { get; set; } = "launch_and_daily";
+    public string UpdateChannel { get; set; } = "stable";
     public long LastUpdateCheckEpoch { get; set; } = 0;
     public string SkippedUpdateVersion { get; set; } = "";
     public string AppLanguage { get; set; } = "system";
@@ -573,6 +574,7 @@ public sealed class AppState : ObservableBase, IDisposable
         Updater.OnPrefsChanged = () =>
         {
             _prefs.UpdatePolicy = Updater.Policy.ToCode();
+            _prefs.UpdateChannel = Updater.Channel.ToCode();
             _prefs.LastUpdateCheckEpoch = Updater.LastCheckEpochSeconds;
             _prefs.SkippedUpdateVersion = Updater.SkippedVersion;
             SavePrefs();
@@ -628,6 +630,7 @@ public sealed class AppState : ObservableBase, IDisposable
         _captureScheme = string.IsNullOrWhiteSpace(_prefs.CaptureScheme) ? "main" : _prefs.CaptureScheme;
         _suppressAntiFraudWarning = _prefs.SuppressAntiFraudWarning;
         Updater.Policy = UpdateCheckPolicyExtensions.FromCode(_prefs.UpdatePolicy);
+        Updater.Channel = UpdateChannelExtensions.FromCode(_prefs.UpdateChannel);
         Updater.LastCheckEpochSeconds = _prefs.LastUpdateCheckEpoch;
         Updater.SkippedVersion = _prefs.SkippedUpdateVersion ?? "";
         L10n.Initialize(_prefs.AppLanguage);

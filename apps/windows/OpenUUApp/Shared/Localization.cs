@@ -719,6 +719,7 @@ public static class L10n
         ["sec.revoke_trust"] = ("撤销免密授权", "撤銷免密授權", "Revoke Trust"),
         ["sec.update_title"] = ("版本维护与自动更新", "版本維護與自動更新", "Version & Auto-Update"),
         ["sec.update_policy_label"] = ("自动检查策略：", "自動檢查策略：", "Auto-Check Policy:"),
+        ["sec.update_channel_label"] = ("更新通道：", "更新通道：", "Update Channel:"),
 
         // Page 4: Network & Logs
         ["net.wan_title"] = ("跨网连接与服务域名配置（局域网 mDNS ➔ 原生公网 IPv6 ➔ STUN 打洞 ➔ 专属中继 ➔ 全球节点保底）", "跨網連線與服務網域設定（區域網路 mDNS ➔ 原生公網 IPv6 ➔ STUN 打洞 ➔ 專屬中繼 ➔ 全球節點備援）", "WAN Routing & Server Configuration (LAN mDNS ➔ IPv6 ➔ STUN P2P ➔ Relay ➔ Global Fallback)"),
@@ -779,6 +780,9 @@ public static class L10n
         ["log.error"] = ("仅错误 (ERROR)", "僅錯誤 (ERROR)", "Errors Only"),
 
         // Updater & Update Dialog
+        ["upd.channel.stable"] = ("稳定版（推荐）", "穩定版（推薦）", "Stable (Recommended)"),
+        ["upd.channel.beta"] = ("测试版（Beta，含实验性功能）", "測試版（Beta，含實驗性功能）", "Beta (Experimental)"),
+        ["upd.sheet.beta_badge"] = ("测试版 Beta", "測試版 Beta", "Beta"),
         ["upd.policy.launch_daily"] = ("打开时与每天自动检查（推荐）", "開啟時與每天自動檢查（推薦）", "On Launch & Daily (Recommended)"),
         ["upd.policy.daily"] = ("每天自动检查一次", "每天自動檢查一次", "Once Daily"),
         ["upd.policy.manual"] = ("仅手动检查", "僅手動檢查", "Manual Only"),

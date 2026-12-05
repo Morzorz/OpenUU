@@ -335,13 +335,24 @@ int32_t openuu_stop_remote_session(
 /// Caller must free with `openuu_free_string`.
 char *openuu_get_core_version(void);
 
-/// Asynchronously checks for a newer OpenUU release (via Coord edge mirror + GitHub Releases fallback)
+/// Asynchronously checks for a newer OpenUU release on the default Stable channel
 /// and invokes `on_result(user_ctx, update_json)` with `UpdateCheckResult` JSON.
 int32_t openuu_check_update(
     OpenUURuntime *rt,
     const char *current_version,
     const char *platform,
     const char *arch,
+    OpenUUStatusCallback on_result,
+    void *user_ctx
+);
+
+/// Asynchronously checks for a newer OpenUU release on `channel` (`"stable"` or `"beta"`).
+int32_t openuu_check_update_channel(
+    OpenUURuntime *rt,
+    const char *current_version,
+    const char *platform,
+    const char *arch,
+    const char *channel,
     OpenUUStatusCallback on_result,
     void *user_ctx
 );

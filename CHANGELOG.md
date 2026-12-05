@@ -22,6 +22,13 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
   - **WebCodecs hardware decode**: Per-window `VideoDecoder` (H.264 / HEVC Annex-B -> AVCC/HVCC) with proactive HEVC support probing (`StreamQualityRequest.hevc_unsupported`) and `AudioDecoder` + Web Audio API playback (AAC-LC / PCM16) with host-mute control.
   - **Pop-Out Independent OS Windows & Optional Chrome/Edge PWA**: Multi-window workbench with one-click **Pop Out (`window.open`)** independent OS windows (zero-copy `ImageBitmap` transfer, live drag-to-resize sync, clamped `POPUP`/`MENU` overlays, dynamic unread badge favicons, click-to-focus Web Notifications), **Always-on-Top Document PiP** on Chromium 116+, and optional **Desktop PWA (`manifest.webmanifest` + `sw.js` + `window-controls-overlay`)** for address-bar-free standalone windows.
   - **Full input**: Native CJK IME composition (`TextCommitEvent`), cross-OS `Ctrl`/`Cmd` mapping, remote shortcut helper bar (`⌘W`/`⌘C`/`⌘V`/`⌘Tab`/`Esc`), Fullscreen `Keyboard Lock`, clipboard sync, and drag-and-drop file transfer.
+- **Stable / Beta Update Channel Selector (macOS / Windows / Android / iOS / Coord Worker)**:
+  - Extended `GET /v1/latest-release` (`deploy/cloudflare-worker/src/index.js`) with `?channel=stable|beta` (default `stable` remains 100% unchanged for existing clients; `beta` selects the highest SemVer 2.0.0 non-draft release including GitHub prereleases).
+  - Upgraded SemVer comparison across Rust core (`crates/openuu-core/src/updater.rs`, `openuu_check_update_channel` FFI) and all four native clients (macOS, Windows, Android, iOS) to full SemVer 2.0.0 prerelease precedence (`0.7.x < 0.8.0-exp.1 < 0.8.0-exp.2 < 0.8.0`).
+  - Added a persistent **Update Channel (`Stable (Recommended)` / `Beta (Experimental)`)** selector in Settings (all 10 languages) plus a `Beta` badge in the update dialog when viewing a prerelease build.
+- **WASM QUIC Crypto & LAN P2P Reliability Fixes**:
+  - Implemented pure-Rust RFC 9001 QUIC packet & header protection (`crates/openuu-web/src/quic_crypto.rs`) on top of `rustls-rustcrypto` so browser `iroh` WASM endpoints bind and complete TLS 1.3 + Ed25519 handshakes cleanly.
+  - Prevented premature soft-fallback teardown of Host WebRTC bridges in `transport.js`, added clear P2P diagnostics on the link pill, parallelized Host STUN DNS lookups, and added direct OS interface enumeration (`if-addrs`) to `local_private_ipv4s()` / `local_global_ipv6s()` so Clash/Surge TUN proxies never hide real LAN IPs.
 - **Verification**:
   - Added `chunk_and_reassemble_small_and_large_frames`, `loopback_str0m_webrtc_datachannel_control_and_chunked_video`, and `peer_session_transparent_webrtc_upgrade_and_fallback` tests (all 29 Rust workspace tests passing), verified real `openuu_web_bg.wasm` execution and live browser rendering.
 
@@ -41,6 +48,13 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
   - **WebCodecs 原生硬解**：逐窗口 `VideoDecoder`（H.264 / HEVC Annex-B 转 AVCC/HVCC），启动自动探测 HEVC 硬件能力并下发 `hevc_unsupported` 防黑屏；`AudioDecoder` + Web Audio API 播放 48kHz 立体声 AAC-LC / PCM16 并支持控制被控端静音；
   - **独立窗口与可选 PWA 增强**：默认多窗标签页工作台（兼容所有浏览器零安装），桌面端支持**一键拆出多个本机独立系统窗口**（`window.open` + 零拷贝 `ImageBitmap` 传输、拖边实时同步缩放、子浮层/右键菜单原位叠加、动态未读红点 Favicon、Web 通知点击直达窗口）、Chrome/Edge 116+ **置顶文档画中画（Document PiP）**，以及可选一键**安装为 Chrome/Edge 桌面应用（PWA `standalone` + `window-controls-overlay`）**彻底隐藏弹出窗地址栏并绕过系统未签名弹窗；
   - **完整交互**：原生中文输入法组合直打（`TextCommitEvent`）、跨系统 `Ctrl`/`Cmd` 智能映射、快捷发送栏（规避非全屏 `Cmd/Ctrl+W` 浏览器关窗冲突）、全屏 `Keyboard Lock`、剪贴板同步与文件拖拽直传。
+- **更新通道切换：稳定版 / 测试版（Beta）（全平台 macOS / Windows / Android / iOS / 寻址服务）**：
+  - 扩展 `GET /v1/latest-release` 支持 `?channel=stable|beta`（默认 `stable` 与旧客户端 100% 兼容，仅返回正式版；`beta` 按完整 SemVer 2.0.0 优先级返回包含 GitHub Prerelease 在内的最新测试版）；
+  - 全平台升级为完整 SemVer 2.0.0 预发布版本比较（`0.7.x < 0.8.0-exp.1 < 0.8.0-exp.2 < 0.8.0`，测试版用户后续可无缝过渡到正式版且不降级）；
+  - 在 macOS / Windows / Android / iOS 设置页新增「更新通道」下拉选择（**稳定版（推荐）** / **测试版（Beta，含实验性功能）**，覆盖全部 10 国语言），更新弹窗自动展示 `测试版 Beta` 标签。
+- **WASM QUIC 加密与局域网 P2P 可靠性修复**：
+  - 在 `crates/openuu-web/src/quic_crypto.rs` 补齐纯 Rust RFC 9001 QUIC 数据包与头保护实现，解决浏览器 `iroh` WASM 端点 `Error constructing TLS configuration` 绑定失败问题；
+  - 修复网页端 2.2s 软回退误杀主机 WebRTC 桥接的竞态、补充顶部胶囊 P2P 诊断提示（明确区分「被控端版本低于 v0.8.0」与「ICE 超时」），并为主机端内网地址发现增加 `if-addrs` 物理网卡枚举与 3 路并发 STUN DNS 解析（兼容 Clash/Surge TUN 代理环境）。
 - **自动化测试与验证**：
   - 新增 `chunk_and_reassemble_small_and_large_frames`、`loopback_str0m_webrtc_datachannel_control_and_chunked_video` 与 `peer_session_transparent_webrtc_upgrade_and_fallback` 集成测试（Rust 工作区全部 29 项测试通过），实测 WASM 加解密/Protobuf 编解码与浏览器渲染通过。
 

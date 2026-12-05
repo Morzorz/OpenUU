@@ -19,25 +19,73 @@ enum AppVersion {
     }
 
     static func parseSemVer(_ raw: String) -> (Int, Int, Int)? {
+        parseSemVerFull(raw)?.0
+    }
+
+    private static func parseSemVerFull(_ raw: String) -> ((Int, Int, Int), [String])? {
         var clean = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         while clean.hasPrefix("v") || clean.hasPrefix("V") {
             clean.removeFirst()
         }
-        if let dashIdx = clean.firstIndex(where: { $0 == "-" || $0 == "+" }) {
-            clean = String(clean[..<dashIdx])
+        if let plusIdx = clean.firstIndex(of: "+") {
+            clean = String(clean[..<plusIdx])
         }
-        let parts = clean.split(separator: ".")
+        let coreStr: String
+        let preParts: [String]
+        if let dashIdx = clean.firstIndex(of: "-") {
+            coreStr = String(clean[..<dashIdx])
+            let preRaw = String(clean[clean.index(after: dashIdx)...])
+            preParts = preRaw.split(separator: ".").map(String.init).filter { !$0.isEmpty }
+        } else {
+            coreStr = clean
+            preParts = []
+        }
+        let parts = coreStr.split(separator: ".")
         guard let major = parts.first.flatMap({ Int($0) }) else { return nil }
         let minor = parts.count > 1 ? (Int(parts[1]) ?? 0) : 0
         let patch = parts.count > 2 ? (Int(parts[2]) ?? 0) : 0
-        return (major, minor, patch)
+        return ((major, minor, patch), preParts)
+    }
+
+    /// SemVer 2.0.0 comparison returning negative if `a < b`, 0 if equal, positive if `a > b`.
+    static func compareSemVer(_ a: String, _ b: String) -> Int? {
+        guard let (ac, ap) = parseSemVerFull(a), let (bc, bp) = parseSemVerFull(b) else { return nil }
+        if ac.0 != bc.0 { return ac.0 - bc.0 }
+        if ac.1 != bc.1 { return ac.1 - bc.1 }
+        if ac.2 != bc.2 { return ac.2 - bc.2 }
+        if ap.isEmpty && bp.isEmpty { return 0 }
+        if ap.isEmpty { return 1 }
+        if bp.isEmpty { return -1 }
+        let n = max(ap.count, bp.count)
+        for i in 0..<n {
+            if i >= ap.count { return -1 }
+            if i >= bp.count { return 1 }
+            let ai = ap[i], bi = bp[i]
+            if ai == bi { continue }
+            if let an = Int(ai), let bn = Int(bi) { return an - bn }
+            if Int(ai) != nil { return -1 }
+            if Int(bi) != nil { return 1 }
+            return ai < bi ? -1 : 1
+        }
+        return 0
     }
 
     static func isNewer(current: String, latest: String) -> Bool {
-        guard let c = parseSemVer(current), let l = parseSemVer(latest) else { return false }
-        if l.0 != c.0 { return l.0 > c.0 }
-        if l.1 != c.1 { return l.1 > c.1 }
-        return l.2 > c.2
+        (compareSemVer(latest, current) ?? 0) > 0
+    }
+}
+
+enum UpdateChannel: String, CaseIterable, Identifiable {
+    case stable = "stable"
+    case beta = "beta"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .stable: return L10n.t("upd.channel.stable")
+        case .beta: return L10n.t("upd.channel.beta")
+        }
     }
 }
 
@@ -59,6 +107,7 @@ enum UpdateCheckPolicy: String, CaseIterable, Identifiable {
 
 struct ReleaseUpdateInfo: Equatable {
     let hasUpdate: Bool
+    let isPrerelease: Bool
     let currentVersion: String
     let latestVersion: String
     let tagName: String
@@ -104,6 +153,7 @@ private struct GithubReleaseDTO: Decodable {
     let html_url: String?
     let published_at: String?
     let draft: Bool?
+    let prerelease: Bool?
     let assets: [GithubAssetDTO]?
 }
 
@@ -117,10 +167,12 @@ private struct GithubAssetDTO: Decodable {
 @MainActor
 final class AppUpdater: NSObject, ObservableObject {
     static let githubLatestAPI = "https://api.github.com/repos/onekb/OpenUU/releases/latest"
+    static let githubReleasesListAPI = "https://api.github.com/repos/onekb/OpenUU/releases?per_page=15"
     static let githubReleasesPage = "https://github.com/onekb/OpenUU/releases/latest"
 
     private enum PrefKey {
         static let checkPolicy = "openuu.updater.policy"
+        static let updateChannel = "openuu.updater.channel"
         static let lastCheckEpoch = "openuu.updater.lastCheckEpoch"
         static let skippedVersion = "openuu.updater.skippedVersion"
     }
@@ -130,6 +182,19 @@ final class AppUpdater: NSObject, ObservableObject {
     ) ?? .launchAndDaily {
         didSet {
             UserDefaults.standard.set(policy.rawValue, forKey: PrefKey.checkPolicy)
+        }
+    }
+
+    @Published var channel: UpdateChannel = UpdateChannel(
+        rawValue: UserDefaults.standard.string(forKey: PrefKey.updateChannel) ?? ""
+    ) ?? .stable {
+        didSet {
+            guard oldValue != channel else { return }
+            UserDefaults.standard.set(channel.rawValue, forKey: PrefKey.updateChannel)
+            releaseInfo = nil
+            lastCheckErrorMessage = nil
+            refreshLastCheckLabel()
+            Task { await checkForUpdates(manual: false, suppressPopup: true) }
         }
     }
 
@@ -243,7 +308,7 @@ final class AppUpdater: NSObject, ObservableObject {
         onLog?(L10n.f("log.upd_skipped", latest))
     }
 
-    func checkForUpdates(manual: Bool) async {
+    func checkForUpdates(manual: Bool, suppressPopup: Bool = false) async {
         guard !isChecking else { return }
         isChecking = true
         lastCheckErrorMessage = nil
@@ -253,19 +318,25 @@ final class AppUpdater: NSObject, ObservableObject {
         }
         defer { isChecking = false }
 
+        let activeChannel = channel
         let coordBase = (coordURLProvider?() ?? "https://openuu.1kb.ren")
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
 
-        var candidateURLs: [String] = []
+        var candidateEndpoints: [(url: String, isList: Bool)] = []
         if !coordBase.isEmpty {
-            candidateURLs.append("\(coordBase)/v1/latest-release")
+            let suffix = activeChannel == .beta ? "?channel=beta" : ""
+            candidateEndpoints.append(("\(coordBase)/v1/latest-release\(suffix)", false))
         }
-        candidateURLs.append(Self.githubLatestAPI)
+        if activeChannel == .beta {
+            candidateEndpoints.append((Self.githubReleasesListAPI, true))
+        } else {
+            candidateEndpoints.append((Self.githubLatestAPI, false))
+        }
 
         var lastError = L10n.t("upd.err.unreachable")
-        for urlStr in candidateURLs {
-            guard let url = URL(string: urlStr) else { continue }
+        for endpoint in candidateEndpoints {
+            guard let url = URL(string: endpoint.url) else { continue }
             var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 6.5)
             req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
             req.setValue("OpenUU-macOS/\(AppVersion.current)", forHTTPHeaderField: "User-Agent")
@@ -276,15 +347,24 @@ final class AppUpdater: NSObject, ObservableObject {
                     lastError = L10n.t("upd.err.bad_status")
                     continue
                 }
-                let dto = try JSONDecoder().decode(GithubReleaseDTO.self, from: data)
-                if dto.draft == true { continue }
-                guard let rawTag = dto.tag_name?.trimmingCharacters(in: .whitespacesAndNewlines), !rawTag.isEmpty else {
+                let dto: GithubReleaseDTO?
+                if endpoint.isList {
+                    let list = try JSONDecoder().decode([GithubReleaseDTO].self, from: data)
+                    dto = Self.selectBestRelease(from: list, channel: activeChannel)
+                } else {
+                    let single = try JSONDecoder().decode(GithubReleaseDTO.self, from: data)
+                    dto = (single.draft == true) ? nil : single
+                }
+                guard let dto,
+                      let rawTag = dto.tag_name?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !rawTag.isEmpty else {
                     continue
                 }
 
                 let curVer = AppVersion.current
                 let latestClean = rawTag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
                 let newer = AppVersion.isNewer(current: curVer, latest: rawTag)
+                let isPre = (dto.prerelease == true) || rawTag.contains("-")
                 let asset = Self.pickMacOSAsset(dto.assets ?? [])
                 let sha = (asset?.digest ?? "")
                     .replacingOccurrences(of: "sha256:", with: "")
@@ -293,6 +373,7 @@ final class AppUpdater: NSObject, ObservableObject {
 
                 let info = ReleaseUpdateInfo(
                     hasUpdate: newer,
+                    isPrerelease: isPre,
                     currentVersion: curVer,
                     latestVersion: latestClean,
                     tagName: rawTag.hasPrefix("v") ? rawTag : "v\(rawTag)",
@@ -313,12 +394,12 @@ final class AppUpdater: NSObject, ObservableObject {
                     statusSummary = L10n.f("upd.status.available", info.tagName, AppVersion.display)
                     onLog?(L10n.f("log.upd_found", info.tagName))
                     let skipped = UserDefaults.standard.string(forKey: PrefKey.skippedVersion) ?? ""
-                    if manual || skipped != info.latestVersion {
+                    if !suppressPopup && (manual || skipped != info.latestVersion) {
                         showingUpdateSheet = true
                     }
                 } else {
                     statusSummary = L10n.f("upd.status.up_to_date", AppVersion.display)
-                    if manual {
+                    if manual && !suppressPopup {
                         showingUpdateSheet = true
                     }
                 }
@@ -333,6 +414,23 @@ final class AppUpdater: NSObject, ObservableObject {
             statusSummary = L10n.f("upd.status.failed", L10n.translateCoreMessage(lastError))
             onLog?(L10n.f("log.upd_failed", lastError))
         }
+    }
+
+    private static func selectBestRelease(from list: [GithubReleaseDTO], channel: UpdateChannel) -> GithubReleaseDTO? {
+        var best: GithubReleaseDTO?
+        for item in list {
+            if item.draft == true { continue }
+            guard let tag = item.tag_name?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty else { continue }
+            if channel == .stable && item.prerelease == true { continue }
+            if let cur = best, let curTag = cur.tag_name {
+                if (AppVersion.compareSemVer(tag, curTag) ?? 0) > 0 {
+                    best = item
+                }
+            } else {
+                best = item
+            }
+        }
+        return best
     }
 
     private static func pickMacOSAsset(_ assets: [GithubAssetDTO]) -> GithubAssetDTO? {
@@ -662,6 +760,15 @@ struct SoftwareUpdateSheet: View {
                     HStack(spacing: 8) {
                         Text(hasUpdate ? L10n.f("upd.sheet.found_title", info?.tagName ?? "") : L10n.t("upd.sheet.latest_title"))
                             .font(.system(size: 16.5, weight: .bold))
+                        if info?.isPrerelease == true {
+                            Text(L10n.t("upd.sheet.beta_badge"))
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.orange)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.orange.opacity(0.16))
+                                .clipShape(Capsule())
+                        }
                         Text(L10n.f("upd.sheet.current_badge", AppVersion.display))
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
                             .padding(.horizontal, 7)

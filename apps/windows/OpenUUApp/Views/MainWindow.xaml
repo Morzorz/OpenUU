@@ -927,9 +927,14 @@
                                     </StackPanel>
                                 </Grid>
 
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
                                     <TextBlock Text="{DynamicResource L_sec_update_policy_label}" MinWidth="126" Margin="0,0,8,0" VerticalAlignment="Center" FontSize="12.5" />
                                     <ComboBox x:Name="UpdatePolicyCombo" Width="270" Height="28" SelectionChanged="UpdatePolicyCombo_SelectionChanged" />
+                                </StackPanel>
+
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Text="{DynamicResource L_sec_update_channel_label}" MinWidth="126" Margin="0,0,8,0" VerticalAlignment="Center" FontSize="12.5" />
+                                    <ComboBox x:Name="UpdateChannelCombo" Width="270" Height="28" SelectionChanged="UpdateChannelCombo_SelectionChanged" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>

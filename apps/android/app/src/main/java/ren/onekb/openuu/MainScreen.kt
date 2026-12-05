@@ -1653,10 +1653,12 @@ private fun SettingsAndLogsSheet(
 
             // Software Version & Auto-Update block
             val updPolicy by viewModel.updater.policy.collectAsState()
+            val updChannel by viewModel.updater.channel.collectAsState()
             val updChecking by viewModel.updater.isChecking.collectAsState()
             val updSummary by viewModel.updater.statusSummary.collectAsState()
             val updInfo by viewModel.updater.releaseInfo.collectAsState()
             var policyMenuOpen by remember { mutableStateOf(false) }
+            var channelMenuOpen by remember { mutableStateOf(false) }
 
             Surface(
                 color = SurfaceElevated,
@@ -1719,6 +1721,39 @@ private fun SettingsAndLogsSheet(
                                         onClick = {
                                             viewModel.updater.setPolicy(item)
                                             policyMenuOpen = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(tr("settings.update_channel"), fontSize = 12.sp, color = TextSecondary)
+                        Box {
+                            OutlinedButton(
+                                onClick = { channelMenuOpen = true },
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(0.5.dp, BorderHairline),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(updChannel.label, fontSize = 12.sp, color = TextPrimary)
+                            }
+                            DropdownMenu(
+                                expanded = channelMenuOpen,
+                                onDismissRequest = { channelMenuOpen = false },
+                                containerColor = SurfaceCard
+                            ) {
+                                UpdateChannel.entries.forEach { item ->
+                                    DropdownMenuItem(
+                                        text = { Text(item.label, color = TextPrimary, fontSize = 13.sp) },
+                                        onClick = {
+                                            viewModel.updater.setChannel(item)
+                                            channelMenuOpen = false
                                         }
                                     )
                                 }
@@ -1975,6 +2010,7 @@ private fun SoftwareUpdateDialog(
                 )
                 val meta = listOfNotNull(
                     tr("upd.status.current", AppUpdater.displayVersion),
+                    if (info?.isPrerelease == true) "[${tr("upd.sheet.beta_badge")}]" else null,
                     info?.formattedDate?.takeIf { it.isNotBlank() },
                     info?.formattedSize?.takeIf { it.isNotBlank() }
                 ).joinToString(" · ")

@@ -25,7 +25,22 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
+
+enum class UpdateChannel(val code: String, private val labelKey: String) {
+    STABLE("stable", "upd.channel.stable"),
+    BETA("beta", "upd.channel.beta");
+
+    val label: String get() = L10n.t(labelKey)
+
+    companion object {
+        fun fromCode(raw: String?): UpdateChannel = when (raw?.trim()?.lowercase()) {
+            "beta", "prerelease", "pre", "exp", "experimental" -> BETA
+            else -> STABLE
+        }
+    }
+}
 
 enum class UpdateCheckPolicy(val code: String, private val labelKey: String) {
     LAUNCH_AND_DAILY("launch_and_daily", "upd.policy.launch_daily"),
@@ -42,6 +57,7 @@ enum class UpdateCheckPolicy(val code: String, private val labelKey: String) {
 
 data class ReleaseUpdateInfo(
     val hasUpdate: Boolean,
+    val isPrerelease: Boolean,
     val currentVersion: String,
     val latestVersion: String,
     val tagName: String,
@@ -83,9 +99,11 @@ class AppUpdater(
 ) {
     companion object {
         const val GITHUB_LATEST_API = "https://api.github.com/repos/onekb/OpenUU/releases/latest"
+        const val GITHUB_RELEASES_LIST_API = "https://api.github.com/repos/onekb/OpenUU/releases?per_page=15"
         const val GITHUB_RELEASES_PAGE = "https://github.com/onekb/OpenUU/releases/latest"
         private const val PREFS_NAME = "openuu_updater_prefs"
         private const val KEY_POLICY = "policy"
+        private const val KEY_CHANNEL = "channel"
         private const val KEY_LAST_CHECK = "last_check_sec"
         private const val KEY_SKIPPED_VER = "skipped_ver"
 
@@ -95,28 +113,61 @@ class AppUpdater(
         val displayVersion: String
             get() = if (currentVersion.startsWith("v")) currentVersion else "v$currentVersion"
 
-        fun parseSemVer(raw: String): Triple<Int, Int, Int>? {
-            val clean = raw.trim().trimStart('v', 'V').substringBefore('-').substringBefore('+')
-            val parts = clean.split('.')
+        fun parseSemVer(raw: String): Triple<Int, Int, Int>? = parseSemVerFull(raw)?.first
+
+        private fun parseSemVerFull(raw: String): Pair<Triple<Int, Int, Int>, List<String>>? {
+            val noBuild = raw.trim().trimStart('v', 'V').substringBefore('+')
+            val dashIdx = noBuild.indexOf('-')
+            val core = if (dashIdx >= 0) noBuild.substring(0, dashIdx) else noBuild
+            val pre = if (dashIdx >= 0) {
+                noBuild.substring(dashIdx + 1).split('.').filter { it.isNotEmpty() }
+            } else {
+                emptyList()
+            }
+            val parts = core.split('.')
             val maj = parts.getOrNull(0)?.toIntOrNull() ?: return null
             val min = parts.getOrNull(1)?.toIntOrNull() ?: 0
             val pat = parts.getOrNull(2)?.toIntOrNull() ?: 0
-            return Triple(maj, min, pat)
+            return Triple(maj, min, pat) to pre
         }
 
-        fun isNewer(current: String, latest: String): Boolean {
-            val c = parseSemVer(current) ?: return false
-            val l = parseSemVer(latest) ?: return false
-            if (l.first != c.first) return l.first > c.first
-            if (l.second != c.second) return l.second > c.second
-            return l.third > c.third
+        fun compareSemVer(aRaw: String, bRaw: String): Int? {
+            val (ac, ap) = parseSemVerFull(aRaw) ?: return null
+            val (bc, bp) = parseSemVerFull(bRaw) ?: return null
+            if (ac.first != bc.first) return ac.first.compareTo(bc.first)
+            if (ac.second != bc.second) return ac.second.compareTo(bc.second)
+            if (ac.third != bc.third) return ac.third.compareTo(bc.third)
+            if (ap.isEmpty() && bp.isEmpty()) return 0
+            if (ap.isEmpty()) return 1
+            if (bp.isEmpty()) return -1
+            val n = maxOf(ap.size, bp.size)
+            for (i in 0 until n) {
+                if (i >= ap.size) return -1
+                if (i >= bp.size) return 1
+                val ai = ap[i]
+                val bi = bp[i]
+                if (ai == bi) continue
+                val an = ai.toLongOrNull()
+                val bn = bi.toLongOrNull()
+                if (an != null && bn != null) return an.compareTo(bn)
+                if (an != null) return -1
+                if (bn != null) return 1
+                return ai.compareTo(bi)
+            }
+            return 0
         }
+
+        fun isNewer(current: String, latest: String): Boolean =
+            (compareSemVer(latest, current) ?: 0) > 0
     }
 
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val _policy = MutableStateFlow(UpdateCheckPolicy.fromCode(prefs.getString(KEY_POLICY, null)))
     val policy: StateFlow<UpdateCheckPolicy> = _policy.asStateFlow()
+
+    private val _channel = MutableStateFlow(UpdateChannel.fromCode(prefs.getString(KEY_CHANNEL, null)))
+    val channel: StateFlow<UpdateChannel> = _channel.asStateFlow()
 
     private val _isChecking = MutableStateFlow(false)
     val isChecking: StateFlow<Boolean> = _isChecking.asStateFlow()
@@ -145,6 +196,16 @@ class AppUpdater(
     fun setPolicy(newPolicy: UpdateCheckPolicy) {
         _policy.value = newPolicy
         prefs.edit().putString(KEY_POLICY, newPolicy.code).apply()
+    }
+
+    fun setChannel(newChannel: UpdateChannel) {
+        if (_channel.value == newChannel) return
+        _channel.value = newChannel
+        prefs.edit().putString(KEY_CHANNEL, newChannel.code).apply()
+        _releaseInfo.value = null
+        lastErrorMessage = null
+        refreshLastCheckLabel()
+        checkForUpdates(manual = false, suppressDialog = true)
     }
 
     fun setShowUpdateDialog(visible: Boolean) {
@@ -222,7 +283,7 @@ class AppUpdater(
         _statusSummary.value = L10n.t("upd.status.last_checked", fmt.format(Date(last * 1000L)))
     }
 
-    fun checkForUpdates(manual: Boolean) {
+    fun checkForUpdates(manual: Boolean, suppressDialog: Boolean = false) {
         if (_isChecking.value) return
         _isChecking.value = true
         lastErrorMessage = null
@@ -233,21 +294,33 @@ class AppUpdater(
             }
         }
 
+        val activeChannel = _channel.value
         scope.launch {
             try {
                 val coordBase = coordUrlProvider().trim().trimEnd('/')
-                val urls = buildList {
-                    if (coordBase.isNotEmpty()) add("$coordBase/v1/latest-release")
-                    add(GITHUB_LATEST_API)
+                val endpoints = buildList {
+                    if (coordBase.isNotEmpty()) {
+                        val suffix = if (activeChannel == UpdateChannel.BETA) "?channel=beta" else ""
+                        add("$coordBase/v1/latest-release$suffix" to false)
+                    }
+                    if (activeChannel == UpdateChannel.BETA) {
+                        add(GITHUB_RELEASES_LIST_API to true)
+                    } else {
+                        add(GITHUB_LATEST_API to false)
+                    }
                 }
 
                 var lastErr = L10n.t("upd.err.unreachable")
                 var resolved: ReleaseUpdateInfo? = null
 
-                for (u in urls) {
+                for ((u, isList) in endpoints) {
                     try {
                         val rawJson = withContext(Dispatchers.IO) { fetchUrlText(u) }
-                        val parsed = parseReleaseJson(rawJson)
+                        val parsed = if (isList) {
+                            parseReleaseListJson(rawJson, activeChannel)
+                        } else {
+                            parseReleaseJson(rawJson)
+                        }
                         if (parsed != null) {
                             resolved = parsed
                             break
@@ -266,12 +339,12 @@ class AppUpdater(
                         _statusSummary.value = L10n.t("upd.status.found", resolved.tagName)
                         onLog(L10n.t("upd.log.found", resolved.tagName))
                         val skipped = prefs.getString(KEY_SKIPPED_VER, "").orEmpty()
-                        if (manual || skipped != resolved.latestVersion) {
+                        if (!suppressDialog && (manual || skipped != resolved.latestVersion)) {
                             _showUpdateDialog.value = true
                         }
                     } else {
                         _statusSummary.value = L10n.t("upd.status.latest", displayVersion)
-                        if (manual) {
+                        if (manual && !suppressDialog) {
                             _showUpdateDialog.value = true
                         }
                     }
@@ -306,8 +379,28 @@ class AppUpdater(
         }
     }
 
-    private fun parseReleaseJson(rawJson: String): ReleaseUpdateInfo? {
-        val obj = JSONObject(rawJson)
+    private fun parseReleaseListJson(rawJson: String, channel: UpdateChannel): ReleaseUpdateInfo? {
+        val arr = JSONArray(rawJson)
+        var bestObj: JSONObject? = null
+        var bestTag = ""
+        for (i in 0 until arr.length()) {
+            val item = arr.optJSONObject(i) ?: continue
+            if (item.optBoolean("draft", false)) continue
+            val tag = item.optString("tag_name", "").trim()
+            if (tag.isEmpty()) continue
+            if (channel == UpdateChannel.STABLE && item.optBoolean("prerelease", false)) continue
+            if (bestObj == null || (compareSemVer(tag, bestTag) ?: 0) > 0) {
+                bestObj = item
+                bestTag = tag
+            }
+        }
+        return bestObj?.let { parseReleaseObject(it) }
+    }
+
+    private fun parseReleaseJson(rawJson: String): ReleaseUpdateInfo? =
+        parseReleaseObject(JSONObject(rawJson))
+
+    private fun parseReleaseObject(obj: JSONObject): ReleaseUpdateInfo? {
         if (obj.optBoolean("draft", false)) return null
         val rawTag = obj.optString("tag_name", "").trim()
         if (rawTag.isEmpty()) return null
@@ -315,6 +408,7 @@ class AppUpdater(
         val curVer = currentVersion
         val latestClean = rawTag.trimStart('v', 'V')
         val newer = isNewer(curVer, rawTag)
+        val isPre = obj.optBoolean("prerelease", false) || rawTag.contains('-')
 
         val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty().lowercase()
         val preferX86 = primaryAbi.contains("x86")
@@ -355,6 +449,7 @@ class AppUpdater(
 
         return ReleaseUpdateInfo(
             hasUpdate = newer,
+            isPrerelease = isPre,
             currentVersion = curVer,
             latestVersion = latestClean,
             tagName = if (rawTag.startsWith("v")) rawTag else "v$rawTag",

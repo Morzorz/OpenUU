@@ -394,6 +394,8 @@ public sealed class SoftwareUpdateDialog : Window
         var metaParts = new List<string> { L10n.F("upd.dlg.meta_ver", AppVersion.Display) };
         if (info != null)
         {
+            if (info.IsPrerelease)
+                metaParts.Add($"[{L10n.T("upd.sheet.beta_badge")}]");
             if (!string.IsNullOrEmpty(info.FormattedDate))
                 metaParts.Add(L10n.F("upd.dlg.meta_date", info.FormattedDate));
             if (!string.IsNullOrEmpty(info.FormattedSize))

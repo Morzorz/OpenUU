@@ -201,6 +201,19 @@ struct SecurityAndQualityView: View {
                             .frame(maxWidth: 320)
                             Spacer()
                         }
+
+                        HStack {
+                            Text(L10n.t("settings.update_channel"))
+                                .frame(width: 128, alignment: .leading)
+                            Picker("", selection: $state.updater.channel) {
+                                ForEach(UpdateChannel.allCases) { ch in
+                                    Text(ch.label).tag(ch)
+                                }
+                            }
+                            .labelsHidden()
+                            .frame(maxWidth: 320)
+                            Spacer()
+                        }
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)

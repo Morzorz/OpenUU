@@ -365,6 +365,11 @@ struct SettingsLogsSheet: View {
                             Text(p.label).tag(p)
                         }
                     }
+                    Picker(L10n.t("settings.update_channel"), selection: $viewModel.updater.channel) {
+                        ForEach(MobileUpdateChannel.allCases) { ch in
+                            Text(ch.label).tag(ch)
+                        }
+                    }
                     HStack {
                         Button(viewModel.updater.isChecking ? L10n.t("settings.checking") : L10n.t("settings.check_now")) {
                             Task { await viewModel.updater.checkForUpdates(manual: true) }
