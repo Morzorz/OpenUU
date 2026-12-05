@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>OpenUU Window</title>
   <link id="dyn-favicon" rel="icon" type="image/png" href="/favicon.png" />
-  <link rel="stylesheet" href="./styles.css?v=0.8.0-exp.3" />
+  <link rel="stylesheet" href="./styles.css?v=0.8.0-exp.4" />
 </head>
 <body class="popup-mode">
   <header class="popup-bar">
@@ -35,7 +35,7 @@
   <textarea id="popup-ime" class="ime-proxy" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
 
   <script type="module">
-    import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp.3";
+    import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp.4";
 
     const FULL_DESKTOP_WINDOW_ID = 0x7fffff00;
     const params = new URLSearchParams(window.location.search);
@@ -100,6 +100,99 @@
     let suppressResizeSyncUntil = 0;
     let rawIconB64 = "";
     let badgeText = "";
+    let pendingMainFrame = null;
+    let pendingSubFrames = new Map();
+    let rafHandle = 0;
+    let lastPaintAt = 0;
+    let clickWatchTimer = null;
+    let lastAutoRecoverAt = 0;
+
+    function closeFrameIfClosable(src) {
+      if (src && typeof src.close === "function") {
+        try {
+          src.close();
+        } catch {}
+      }
+    }
+
+    function clearPendingFrames() {
+      if (rafHandle) {
+        cancelAnimationFrame(rafHandle);
+        rafHandle = 0;
+      }
+      if (pendingMainFrame) {
+        closeFrameIfClosable(pendingMainFrame);
+        pendingMainFrame = null;
+      }
+      for (const [, f] of pendingSubFrames.entries()) {
+        closeFrameIfClosable(f);
+      }
+      pendingSubFrames.clear();
+    }
+
+    function paintSourceNow(targetWindowId, frameSource) {
+      if (!frameSource) return false;
+      const fw = frameSource.displayWidth || frameSource.codedWidth || frameSource.width || 0;
+      const fh = frameSource.displayHeight || frameSource.codedHeight || frameSource.height || 0;
+      if (fw <= 0 || fh <= 0) return false;
+      if (targetWindowId === windowId) {
+        if (canvas.width !== fw || canvas.height !== fh) {
+          canvas.width = fw;
+          canvas.height = fh;
+        }
+        ctx.drawImage(frameSource, 0, 0);
+        lastPaintAt = performance.now();
+        return true;
+      }
+      const sub = subCanvases.get(targetWindowId);
+      if (sub) {
+        if (sub.canvas.width !== fw || sub.canvas.height !== fh) {
+          sub.canvas.width = fw;
+          sub.canvas.height = fh;
+        }
+        sub.ctx.drawImage(frameSource, 0, 0);
+        return true;
+      }
+      return false;
+    }
+
+    function flushPendingFrames() {
+      rafHandle = 0;
+      if (pendingMainFrame) {
+        const src = pendingMainFrame;
+        pendingMainFrame = null;
+        try {
+          paintSourceNow(windowId, src);
+        } finally {
+          closeFrameIfClosable(src);
+        }
+      }
+      if (pendingSubFrames.size > 0) {
+        for (const [subId, src] of Array.from(pendingSubFrames.entries())) {
+          pendingSubFrames.delete(subId);
+          try {
+            paintSourceNow(subId, src);
+          } finally {
+            closeFrameIfClosable(src);
+          }
+        }
+      }
+    }
+
+    function scheduleRender() {
+      if (!rafHandle) {
+        rafHandle = window.requestAnimationFrame(flushPendingFrames);
+      }
+    }
+
+    function triggerKeyframeRecoveryIfStale(minIdleMs = 1200) {
+      const now = performance.now();
+      if (now - lastAutoRecoverAt < 1400) return;
+      if (lastPaintAt === 0 || now - lastPaintAt >= minIdleMs) {
+        lastAutoRecoverAt = now;
+        postToMaster({ type: "popup_need_keyframe" });
+      }
+    }
 
     function fitPopupToRemoteSize(targetLogicalW, targetLogicalH) {
       if (didInitialFitSize || targetLogicalW <= 0 || targetLogicalH <= 0) return;
@@ -157,31 +250,36 @@
       };
     }
 
-    // Zero-copy same-origin direct frame drawing called synchronously by the master tab's WebCodecs decoder.
-    // Bypasses cross-window createImageBitmap + postMessage transfer stalls and ack deadlocks.
-    window.__openuuDrawFrame = (targetWindowId, frameSource) => {
-      if (!frameSource) return false;
-      const fw = frameSource.displayWidth || frameSource.codedWidth || frameSource.width || 0;
-      const fh = frameSource.displayHeight || frameSource.codedHeight || frameSource.height || 0;
-      if (fw <= 0 || fh <= 0) return false;
+    // Preferred zero-copy same-origin VSync presenter: accepts a cloned VideoFrame (owned by popup)
+    // and paints + closes it strictly inside THIS visible popup window's own requestAnimationFrame!
+    // This guarantees Chromium's compositor always commits updated IOSurfaces even when the master
+    // tab is occluded/backgrounded, without ever needing a window resize to trigger repaint.
+    window.__openuuSubmitFrame = (targetWindowId, ownedFrame) => {
+      if (!ownedFrame) return false;
+      if (document.visibilityState === "hidden") {
+        closeFrameIfClosable(ownedFrame);
+        return true;
+      }
       if (targetWindowId === windowId) {
-        if (canvas.width !== fw || canvas.height !== fh) {
-          canvas.width = fw;
-          canvas.height = fh;
-        }
-        ctx.drawImage(frameSource, 0, 0);
+        if (pendingMainFrame) closeFrameIfClosable(pendingMainFrame);
+        pendingMainFrame = ownedFrame;
+        scheduleRender();
         return true;
       }
-      const sub = subCanvases.get(targetWindowId);
-      if (sub) {
-        if (sub.canvas.width !== fw || sub.canvas.height !== fh) {
-          sub.canvas.width = fw;
-          sub.canvas.height = fh;
-        }
-        sub.ctx.drawImage(frameSource, 0, 0);
+      if (subCanvases.has(targetWindowId)) {
+        const prev = pendingSubFrames.get(targetWindowId);
+        if (prev) closeFrameIfClosable(prev);
+        pendingSubFrames.set(targetWindowId, ownedFrame);
+        scheduleRender();
         return true;
       }
+      closeFrameIfClosable(ownedFrame);
       return false;
+    };
+
+    // Synchronous direct draw (used for instant 0ms canvas snapshots and fallback when clone() unavailable)
+    window.__openuuDrawFrame = (targetWindowId, frameSource) => {
+      return paintSourceNow(targetWindowId, frameSource);
     };
 
     function postToMaster(msg, transfer = []) {
@@ -256,6 +354,16 @@
             modifiers: buildModifierMask(e, remoteOs),
           },
         });
+        // Self-healing watchdog: if a user click produces no newly painted frame within 550ms,
+        // nudge the master tab to request a fresh keyframe / recover any stalled decoder.
+        const paintBeforeClick = lastPaintAt;
+        if (clickWatchTimer) clearTimeout(clickWatchTimer);
+        clickWatchTimer = setTimeout(() => {
+          clickWatchTimer = null;
+          if (lastPaintAt === paintBeforeClick && document.visibilityState === "visible") {
+            triggerKeyframeRecoveryIfStale(500);
+          }
+        }, 550);
       });
 
       el.addEventListener("pointermove", (e) => {
@@ -484,9 +592,23 @@
 
     window.addEventListener("focus", () => {
       postToMaster({ type: "popup_control", cmd: { type: "focus_window", window_id: windowId } });
+      triggerKeyframeRecoveryIfStale(1200);
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        triggerKeyframeRecoveryIfStale(400);
+      } else {
+        clearPendingFrames();
+      }
+    });
+
+    window.addEventListener("pagehide", () => {
+      clearPendingFrames();
     });
 
     window.addEventListener("beforeunload", () => {
+      clearPendingFrames();
       postToMaster({ type: "popup_closed" });
     });
 
@@ -500,21 +622,10 @@
         const bmp = msg.bitmap;
         try {
           if (msg.targetWindowId === windowId) {
-            if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
-              canvas.width = bmp.width;
-              canvas.height = bmp.height;
-            }
-            ctx.drawImage(bmp, 0, 0);
+            paintSourceNow(windowId, bmp);
             postToMaster({ type: "popup_frame_ack", targetWindowId: windowId });
           } else {
-            const sub = subCanvases.get(msg.targetWindowId);
-            if (sub) {
-              if (sub.canvas.width !== bmp.width || sub.canvas.height !== bmp.height) {
-                sub.canvas.width = bmp.width;
-                sub.canvas.height = bmp.height;
-              }
-              sub.ctx.drawImage(bmp, 0, 0);
-            }
+            paintSourceNow(msg.targetWindowId, bmp);
           }
         } finally {
           bmp.close();

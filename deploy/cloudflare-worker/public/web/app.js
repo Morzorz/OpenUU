@@ -6,19 +6,19 @@
 // - Always-on-top Document Picture-in-Picture (Chrome/Edge 116+)
 // - Native CJK IME input, cross-OS shortcut translation, clipboard sync, drag-drop file transfer
 
-import { detectLang, setLang, t } from "./i18n.js?v=0.8.0-exp.3";
-import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp.3";
+import { detectLang, setLang, t } from "./i18n.js?v=0.8.0-exp.4";
+import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp.4";
 import {
   probeHevcWebCodecsSupport,
   WindowVideoDecoder,
   RemoteAudioPlayer,
-} from "./media.js?v=0.8.0-exp.3";
+} from "./media.js?v=0.8.0-exp.4";
 import {
   OpenUUHybridClient,
   DEFAULT_COORD_URL,
   DEFAULT_RELAY_URL,
   DEFAULT_RELAY_AUTH_TOKEN,
-} from "./transport.js?v=0.8.0-exp.3";
+} from "./transport.js?v=0.8.0-exp.4";
 
 // Tag the master workbench window so child pop-outs spawned by other pop-outs can resolve it directly.
 window.__openuuMaster = true;
@@ -667,25 +667,49 @@ function handleDecodedVideoFrame(windowId, frame, meta) {
     if (popup && (!popup.win || popup.win.closed)) {
       handlePopupClosed(parentId);
     } else if (popup && popup.win && !popup.win.closed) {
-      // Auto-promote readiness as soon as the same-origin popup exposes its direct renderer
+      // Auto-promote readiness as soon as the same-origin popup exposes its renderer
       // so we never stall even if an early `popup_ready` message raced with window.open().
+      let submitFrameFn = null;
       let directDrawFn = null;
       try {
+        if (typeof popup.win.__openuuSubmitFrame === "function") {
+          submitFrameFn = popup.win.__openuuSubmitFrame;
+        }
         if (typeof popup.win.__openuuDrawFrame === "function") {
           directDrawFn = popup.win.__openuuDrawFrame;
-          if (!popup.ready) {
-            popup.ready = true;
-            sendPopupMeta(parentId);
-            renderTelemetryBadge();
-          }
+        }
+        if ((submitFrameFn || directDrawFn) && !popup.ready) {
+          popup.ready = true;
+          sendPopupMeta(parentId);
+          renderTelemetryBadge();
         }
       } catch {
+        submitFrameFn = null;
         directDrawFn = null;
       }
 
       if (popup.ready) {
         let drawnDirectly = false;
-        if (directDrawFn) {
+        // Primary path: hand a zero-copy cloned VideoFrame to the popup so it draws & closes inside
+        // the popup's OWN visible requestAnimationFrame (prevents Chromium compositor stalls when
+        // the master tab is backgrounded/occluded behind the popup!).
+        if (submitFrameFn && typeof frame.clone === "function") {
+          let cloned = null;
+          try {
+            cloned = frame.clone();
+            drawnDirectly = Boolean(submitFrameFn(windowId, cloned));
+            cloned = null; // Ownership transferred to popup (it closes on draw or drop)
+          } catch (e) {
+            if (cloned) {
+              try {
+                cloned.close();
+              } catch {}
+            }
+            console.warn("[OpenUU Popup] rAF submit failed, trying direct/ImageBitmap fallback:", e);
+            drawnDirectly = false;
+          }
+        }
+        if (!drawnDirectly && directDrawFn) {
           try {
             drawnDirectly = Boolean(directDrawFn(windowId, frame));
           } catch (e) {
@@ -1242,6 +1266,13 @@ window.addEventListener("message", async (ev) => {
     if (popup) {
       popup.frameInFlight = false;
       popup.frameInFlightSince = 0;
+    }
+  } else if (msg.type === "popup_need_keyframe") {
+    const dec = state.decoders.get(wid);
+    if (dec && dec.stalledChunksSinceOutput >= 4) {
+      dec.resetAndRequestKeyframe();
+    } else {
+      state.client?.sendControl({ type: "request_keyframe", window_id: wid });
     }
   } else if (msg.type === "popup_control" && msg.cmd) {
     state.client?.sendControl(msg.cmd);

@@ -168,6 +168,10 @@ export class WindowVideoDecoder {
     this.lastPps = null;
     this.waitingForKey = true;
     this.closed = false;
+    this.lastKeyframeReqAt = 0;
+    this.lastOutputAt = 0;
+    this.stalledChunksSinceOutput = 0;
+    this.stalledSinceAt = 0;
 
     // Lightweight live telemetry
     this.fpsCount = 0;
@@ -192,6 +196,9 @@ export class WindowVideoDecoder {
         this.width = frame.displayWidth || frame.codedWidth || this.width;
         this.height = frame.displayHeight || frame.codedHeight || this.height;
         this.fpsCount += 1;
+        this.lastOutputAt = performance.now();
+        this.stalledChunksSinceOutput = 0;
+        this.stalledSinceAt = 0;
         this.onFrame(this.windowId, frame, {
           width: this.width,
           height: this.height,
@@ -208,6 +215,13 @@ export class WindowVideoDecoder {
     return this.decoder;
   }
 
+  requestKeyframeThrottled(minIntervalMs = 650) {
+    const now = performance.now();
+    if (now - this.lastKeyframeReqAt < minIntervalMs) return;
+    this.lastKeyframeReqAt = now;
+    if (this.onNeedKeyframe) this.onNeedKeyframe(this.windowId);
+  }
+
   resetAndRequestKeyframe() {
     if (this.decoder && this.decoder.state !== "closed") {
       try {
@@ -217,6 +231,9 @@ export class WindowVideoDecoder {
     this.decoder = null;
     this.configuredCodec = 0;
     this.waitingForKey = true;
+    this.stalledChunksSinceOutput = 0;
+    this.stalledSinceAt = 0;
+    this.lastKeyframeReqAt = performance.now();
     if (this.onNeedKeyframe) this.onNeedKeyframe(this.windowId);
   }
 
@@ -319,16 +336,33 @@ export class WindowVideoDecoder {
       }
     }
 
-    if (dec.state !== "configured" || slices.length === 0) return;
-
-    if (this.waitingForKey && !hasIdr) {
+    if (dec.state !== "configured" || slices.length === 0) {
+      // Keep nudging Host for SPS/PPS + IDR if unconfigured packets keep arriving
+      if (dec.state !== "configured") {
+        this.requestKeyframeThrottled(750);
+      }
       return;
     }
 
-    // Shed delta frames when decoder queue builds up so live interaction never lags
-    if (!hasIdr && dec.decodeQueueSize > 3) {
+    if (this.waitingForKey && !hasIdr) {
+      // Never get permanently stuck waiting for an IDR after a dropped/ignored keyframe request
+      this.requestKeyframeThrottled(650);
+      return;
+    }
+
+    // Shed delta frames only on sustained decoder backlog (> 8 frames) so minor background-tab jitter
+    // doesn't unnecessarily force a keyframe stall.
+    if (!hasIdr && dec.decodeQueueSize > 8) {
       this.waitingForKey = true;
-      if (this.onNeedKeyframe) this.onNeedKeyframe(this.windowId);
+      this.requestKeyframeThrottled(650);
+      return;
+    }
+
+    // Self-heal if chunks keep being fed for >1.5s without producing a single decoded output frame
+    // (e.g. hardware VideoDecoder stalled after GPU/window occlusion transition).
+    if (this.stalledChunksSinceOutput >= 12 && this.stalledSinceAt > 0 && now - this.stalledSinceAt > 1500) {
+      console.warn(`[OpenUU WebCodecs] window ${this.windowId} decoder output stalled; resetting`);
+      this.resetAndRequestKeyframe();
       return;
     }
 
@@ -341,6 +375,8 @@ export class WindowVideoDecoder {
           data: packed,
         })
       );
+      if (this.stalledChunksSinceOutput === 0) this.stalledSinceAt = now;
+      this.stalledChunksSinceOutput += 1;
       if (hasIdr) this.waitingForKey = false;
     } catch (e) {
       console.warn(`[OpenUU WebCodecs] decode chunk failed for window ${this.windowId}:`, e);
