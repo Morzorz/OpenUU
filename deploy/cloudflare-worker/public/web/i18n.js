@@ -1,9 +1,9 @@
-// Bilingual (Simplified Chinese / English) i18n dictionary for OpenUU Experimental Web Client
+// Bilingual (Simplified Chinese / English) i18n dictionary for OpenUU Web Client
 
 export const DICT = {
   "zh-CN": {
-    title: "OpenUU Web (实验版) — 浏览器直连远控与独立窗口",
-    expBadge: "实验性功能 v0.8.0-exp",
+    title: "OpenUU Web — 浏览器直连远控与独立窗口",
+    expBadge: "v0.8.0",
     installPwa: "安装为桌面应用（无地址栏独立窗）",
     installedPwa: "桌面应用模式已启用",
     backHome: "返回官网",
@@ -43,7 +43,7 @@ export const DICT = {
     modeP2pWan: "P2P 跨网直连",
     modeRelay: "加密中继兜底",
     modeRelayOldHost: "中继兜底（被控端需 v0.8.0）",
-    modeRelayHintOldHost: "被控端未响应 WebRTC P2P 升级请求，请确认被控端已更新至 v0.8.0-exp 版本",
+    modeRelayHintOldHost: "被控端未响应 WebRTC P2P 升级请求，请确认被控端已更新至 v0.8.0 或更高版本",
     modeRelayHintIce: "已收到被控端地址，但 UDP 直连超时（可能被防火墙、TUN 代理或对称 NAT 拦截）；若稍后打通将自动切回 P2P",
     modeRacing: "正在竞速 P2P...",
     sidebarApps: "远端应用",
@@ -91,8 +91,8 @@ export const DICT = {
     installNow: "一键安装",
   },
   en: {
-    title: "OpenUU Web (Experimental) — Browser P2P Remote Desktop & Pop-Out Windows",
-    expBadge: "Experimental v0.8.0-exp",
+    title: "OpenUU Web — Browser P2P Remote Desktop & Pop-Out Windows",
+    expBadge: "v0.8.0",
     installPwa: "Install Desktop App (Clean Pop-Out Windows)",
     installedPwa: "Desktop App Mode Active",
     backHome: "Website",
@@ -119,7 +119,7 @@ export const DICT = {
     recentTitle: "Recent Devices",
     recentEmpty: "No saved devices yet — successful connections appear here automatically",
     removeRecent: "Remove",
-    browserHintTitle: "Experimental Web Capabilities & Limits",
+    browserHintTitle: "Web Capabilities & Notes",
     browserHintBody:
       "Includes WebCodecs hardware decode, native CJK IME input, and multi-window pop-outs (install as Chrome/Edge app to hide address bars). Note: non-fullscreen windows still reserve Cmd/Ctrl+W — use the quick shortcut buttons instead.",
     capabilityOk: "WebCodecs hardware decode + WebRTC P2P supported",
@@ -132,7 +132,7 @@ export const DICT = {
     modeP2pWan: "P2P Direct",
     modeRelay: "Encrypted Relay",
     modeRelayOldHost: "Relay (Host < v0.8.0)",
-    modeRelayHintOldHost: "Remote host did not reply to WebRTC P2P upgrade — update Host to v0.8.0-exp for direct LAN/WAN P2P",
+    modeRelayHintOldHost: "Remote host did not reply to WebRTC P2P upgrade — update Host to v0.8.0+ for direct LAN/WAN P2P",
     modeRelayHintIce: "Received Host candidates, but direct UDP ICE timed out (firewall / TUN proxy / symmetric NAT); will still auto-upgrade if ICE connects",
     modeRacing: "Racing P2P...",
     sidebarApps: "Remote Apps",

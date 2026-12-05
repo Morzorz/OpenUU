@@ -18,6 +18,7 @@
   <img src="https://img.shields.io/badge/Windows-控制端%20%26%20被控端-0F172A?style=flat-square&logo=windows&logoColor=00A4EF" alt="Windows" />
   <img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-控制端-0F172A?style=flat-square&logo=ios&logoColor=white" alt="iOS" />
   <img src="https://img.shields.io/badge/Android-控制端%20%26%20被控端-0F172A?style=flat-square&logo=android&logoColor=3DDC84" alt="Android" />
+  <a href="https://openuu.1kb.ren/web/"><img src="https://img.shields.io/badge/Web-免安装网页端-0F172A?style=flat-square&logo=googlechrome&logoColor=white" alt="网页客户端" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-6366F1?style=flat-square" alt="MIT License" /></a>
   <a href="https://github.com/onekb/OpenUU/stargazers"><img src="https://img.shields.io/github/stars/onekb/OpenUU?style=flat-square&color=10B981" alt="GitHub Stars" /></a>
 </p>
@@ -97,7 +98,7 @@
 | **Windows** | ✅ 支持 | ✅ 支持 | 已可用（Windows 10 / 11，支持单应用窗口 + 整屏桌面） |
 | **iOS / iPadOS** | ✅ 支持 | — | 已可用（iPhone & iPad 原生硬解） |
 | **Android** | ✅ 支持 | ✅ 支持 | 已可用（双模式被控：基础整屏 + 多应用多独立窗口 / 分身直开） |
-| **Web 浏览器（实验版）** | 🧪 实验支持（`exp/web-client`） | — | 免安装网页端（`/web/`）：复用现有节点 `iroh` WASM 敲门兜底 + WebRTC P2P 直连升级 + WebCodecs 硬解 + 独立弹出窗口与可选 Chrome/Edge 桌面应用（PWA） |
+| **Web 浏览器** | ✅ 支持 | — | 已可用（[openuu.1kb.ren/web](https://openuu.1kb.ren/web/)）：免安装网页客户端，复用现有节点 `iroh` WASM 敲门兜底 + WebRTC P2P 直连升级 + WebCodecs 硬解 + 独立弹出窗口 / 置顶小窗与可选 Chrome/Edge 桌面应用（PWA） |
 
 > 欢迎点击右上角 **Star ⭐** 支持项目持续迭代，更多平台需求（如 Linux 端）或技术方案欢迎提交 [Issue](https://github.com/onekb/OpenUU/issues) 讨论。
 
@@ -114,6 +115,7 @@
 | **Windows (64 位 · 便携版)** | `OpenUU-*-Windows-x64.zip` | 控制端 + 被控端，免安装解压即用（Windows 10 / 11 `x64`） |
 | **Android (手机 / 平板)** | `OpenUU-*-Android-arm64.apk` | 控制端 + 被控端，需 Android 8.0+ (`arm64-v8a`) |
 | **iOS / iPadOS** | `OpenUU-*-iOS-unsigned.ipa` | 控制端，需 iOS 17.0+，未签名 IPA（需自签安装） |
+| **Web 浏览器** | [openuu.1kb.ren/web](https://openuu.1kb.ren/web/) / `OpenUU-*-Web-Client.zip` | 控制端，打开即用（支持 Chrome / Edge / Safari 26+ / Firefox，也可下载静态包自建托管） |
 
 > **⚠️ 关于系统安全提示（必看）**  
 > OpenUU 为个人发起的完全开源项目，**暂未购买 Apple Developer / Microsoft EV 代码签名与应用商店商业证书**，因此首次安装或打开时系统会弹出安全拦截提示，属正常现象。全部代码均在本仓库公开，有顾虑的朋友也可直接[从源码自行编译](#-开发者与源码构建)。
@@ -214,7 +216,7 @@ chmod +x scripts/build-ios.sh
 # 产物位置：./build/OpenUUMobile-iOS.app（真机）与 ./build/OpenUUMobile-Sim.app（模拟器）
 ```
 
-### 实验性网页客户端（WASM + 静态资源）
+### 网页客户端（WASM + 静态资源）
 ```bash
 chmod +x scripts/build-web.sh
 ./scripts/build-web.sh
@@ -223,7 +225,7 @@ chmod +x scripts/build-web.sh
 
 ### 目录说明
 - `crates/openuu-core`：Rust 跨平台核心（五层自动兜底传输、TLS 1.3 + Ed25519 信道绑定鉴权、纯 Rust `str0m` WebRTC P2P 被控端直连升级）
-- `crates/openuu-web`：实验性 WebAssembly（`wasm32-unknown-unknown`）网页端内核（`iroh` + `rustls-rustcrypto` + Protobuf 编解码）
+- `crates/openuu-web`：WebAssembly（`wasm32-unknown-unknown`）网页端内核（`iroh` + `rustls-rustcrypto` + RFC 9001 QUIC 加密 + Protobuf 编解码）
 - `crates/openuu-coord`：轻量级 9 位设备码寻址服务
 - `crates/openuu-cli`：命令行连通性测试与调试工具
 - `proto/openuu.proto`：跨平台 Protobuf v3 控制协议（H.264 / HEVC 双编码支持）

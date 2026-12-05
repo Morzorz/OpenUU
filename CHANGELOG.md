@@ -4,6 +4,52 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.8.0] - 2026-12-05
+
+### English
+
+#### 🌐 Official Browser Web Client (Zero Extra Servers · Direct WebRTC P2P · Independent Pop-Out Windows & PWA)
+- **Zero-install Web Client (`https://openuu.1kb.ren/web/` & `OpenUU-v0.8.0-Web-Client.zip`)**:
+  - **Hybrid Scheme B transport (`crates/openuu-core/src/webrtc_p2p.rs`, `crates/openuu-web`)**: Reuses existing `openuu-relay` via a pure-Rust `iroh` WASM core (with custom RFC 9001 QUIC packet/header protection on `rustls-rustcrypto`) for instant Ed25519 + PIN knocking, then races a pure-Rust `str0m` WebRTC DataChannel P2P upgrade (`openuu-ctrl` + `openuu-media`). On LAN, IPv6, and Cone NAT, media/input runs directly over P2P UDP (`0` relay bandwidth); on double Symmetric NAT, sessions fall back smoothly to `iroh-relay` with zero extra TURN/signaling servers required.
+  - **Independent Pop-Out OS Windows, Document PiP & Desktop PWA**:
+    - Pop any remote app or Full Desktop out into standalone OS windows (`window.open`) with 1:1 matched remote window dimensions, live drag-to-resize syncing, automatic child pop-out spawning when opening secondary windows from an already detached window, and clean docked-tab lifecycle (hiding detached tabs from the main bar, raising existing detached windows on sidebar click, and auto-docking back on close).
+    - Separate `kind == 1` secondary windows (e.g. mail/chat/viewer sub-windows) open in independent tabs with 16×16 app logos, while `kind == 2` transient context menus/popovers render in place over their parent window.
+    - Supports Always-on-Top Document Picture-in-Picture (Chromium 116+) with live resize sync, plus optional one-click Chrome/Edge PWA installation (`window-controls-overlay`) for clean address-bar-free windows.
+  - **WebCodecs Hardware Decoding & Self-Healing Video Pipeline**:
+    - Per-window `VideoDecoder` (H.264 + Retina/4K HEVC with true SPS `profile_tier_level` parsing and automatic H.264 fallback) and `AudioDecoder` + Web Audio API stereo playback with host-mute toggle.
+    - Host WebRTC backpressure threshold raised to `1 MiB` with throttled automatic `RequestKeyframe` recovery on P-frame shedding, paired with popup `requestAnimationFrame` + `VideoFrame.clone()` VSync presentation, 650ms keyframe retries, 1.5s output-stall decoder resets, and click/focus stale-frame watchdogs so Full Desktop and pop-out windows stay responsive.
+  - **Refined Obsidian Desktop UI**: Redesigned Connect Hub, Workbench, and Pop-Out Window with a neutral obsidian desktop-utility palette (`#09090b` / `#111113`), crisp inline SVG icons, macOS segmented controls, compact live toolbar, and tactile hardware keycap shortcuts (`⌘W` / `⌘C` / `⌘V` / `⌘Tab` / `⌘Space` / `Esc`) with native CJK IME and drag-and-drop file transfer.
+
+#### 🔄 Stable / Beta Update Channel Selector & LAN Discovery Reliability
+- **Dual-channel in-app updater (macOS / Windows / Android / iOS / Coord Worker)**:
+  - Extended `GET /v1/latest-release` with `?channel=stable|beta` and upgraded SemVer comparison across Rust core and all four native clients to full SemVer 2.0.0 prerelease precedence (`0.7.x < 0.8.0-exp.N < 0.8.0`).
+  - Added a persistent **Update Channel (`Stable (Recommended)` / `Beta (Experimental)`)** selector in Settings across all 10 languages, plus a dedicated orange **`BETA`** capsule badge whenever running or previewing a prerelease build.
+- **TUN-resilient LAN P2P candidate gathering**:
+  - Enumerates physical OS network interfaces directly via `if-addrs` and parallelizes STUN lookups so active TUN/VPN proxies (e.g. Clash/Surge) no longer hide real LAN IPv4/IPv6 addresses from P2P direct racing.
+
+### 简体中文
+
+#### 🌐 浏览器网页客户端正式版（零新增服务器 · WebRTC P2P 直连升级 · 独立弹出窗口与桌面 PWA）
+- **免安装网页客户端正式上线（`https://openuu.1kb.ren/web/` 及静态托管包 `OpenUU-v0.8.0-Web-Client.zip`）**：
+  - **零新增服务器的混合直连架构（`crates/openuu-core/src/webrtc_p2p.rs`、`crates/openuu-web`）**：网页端通过纯 Rust `iroh` WASM 内核（含基于 `rustls-rustcrypto` 的 RFC 9001 QUIC 加密）复用现有中继完成 Ed25519 + PIN 敲门鉴权，随后与宿主内置纯 Rust `str0m` 引擎并发竞速升级 WebRTC DataChannel P2P 直连（`openuu-ctrl` + `openuu-media`）。局域网、公网 IPv6 与普通宽带下音视频及键鼠全走纯 UDP 点对点直连（0 中转带宽）；双对称 NAT 自动平滑回退既有加密中继，无需额外搭设信令或 TURN 服务器。
+  - **多窗口独立弹出、置顶小窗（PiP）与可选桌面 PWA**：
+    - 支持将任意远端软件或整屏桌面一键拆出为本机独立窗口（`window.open`），新窗口 1:1 匹配被控端尺寸并支持拖边实时同步缩放；在独立窗口内打开二级窗口时继续以独立窗口弹出；已拆出窗口自动从主标签栏隐藏，再次点击左侧列表直接前置聚焦，关窗自动收回主标签页。
+    - 严格区分窗口拓扑：应用内二级正常窗口（`kind == 1`，如 QQ 邮件、独立聊天窗/看图窗）自动分 Tab 打开并展示 16×16 应用 Logo；右键菜单/临时浮层（`kind == 2`）原位叠加在父窗口内。
+    - 支持 Chrome/Edge 116+ 置顶文档画中画（Document PiP，支持拖边缩放同步），以及一键安装为桌面 PWA（`window-controls-overlay`）彻底隐藏独立窗地址栏。
+  - **WebCodecs 硬件解码与画面自愈链路**：
+    - 支持逐窗口 H.264 / HEVC（解析真实 SPS `profile_tier_level`，原生兼容 2K/Retina/4K 高分屏并在不支持时自动回退 H.264）硬解与 48kHz 立体声远程音频播放（支持控制被控端静音）。
+    - 主机端 WebRTC 媒体背压阈值提升至 `1 MiB` 并在丢 P 帧时自动触发节流 `RequestKeyframe` 关键帧恢复；网页端配合独立窗 `requestAnimationFrame` + `VideoFrame.clone()` 垂直同步渲染、650ms 关键帧重试、1.5s 解码停滞自复位以及点击/聚焦画面自愈看门狗，彻底解决整屏桌面与独立窗口点击透传但画面定格的问题。
+  - **全新黑曜石极简桌面风界面**：重构连接页、工作台与独立弹出窗视觉（`#09090b` / `#111113` 中性深色体系、统一线框矢量 SVG 图标、macOS 分段控件、连接态精简图标工具栏与实体键帽风快捷按键栏），支持原生中文输入法直打、剪贴板双向同步与拖拽传文件。
+
+#### 🔄 稳定版 / 测试版（Beta）双更新通道与局域网穿透增强
+- **全平台更新通道切换（macOS / Windows / Android / iOS / 寻址服务）**：
+  - 寻址服务 `GET /v1/latest-release` 新增 `?channel=stable|beta`，Rust 核心与四端原生客户端全面升级至完整 SemVer 2.0.0 预发布版本比对（`0.7.x < 0.8.0-exp.N < 0.8.0`，Beta 用户可直接无缝升级至正式版）。
+  - 四端设置页新增「更新通道」持久化切换（**稳定版（推荐）** / **测试版（Beta）**，支持全部 10 种语言），测试版构建在版本号旁展示醒目橙色 **`BETA`** 徽章。
+- **TUN 代理环境下的局域网 P2P 直连优化**：
+  - 主机端改用 `if-addrs` 直接枚举物理网卡真实局域网 IPv4 / 公网 IPv6 并行 STUN 探测，避免开启 Clash / Surge 等 TUN 代理后掩盖局域网直连地址导致误走中继。
+
+---
+
 ## [v0.8.0-exp.3] - 2026-12-05 (Experimental / 实验分支 `exp/web-client`)
 
 ### English

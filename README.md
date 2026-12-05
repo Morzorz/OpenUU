@@ -18,6 +18,7 @@
   <img src="https://img.shields.io/badge/Windows-Client%20%26%20Host-0F172A?style=flat-square&logo=windows&logoColor=00A4EF" alt="Windows" />
   <img src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-Client-0F172A?style=flat-square&logo=ios&logoColor=white" alt="iOS" />
   <img src="https://img.shields.io/badge/Android-Client%20%26%20Host-0F172A?style=flat-square&logo=android&logoColor=3DDC84" alt="Android" />
+  <a href="https://openuu.1kb.ren/web/"><img src="https://img.shields.io/badge/Web-Browser%20Client-0F172A?style=flat-square&logo=googlechrome&logoColor=white" alt="Web Client" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-6366F1?style=flat-square" alt="MIT License" /></a>
   <a href="https://github.com/onekb/OpenUU/stargazers"><img src="https://img.shields.io/github/stars/onekb/OpenUU?style=flat-square&color=10B981" alt="GitHub Stars" /></a>
 </p>
@@ -95,7 +96,7 @@ With traditional remote desktop tools, even checking a chat message, editing a f
 | **Windows** | ✅ Supported | ✅ Supported | Available (Windows 10 / 11, Single-App Window + Full Desktop) |
 | **iOS / iPadOS** | ✅ Supported | — | Available (Native hardware decoding on iPhone & iPad) |
 | **Android** | ✅ Supported | ✅ Supported | Available (Dual-mode host: Basic Full-Screen + Multi-Window App Streaming) |
-| **Web Browser (Experimental)** | 🧪 Experimental (`exp/web-client`) | — | Zero-install browser client (`/web/`): `iroh` WASM signaling/fallback + WebRTC P2P direct upgrade + WebCodecs + Pop-Out Windows & optional Chrome/Edge PWA |
+| **Web Browser** | ✅ Supported | — | Available ([openuu.1kb.ren/web](https://openuu.1kb.ren/web/)): zero-install browser client with `iroh` WASM signaling/fallback, direct WebRTC P2P upgrade, WebCodecs hardware decode, independent pop-out windows, Document PiP, and optional Chrome/Edge PWA |
 
 > If you find OpenUU useful, please give the repo a **Star ⭐**. Feel free to open an [Issue](https://github.com/onekb/OpenUU/issues) for additional platform requests (such as Linux) or technical proposals.
 
@@ -112,6 +113,7 @@ Download prebuilt binaries for all platforms from [**GitHub Releases**](https://
 | **Windows (64-bit Portable)** | `OpenUU-*-Windows-x64.zip` | Client & Host, extract and run with no installer (Windows 10 / 11 `x64`) |
 | **Android (Phone / Tablet)** | `OpenUU-*-Android-arm64.apk` | Client & Host, requires Android 8.0+ (`arm64-v8a`) |
 | **iOS / iPadOS** | `OpenUU-*-iOS-unsigned.ipa` | Client only, requires iOS 17.0+, unsigned IPA for sideloading |
+| **Web Browser** | [openuu.1kb.ren/web](https://openuu.1kb.ren/web/) / `OpenUU-*-Web-Client.zip` | Client only, zero-install in modern Chrome / Edge / Safari 26+ / Firefox (or self-host the static bundle) |
 
 > **⚠️ About OS Security Warnings (Important)**  
 > OpenUU is an independent open-source project and **does not currently hold commercial Apple Developer / Microsoft EV code-signing certificates**. Your OS may display a security prompt on first launch. All source code is public in this repository, and you can also [build directly from source](#-build-from-source).
@@ -212,7 +214,7 @@ chmod +x scripts/build-ios.sh
 # Output: ./build/OpenUUMobile-iOS.app (device) and ./build/OpenUUMobile-Sim.app (simulator)
 ```
 
-### Experimental Web Client (WASM + Static Assets)
+### Web Client (WASM + Static Assets)
 ```bash
 chmod +x scripts/build-web.sh
 ./scripts/build-web.sh
@@ -221,7 +223,7 @@ chmod +x scripts/build-web.sh
 
 ### Repository Structure
 - `crates/openuu-core`: Cross-platform Rust core (multi-path racing transport, TLS 1.3 + Ed25519 channel-bound auth, pure-Rust `str0m` WebRTC P2P Host upgrade)
-- `crates/openuu-web`: Experimental WebAssembly (`wasm32-unknown-unknown`) client core (`iroh` + `rustls-rustcrypto` + Protobuf codec)
+- `crates/openuu-web`: WebAssembly (`wasm32-unknown-unknown`) browser client core (`iroh` + `rustls-rustcrypto` + RFC 9001 QUIC crypto + Protobuf codec)
 - `crates/openuu-coord`: Lightweight 9-digit device-code signaling server
 - `crates/openuu-cli`: CLI connectivity testing and debugging tool
 - `proto/openuu.proto`: Cross-platform Protobuf v3 control protocol (H.264 / HEVC)

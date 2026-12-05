@@ -1,8 +1,8 @@
 {
   "id": "/web/",
-  "name": "OpenUU Web (Experimental)",
+  "name": "OpenUU Web",
   "short_name": "OpenUU Web",
-  "description": "Zero-install experimental Web client for OpenUU — P2P WebRTC remote desktop & independent application windows",
+  "description": "Zero-install Web client for OpenUU — P2P WebRTC remote desktop & independent application windows",
   "start_url": "/web/",
   "scope": "/web/",
   "display": "standalone",

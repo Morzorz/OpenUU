@@ -57,14 +57,14 @@ if [ -f "$ROOT_DIR/build/OpenUU-Windows-x64.zip" ]; then
 fi
 
 if [ -f "$ROOT_DIR/deploy/cloudflare-worker/public/web/pkg/openuu_web_bg.wasm" ]; then
-  echo "==> Packaging OpenUU-v${RELEASE_VERSION}-Web-Client.zip (Experimental Static Web Client)..."
+  echo "==> Packaging OpenUU-v${RELEASE_VERSION}-Web-Client.zip (Static Web Client)..."
   WEB_STAGE="$(mktemp -d "/tmp/openuu-web-stage.XXXXXX")"
   mkdir -p "$WEB_STAGE/web" "$WEB_STAGE/assets"
   ditto "$ROOT_DIR/deploy/cloudflare-worker/public/web" "$WEB_STAGE/web"
   ditto "$ROOT_DIR/deploy/cloudflare-worker/public/assets" "$WEB_STAGE/assets"
   cp "$ROOT_DIR/deploy/cloudflare-worker/public/favicon.png" "$WEB_STAGE/favicon.png"
   cat > "$WEB_STAGE/README.txt" << WEBEOF
-OpenUU Experimental Web Client (Static Bundle — v${RELEASE_VERSION})
+OpenUU Web Client (Static Bundle — v${RELEASE_VERSION})
 =============================================
 
 Quick local preview (no npm/build tools required):
@@ -79,7 +79,7 @@ Deploy on any static host (Cloudflare Workers/Pages, GitHub Pages, Nginx, Caddy)
 
 Note:
   For zero-relay WebRTC P2P direct upgrade, upgrade the remote OpenUU Host to
-  v${RELEASE_VERSION} (branch \`exp/web-client\`). Older Hosts still work over iroh-relay.
+  v${RELEASE_VERSION} or newer. Older Hosts still work over iroh-relay.
 WEBEOF
   (
     cd "$WEB_STAGE"
