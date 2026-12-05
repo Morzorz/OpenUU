@@ -661,13 +661,34 @@ pub async fn accept_client_session_guarded(
         .accept()
         .await
         .ok_or_else(|| OpenUUError::Protocol("host endpoint closed".into()))?;
-    let conn = incoming.await?;
+    accept_quinn_incoming_handshake(incoming, host_identity, expected_pin, limiter).await
+}
+
+/// Complete the QUIC + OpenUU `Hello` handshake for an already-accepted Quinn `Incoming`.
+/// Designed to run inside a spawned task so stalled or race-abandoned peers never block `endpoint.accept()`.
+pub async fn accept_quinn_incoming_handshake(
+    incoming: quinn::Incoming,
+    host_identity: &DeviceIdentity,
+    expected_pin: Option<&str>,
+    limiter: &PinRateLimiter,
+) -> Result<(Arc<PeerSession>, IncomingChannels, pb::Hello, Option<String>)> {
+    let conn = incoming.await.map_err(|e| {
+        debug!("quinn incoming aborted before handshake: {e}");
+        OpenUUError::PreHandshakeClosed(format!("{e}"))
+    })?;
     let remote_ip_key = conn.remote_address().ip().to_string();
-    let (ctrl_tx, ctrl_rx) = conn.open_or_accept_bi_server().await?;
     let backend = SessionBackend::Quinn(conn);
+    let mut guard = CloseOnDrop::new(backend);
+    let (ctrl_tx, ctrl_rx) = match guard.backend() {
+        SessionBackend::Quinn(c) => c.accept_bi().await.map_err(|e| {
+            debug!("quinn connection closed before Hello stream: {e}");
+            OpenUUError::PreHandshakeClosed(format!("{e}"))
+        })?,
+        SessionBackend::Iroh(_) => unreachable!(),
+    };
 
     complete_host_handshake(
-        backend,
+        guard.take(),
         BackendSendStream::Quinn(ctrl_tx),
         BackendRecvStream::Quinn(ctrl_rx),
         host_identity,
@@ -676,16 +697,6 @@ pub async fn accept_client_session_guarded(
         &remote_ip_key,
     )
     .await
-}
-
-trait QuinnAcceptBiExt {
-    async fn open_or_accept_bi_server(&self) -> Result<(SendStream, RecvStream)>;
-}
-
-impl QuinnAcceptBiExt for Connection {
-    async fn open_or_accept_bi_server(&self) -> Result<(SendStream, RecvStream)> {
-        Ok(self.accept_bi().await?)
-    }
 }
 
 /// Accept one incoming WAN/P2P `iroh` Client connection with brute-force rate limiting & Ed25519 trust check.
@@ -699,18 +710,34 @@ pub async fn accept_iroh_session(
         .accept()
         .await
         .ok_or_else(|| OpenUUError::Wan("iroh endpoint closed".into()))?;
-    let conn = incoming
-        .await
-        .map_err(|e| OpenUUError::Wan(format!("iroh accept handshake failed: {e}")))?;
+    accept_iroh_incoming_handshake(incoming, host_identity, expected_pin, limiter).await
+}
+
+/// Complete the Iroh QUIC + OpenUU `Hello` handshake for an already-accepted Iroh `Incoming`.
+/// Designed to run inside a spawned task so stalled or race-abandoned peers never block `endpoint.accept()`.
+pub async fn accept_iroh_incoming_handshake(
+    incoming: iroh::endpoint::Incoming,
+    host_identity: &DeviceIdentity,
+    expected_pin: Option<&str>,
+    limiter: &PinRateLimiter,
+) -> Result<(Arc<PeerSession>, IncomingChannels, pb::Hello, Option<String>)> {
+    let conn = incoming.await.map_err(|e| {
+        debug!("iroh incoming aborted before handshake: {e}");
+        OpenUUError::PreHandshakeClosed(format!("{e}"))
+    })?;
     let peer_key = conn.remote_id().to_string();
-    let (ctrl_tx, ctrl_rx) = conn
-        .accept_bi()
-        .await
-        .map_err(|e| OpenUUError::Wan(format!("iroh accept_bi failed: {e}")))?;
     let backend = SessionBackend::Iroh(conn);
+    let mut guard = CloseOnDrop::new(backend);
+    let (ctrl_tx, ctrl_rx) = match guard.backend() {
+        SessionBackend::Iroh(c) => c.accept_bi().await.map_err(|e| {
+            debug!("iroh connection closed before Hello stream: {e}");
+            OpenUUError::PreHandshakeClosed(format!("{e}"))
+        })?,
+        SessionBackend::Quinn(_) => unreachable!(),
+    };
 
     complete_host_handshake(
-        backend,
+        guard.take(),
         BackendSendStream::Iroh(ctrl_tx),
         BackendRecvStream::Iroh(ctrl_rx),
         host_identity,
@@ -719,6 +746,36 @@ pub async fn accept_iroh_session(
         &peer_key,
     )
     .await
+}
+
+struct CloseOnDrop {
+    backend: Option<SessionBackend>,
+    reason: &'static [u8],
+}
+
+impl CloseOnDrop {
+    fn new(backend: SessionBackend) -> Self {
+        Self {
+            backend: Some(backend),
+            reason: b"handshake aborted",
+        }
+    }
+
+    fn backend(&self) -> &SessionBackend {
+        self.backend.as_ref().expect("CloseOnDrop backend taken")
+    }
+
+    fn take(&mut self) -> SessionBackend {
+        self.backend.take().expect("CloseOnDrop backend taken")
+    }
+}
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        if let Some(b) = self.backend.take() {
+            b.close(0, self.reason);
+        }
+    }
 }
 
 async fn complete_host_handshake(
@@ -730,6 +787,7 @@ async fn complete_host_handshake(
     limiter: &PinRateLimiter,
     rate_limit_key: &str,
 ) -> Result<(Arc<PeerSession>, IncomingChannels, pb::Hello, Option<String>)> {
+    let mut guard = CloseOnDrop::new(backend);
     if let Err(_wait_secs) = limiter.check_allowed(rate_limit_key) {
         let ack = pb::ControlEnvelope {
             seq: 1,
@@ -743,7 +801,7 @@ async fn complete_host_handshake(
             })),
         };
         let _ = ctrl_tx.write_all(&encode_control(&ack)?).await;
-        backend.close(2, b"rate limited");
+        guard.take().close(2, b"rate limited");
         return Err(OpenUUError::PairingRejected(
             crate::wan::RATE_LIMIT_ERR.to_string(),
         ));
@@ -760,7 +818,7 @@ async fn complete_host_handshake(
     };
 
     let verified_peer_key =
-        verify_channel_auth_proof(&hello.public_key, &hello.device_id, &backend);
+        verify_channel_auth_proof(&hello.public_key, &hello.device_id, guard.backend());
 
     let pin_ok = match expected_pin {
         None => true,
@@ -787,7 +845,7 @@ async fn complete_host_handshake(
     }
 
     let host_proof = if pin_ok {
-        create_channel_auth_proof(host_identity, &backend)
+        create_channel_auth_proof(host_identity, guard.backend())
     } else {
         String::new()
     };
@@ -817,38 +875,128 @@ async fn complete_host_handshake(
     ctrl_tx.write_all(&encode_control(&ack)?).await?;
 
     if !pin_ok {
-        backend.close(1, b"invalid pin");
+        guard.take().close(1, b"invalid pin");
         return Err(OpenUUError::PairingRejected(reject_reason));
     }
 
-    let (session, channels) = spawn_session_loops(backend, ctrl_tx, ctrl_rx);
+    let (session, channels) = spawn_session_loops(guard.take(), ctrl_tx, ctrl_rx);
     Ok((session, channels, hello, verified_peer_key))
 }
 
-/// Connect to a OpenUU Host over direct QUIC (`ip:port`) and perform the Hello handshake.
-pub async fn connect_to_host(
-    client_identity: &DeviceIdentity,
-    host_addr: SocketAddr,
-    pairing_pin: &str,
-) -> Result<(Arc<PeerSession>, IncomingChannels, pb::HelloAck)> {
-    let (session, ch, ack, _fp, _pk) =
-        connect_to_host_pinned(client_identity, host_addr, pairing_pin, None).await?;
-    Ok((session, ch, ack))
+/// Phase 1 dialed QUIC transport (Direct Quinn or Iroh) that has finished TLS/path setup
+/// but has NOT opened the control stream or sent an application-level `Hello`.
+///
+/// Dropping this handle without calling [`PendingClientTransport::handshake`] immediately closes
+/// the underlying QUIC connection with reason `"race lost"`, so losing Happy-Eyeballs race candidates
+/// never establish or replace an active session on the Host.
+pub struct PendingClientTransport {
+    backend: Option<SessionBackend>,
+    host_cert_fp: Option<String>,
+    host_endpoint_id: Option<String>,
 }
 
-/// Connect to a OpenUU Host over direct QUIC (`ip:port`), optionally enforcing expected TLS cert fingerprint.
-pub async fn connect_to_host_pinned(
-    client_identity: &DeviceIdentity,
+impl PendingClientTransport {
+    pub fn link_telemetry(&self) -> Option<LinkTelemetry> {
+        self.backend.as_ref().map(|b| b.link_telemetry())
+    }
+
+    pub fn host_cert_fingerprint(&self) -> Option<&str> {
+        self.host_cert_fp.as_deref()
+    }
+
+    pub fn host_endpoint_id(&self) -> Option<&str> {
+        self.host_endpoint_id.as_deref()
+    }
+
+    pub fn close(mut self) {
+        if let Some(backend) = self.backend.take() {
+            backend.close(0, b"cancelled");
+        }
+    }
+
+    /// Phase 2: Open the control bidirectional stream and perform `Hello` / `HelloAck`
+    /// authentication on this single winning transport.
+    pub async fn handshake(
+        mut self,
+        client_identity: &DeviceIdentity,
+        pairing_pin: &str,
+    ) -> Result<(
+        Arc<PeerSession>,
+        IncomingChannels,
+        pb::HelloAck,
+        Option<String>,
+        Option<String>,
+    )> {
+        let backend = self
+            .backend
+            .take()
+            .ok_or_else(|| OpenUUError::Protocol("pending transport already consumed".into()))?;
+        let host_cert_fp = self.host_cert_fp.take();
+        let fallback_ep_id = self.host_endpoint_id.take();
+
+        let mut guard = CloseOnDrop::new(backend);
+        let (ctrl_tx, ctrl_rx) = match guard.backend() {
+            SessionBackend::Quinn(c) => {
+                let (tx, rx) = c.open_bi().await?;
+                (BackendSendStream::Quinn(tx), BackendRecvStream::Quinn(rx))
+            }
+            SessionBackend::Iroh(c) => {
+                let (tx, rx) = c
+                    .open_bi()
+                    .await
+                    .map_err(|e| OpenUUError::Wan(format!("iroh open_bi failed: {e}")))?;
+                (BackendSendStream::Iroh(tx), BackendRecvStream::Iroh(rx))
+            }
+        };
+
+        let (session, channels, ack, verified_host_pk) = complete_client_handshake(
+            guard.take(),
+            ctrl_tx,
+            ctrl_rx,
+            client_identity,
+            pairing_pin,
+        )
+        .await?;
+
+        Ok((
+            session,
+            channels,
+            ack,
+            host_cert_fp,
+            fallback_ep_id.or(verified_host_pk),
+        ))
+    }
+}
+
+impl Drop for PendingClientTransport {
+    fn drop(&mut self) {
+        if let Some(backend) = self.backend.take() {
+            backend.close(0, b"race lost");
+        }
+    }
+}
+
+pub fn format_iroh_tunnel_ready_step(telemetry: &LinkTelemetry) -> String {
+    let mode_zh = match telemetry.mode {
+        LinkMode::Lan => "局域网直连",
+        LinkMode::WanDirect => "P2P 直连",
+        LinkMode::WanRelay => "加密中继",
+    };
+    if telemetry.rtt_ms > 0 {
+        format!(
+            "网络隧道已打通（{mode_zh} · {}ms），正在校验访问密码与设备身份...",
+            telemetry.rtt_ms
+        )
+    } else {
+        format!("网络隧道已打通（{mode_zh}），正在校验访问密码与设备身份...")
+    }
+}
+
+/// Phase 1: Dial a direct QUIC (`ip:port`) transport without sending `Hello`.
+pub async fn dial_host_pinned(
     host_addr: SocketAddr,
-    pairing_pin: &str,
     expected_cert_fingerprint: Option<String>,
-) -> Result<(
-    Arc<PeerSession>,
-    IncomingChannels,
-    pb::HelloAck,
-    Option<String>,
-    Option<String>,
-)> {
+) -> Result<PendingClientTransport> {
     init_crypto();
     let verifier = PinnedOrTofuVerifier {
         expected_fingerprint: expected_cert_fingerprint,
@@ -879,50 +1027,47 @@ pub async fn connect_to_host_pinned(
 
     let conn = endpoint.connect(host_addr, "openuu.local")?.await?;
     let host_cert_fp = extract_quinn_peer_cert_fingerprint(&conn);
-    let (ctrl_tx, ctrl_rx) = conn.open_bi().await?;
-    let backend = SessionBackend::Quinn(conn);
-
-    let (session, channels, ack, verified_host_pk) = complete_client_handshake(
-        backend,
-        BackendSendStream::Quinn(ctrl_tx),
-        BackendRecvStream::Quinn(ctrl_rx),
-        client_identity,
-        pairing_pin,
-    )
-    .await?;
-
-    Ok((session, channels, ack, host_cert_fp, verified_host_pk))
+    Ok(PendingClientTransport {
+        backend: Some(SessionBackend::Quinn(conn)),
+        host_cert_fp,
+        host_endpoint_id: None,
+    })
 }
 
-/// Connect to a remote OpenUU Host over `iroh` (P2P IPv6/UDP hole-punching + HK/n0 Relay fallback).
-pub async fn connect_via_iroh(
-    endpoint: &iroh::Endpoint,
+/// Connect to a OpenUU Host over direct QUIC (`ip:port`) and perform the Hello handshake.
+pub async fn connect_to_host(
     client_identity: &DeviceIdentity,
-    target_addr: EndpointAddr,
+    host_addr: SocketAddr,
     pairing_pin: &str,
+) -> Result<(Arc<PeerSession>, IncomingChannels, pb::HelloAck)> {
+    let (session, ch, ack, _fp, _pk) =
+        connect_to_host_pinned(client_identity, host_addr, pairing_pin, None).await?;
+    Ok((session, ch, ack))
+}
+
+/// Connect to a OpenUU Host over direct QUIC (`ip:port`), optionally enforcing expected TLS cert fingerprint.
+pub async fn connect_to_host_pinned(
+    client_identity: &DeviceIdentity,
+    host_addr: SocketAddr,
+    pairing_pin: &str,
+    expected_cert_fingerprint: Option<String>,
 ) -> Result<(
     Arc<PeerSession>,
     IncomingChannels,
     pb::HelloAck,
-    String,
+    Option<String>,
+    Option<String>,
 )> {
-    connect_via_iroh_with_progress(endpoint, client_identity, target_addr, pairing_pin, |_| {}).await
+    let pending = dial_host_pinned(host_addr, expected_cert_fingerprint).await?;
+    pending.handshake(client_identity, pairing_pin).await
 }
 
-/// Same as [`connect_via_iroh`], emitting real-time step descriptions as NAT hole-punching,
-/// relay fallback, and TLS channel-bound `Hello` authentication progress.
-pub async fn connect_via_iroh_with_progress<F>(
+/// Phase 1: Dial an `iroh` P2P/Relay transport without sending `Hello`.
+pub async fn dial_iroh_with_progress<F>(
     endpoint: &iroh::Endpoint,
-    client_identity: &DeviceIdentity,
     target_addr: EndpointAddr,
-    pairing_pin: &str,
     mut on_step: F,
-) -> Result<(
-    Arc<PeerSession>,
-    IncomingChannels,
-    pb::HelloAck,
-    String,
-)>
+) -> Result<PendingClientTransport>
 where
     F: FnMut(&str),
 {
@@ -988,40 +1133,60 @@ where
         }
     };
 
-    let telemetry = inspect_iroh_connection(&conn);
-    let mode_zh = match telemetry.mode {
-        LinkMode::Lan => "局域网直连",
-        LinkMode::WanDirect => "P2P 直连",
-        LinkMode::WanRelay => "加密中继",
-    };
-    if telemetry.rtt_ms > 0 {
-        on_step(&format!(
-            "网络隧道已打通（{mode_zh} · {}ms），正在校验访问密码与设备身份...",
-            telemetry.rtt_ms
-        ));
-    } else {
-        on_step(&format!(
-            "网络隧道已打通（{mode_zh}），正在校验访问密码与设备身份..."
-        ));
-    }
-
     let host_endpoint_id = conn.remote_id().to_string();
-    let (ctrl_tx, ctrl_rx) = conn
-        .open_bi()
-        .await
-        .map_err(|e| OpenUUError::Wan(format!("iroh open_bi failed: {e}")))?;
-    let backend = SessionBackend::Iroh(conn);
+    Ok(PendingClientTransport {
+        backend: Some(SessionBackend::Iroh(conn)),
+        host_cert_fp: None,
+        host_endpoint_id: Some(host_endpoint_id),
+    })
+}
 
-    let (session, channels, ack, _) = complete_client_handshake(
-        backend,
-        BackendSendStream::Iroh(ctrl_tx),
-        BackendRecvStream::Iroh(ctrl_rx),
-        client_identity,
-        pairing_pin,
-    )
-    .await?;
+/// Connect to a remote OpenUU Host over `iroh` (P2P IPv6/UDP hole-punching + HK/n0 Relay fallback).
+pub async fn connect_via_iroh(
+    endpoint: &iroh::Endpoint,
+    client_identity: &DeviceIdentity,
+    target_addr: EndpointAddr,
+    pairing_pin: &str,
+) -> Result<(
+    Arc<PeerSession>,
+    IncomingChannels,
+    pb::HelloAck,
+    String,
+)> {
+    connect_via_iroh_with_progress(endpoint, client_identity, target_addr, pairing_pin, |_| {}).await
+}
 
-    Ok((session, channels, ack, host_endpoint_id))
+/// Same as [`connect_via_iroh`], emitting real-time step descriptions as NAT hole-punching,
+/// relay fallback, and TLS channel-bound `Hello` authentication progress.
+pub async fn connect_via_iroh_with_progress<F>(
+    endpoint: &iroh::Endpoint,
+    client_identity: &DeviceIdentity,
+    target_addr: EndpointAddr,
+    pairing_pin: &str,
+    mut on_step: F,
+) -> Result<(
+    Arc<PeerSession>,
+    IncomingChannels,
+    pb::HelloAck,
+    String,
+)>
+where
+    F: FnMut(&str),
+{
+    let pending = dial_iroh_with_progress(endpoint, target_addr, &mut on_step).await?;
+    if let Some(telemetry) = pending.link_telemetry() {
+        on_step(&format_iroh_tunnel_ready_step(&telemetry));
+    }
+    let host_endpoint_id = pending.host_endpoint_id().unwrap_or_default().to_string();
+    let (session, channels, ack, _cert_fp, verified_pk) =
+        pending.handshake(client_identity, pairing_pin).await?;
+
+    Ok((
+        session,
+        channels,
+        ack,
+        verified_pk.unwrap_or(host_endpoint_id),
+    ))
 }
 
 async fn complete_client_handshake(
@@ -1036,7 +1201,8 @@ async fn complete_client_handshake(
     pb::HelloAck,
     Option<String>,
 )> {
-    let client_proof = create_channel_auth_proof(client_identity, &backend);
+    let mut guard = CloseOnDrop::new(backend);
+    let client_proof = create_channel_auth_proof(client_identity, guard.backend());
     let hello = pb::ControlEnvelope {
         seq: 1,
         payload: Some(pb::control_envelope::Payload::Hello(pb::Hello {
@@ -1064,8 +1230,8 @@ async fn complete_client_handshake(
         return Err(OpenUUError::PairingRejected(ack.reason));
     }
 
-    let verified_host_pk = verify_channel_auth_proof(&ack.public_key, &ack.device_id, &backend);
-    let (session, channels) = spawn_session_loops(backend, ctrl_tx, ctrl_rx);
+    let verified_host_pk = verify_channel_auth_proof(&ack.public_key, &ack.device_id, guard.backend());
+    let (session, channels) = spawn_session_loops(guard.take(), ctrl_tx, ctrl_rx);
     Ok((session, channels, ack, verified_host_pk))
 }
 
@@ -1714,5 +1880,145 @@ mod tests {
         host_sess.close();
         host_ep.close().await;
         client_ep.close().await;
+    }
+
+    #[tokio::test]
+    async fn two_phase_race_loser_drop_never_triggers_host_session() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        for direct_wins in [true, false] {
+            let host_id = DeviceIdentity::ephemeral("DualPath-Host").unwrap();
+            let client_id = DeviceIdentity::ephemeral("DualPath-Client").unwrap();
+            let pin = "742913";
+
+            let quinn_ep = bind_host_endpoint(&host_id, "127.0.0.1:0".parse().unwrap()).unwrap();
+            let quinn_addr = quinn_ep.local_addr().unwrap();
+            let iroh_host_ep = bind_iroh_endpoint(&host_id, true).await.unwrap();
+            let iroh_client_ep = bind_iroh_endpoint(&client_id, true).await.unwrap();
+            let iroh_target = OpenUUTicket::from_endpoint(&iroh_host_ep, &host_id, 0)
+                .to_endpoint_addr(&[])
+                .unwrap();
+
+            let completed_sessions = Arc::new(AtomicUsize::new(0));
+            let pre_handshake_closed = Arc::new(AtomicUsize::new(0));
+            let limiter = PinRateLimiter::default();
+
+            let (host_sess_tx, mut host_sess_rx) = mpsc::channel(4);
+
+            // Spawn Host LAN Quinn concurrent acceptor
+            let q_ep = quinn_ep.clone();
+            let q_id = host_id.clone();
+            let q_lim = limiter.clone();
+            let q_done = Arc::clone(&completed_sessions);
+            let q_pre = Arc::clone(&pre_handshake_closed);
+            let q_tx = host_sess_tx.clone();
+            let q_task = tokio::spawn(async move {
+                if let Some(inc) = q_ep.accept().await {
+                    match accept_quinn_incoming_handshake(inc, &q_id, Some(pin), &q_lim).await {
+                        Ok((sess, ch, _hello, _pk)) => {
+                            q_done.fetch_add(1, Ordering::SeqCst);
+                            let _ = q_tx.send((sess, ch)).await;
+                        }
+                        Err(OpenUUError::PreHandshakeClosed(_)) => {
+                            q_pre.fetch_add(1, Ordering::SeqCst);
+                        }
+                        Err(e) => panic!("unexpected quinn accept error: {e}"),
+                    }
+                }
+            });
+
+            // Spawn Host WAN Iroh concurrent acceptor
+            let i_ep = iroh_host_ep.clone();
+            let i_id = host_id.clone();
+            let i_lim = limiter.clone();
+            let i_done = Arc::clone(&completed_sessions);
+            let i_pre = Arc::clone(&pre_handshake_closed);
+            let i_tx = host_sess_tx.clone();
+            let i_task = tokio::spawn(async move {
+                if let Some(inc) = i_ep.accept().await {
+                    match accept_iroh_incoming_handshake(inc, &i_id, Some(pin), &i_lim).await {
+                        Ok((sess, ch, _hello, _pk)) => {
+                            i_done.fetch_add(1, Ordering::SeqCst);
+                            let _ = i_tx.send((sess, ch)).await;
+                        }
+                        Err(OpenUUError::PreHandshakeClosed(_)) => {
+                            i_pre.fetch_add(1, Ordering::SeqCst);
+                        }
+                        Err(e) => panic!("unexpected iroh accept error: {e}"),
+                    }
+                }
+            });
+
+            // Force worst-case simultaneous arrival: BOTH Phase 1 transports connect completely
+            // BEFORE either one starts Phase 2 (`Hello`).
+            let (direct_pending, iroh_pending) = tokio::join!(
+                dial_host_pinned(quinn_addr, None),
+                dial_iroh_with_progress(&iroh_client_ep, iroh_target, |_| {}),
+            );
+            let direct_pending = direct_pending.expect("direct Phase 1 dial must succeed");
+            let iroh_pending = iroh_pending.expect("iroh Phase 1 dial must succeed");
+
+            // Drop the loser first (mirroring `race_set.shutdown().await`), then handshake winner.
+            let winner = if direct_wins {
+                drop(iroh_pending);
+                direct_pending
+            } else {
+                drop(direct_pending);
+                iroh_pending
+            };
+
+            let (client_sess, _client_ch, ack, _fp, _pk) =
+                winner.handshake(&client_id, pin).await.unwrap();
+            assert!(ack.accepted);
+
+            let (host_sess, mut host_ch) =
+                tokio::time::timeout(Duration::from_secs(3), host_sess_rx.recv())
+                    .await
+                    .expect("host must accept winning session")
+                    .unwrap();
+
+            tokio::time::timeout(Duration::from_secs(3), q_task)
+                .await
+                .unwrap()
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(3), i_task)
+                .await
+                .unwrap()
+                .unwrap();
+
+            assert_eq!(
+                completed_sessions.load(Ordering::SeqCst),
+                1,
+                "exactly one session must complete Hello when direct_wins={direct_wins}"
+            );
+            assert_eq!(
+                pre_handshake_closed.load(Ordering::SeqCst),
+                1,
+                "dropped race loser must resolve cleanly as PreHandshakeClosed when direct_wins={direct_wins}"
+            );
+
+            // Prove winning session remains healthy and passes control frames
+            let ping = pb::ControlEnvelope {
+                seq: 7,
+                payload: Some(pb::control_envelope::Payload::TextCommit(
+                    pb::TextCommitEvent {
+                        window_id: 1,
+                        text: format!("winner-direct-{direct_wins}"),
+                    },
+                )),
+            };
+            client_sess.send_control(&ping).await.unwrap();
+            let got = tokio::time::timeout(Duration::from_secs(2), host_ch.control_rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(got, ping);
+
+            client_sess.close();
+            host_sess.close();
+            quinn_ep.close(0u32.into(), b"test done");
+            iroh_host_ep.close().await;
+            iroh_client_ep.close().await;
+        }
     }
 }

@@ -12,7 +12,7 @@ namespace OpenUU.Shared;
 
 public static class AppVersion
 {
-    public const string Fallback = "0.7.17";
+    public const string Fallback = "0.7.19";
 
     public static string Current
     {

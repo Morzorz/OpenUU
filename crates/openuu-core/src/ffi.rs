@@ -24,9 +24,15 @@ use crate::identity::{
 };
 use crate::protocol::{pb, AudioCodec, AudioFrame, VideoCodec, VideoFrame, MAX_AUDIO_FRAME_LEN};
 use crate::transport::{
-    accept_client_session_guarded, accept_iroh_session, bind_host_endpoint, connect_to_host_pinned,
-    connect_via_iroh_with_progress, resolve_host_socket_addr, IncomingChannels, PeerSession,
+    accept_iroh_incoming_handshake, accept_quinn_incoming_handshake, bind_host_endpoint,
+    connect_to_host_pinned, connect_via_iroh_with_progress, dial_host_pinned,
+    dial_iroh_with_progress, format_iroh_tunnel_ready_step, resolve_host_socket_addr,
+    IncomingChannels, PeerSession, PendingClientTransport,
 };
+
+const HOST_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(12);
+const MAX_CONCURRENT_HOST_HANDSHAKES: usize = 32;
+const CLIENT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(12);
 use crate::wan::{
     bind_iroh_endpoint_with_port, compute_pin_proof_hex, coord_register_heartbeat,
     coord_resolve_batch, coord_resolve_code, coord_resolve_endpoint, is_lan_or_private_ip,
@@ -875,6 +881,8 @@ fn attach_session_callbacks(
 
     let session_alive = Arc::new(AtomicBool::new(true));
     let alive_ctrl = Arc::clone(&session_alive);
+    let session_for_ctrl = Arc::clone(&session);
+    let active_for_ctrl = Arc::clone(&active_session);
     tokio::spawn(async move {
         let _iroh_client_lease = iroh_client_lease;
         while let Some(env) = channels.control_rx.recv().await {
@@ -886,7 +894,28 @@ fn attach_session_callbacks(
             }
         }
         alive_ctrl.store(false, Ordering::Relaxed);
-        emit_status(on_status, ctx, disconnect_msg);
+        // Only clear `active_session` and emit `disconnect_msg` if THIS session is still the
+        // active one. A replaced session (or one already closed via `openuu_disconnect` /
+        // `openuu_stop_host`) must not emit a spurious disconnect that tears down a live successor.
+        let was_active = active_for_ctrl
+            .lock()
+            .ok()
+            .map(|mut guard| {
+                if guard
+                    .as_ref()
+                    .map(|cur| Arc::ptr_eq(cur, &session_for_ctrl))
+                    .unwrap_or(false)
+                {
+                    guard.take();
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
+        if was_active {
+            emit_status(on_status, ctx, disconnect_msg);
+        }
     });
 
     tokio::spawn(async move {
@@ -926,12 +955,21 @@ fn attach_session_callbacks(
     });
 
     // Link path & RTT monitor (detects seamless Relay -> Direct P2P upgrade!)
+    let active_for_link = Arc::clone(&active_session);
     tokio::spawn(async move {
         let mut last_mode = initial_link.mode;
         let mut last_rtt = initial_link.rtt_ms;
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
             if !session_alive.load(Ordering::Relaxed) {
+                break;
+            }
+            let still_active = active_for_link
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(|cur| Arc::ptr_eq(cur, &session)))
+                .unwrap_or(false);
+            if !still_active {
                 break;
             }
             let cur = session.link_telemetry();
@@ -1506,56 +1544,84 @@ pub unsafe extern "C" fn openuu_start_host(
         ),
     );
 
-    // 1. Spawn LAN / Dual-Stack IPv6 Quinn accept loop
+    // 1. Spawn LAN / Dual-Stack IPv6 Quinn accept loop (concurrent per-connection handshakes
+    //    so stalled or race-abandoned peers never block accepting subsequent connections).
     let identity_arc_lan = Arc::clone(&rt.identity);
     let active_session_lan = Arc::clone(&rt.active_session);
     let audio_cb_lan = Arc::clone(&rt.audio_cb);
+    let host_running_lan = Arc::clone(&rt.host_running);
     let limiter_lan = rt.pin_limiter.clone();
     let pin_lan = pin.clone();
+    let lan_handshake_sem = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_HOST_HANDSHAKES));
     rt.tokio_rt.spawn(async move {
-        loop {
-            let cur_id = identity_arc_lan.lock().unwrap().clone();
-            match accept_client_session_guarded(&endpoint, &cur_id, Some(&pin_lan), &limiter_lan)
+        while let Some(incoming) = endpoint.accept().await {
+            if !host_running_lan.load(Ordering::SeqCst) {
+                incoming.refuse();
+                break;
+            }
+            let Ok(permit) = Arc::clone(&lan_handshake_sem).try_acquire_owned() else {
+                incoming.refuse();
+                continue;
+            };
+            let identity_arc = Arc::clone(&identity_arc_lan);
+            let active_session = Arc::clone(&active_session_lan);
+            let audio_cb = Arc::clone(&audio_cb_lan);
+            let host_running = Arc::clone(&host_running_lan);
+            let limiter = limiter_lan.clone();
+            let pin = pin_lan.clone();
+            tokio::spawn(async move {
+                let _permit = permit;
+                let cur_id = identity_arc.lock().unwrap().clone();
+                match tokio::time::timeout(
+                    HOST_HANDSHAKE_TIMEOUT,
+                    accept_quinn_incoming_handshake(incoming, &cur_id, Some(&pin), &limiter),
+                )
                 .await
-            {
-                Ok((session, channels, hello, verified_pk)) => {
-                    if let Some(pk) = verified_pk {
-                        if let Ok(mut guard) = identity_arc_lan.lock() {
-                            let _ = guard.trust_peer(TrustedPeer {
-                                device_id: hello.device_id.clone(),
-                                device_name: hello.device_name.clone(),
-                                cert_fingerprint: String::new(),
-                                endpoint_id: pk,
-                                device_code: String::new(),
-                                last_relay_url: String::new(),
-                                last_ticket: String::new(),
-                                last_connected_ms: now_epoch_ms(),
-                            });
+                {
+                    Ok(Ok((session, channels, hello, verified_pk))) => {
+                        if !host_running.load(Ordering::SeqCst) {
+                            session.close();
+                            return;
+                        }
+                        if let Some(pk) = verified_pk {
+                            if let Ok(mut guard) = identity_arc.lock() {
+                                let _ = guard.trust_peer(TrustedPeer {
+                                    device_id: hello.device_id.clone(),
+                                    device_name: hello.device_name.clone(),
+                                    cert_fingerprint: String::new(),
+                                    endpoint_id: pk,
+                                    device_code: String::new(),
+                                    last_relay_url: String::new(),
+                                    last_ticket: String::new(),
+                                    last_connected_ms: now_epoch_ms(),
+                                });
+                            }
+                        }
+                        let conn_msg = format!("client connected: {} (LAN/IP)", hello.device_name);
+                        attach_session_callbacks(
+                            session,
+                            channels,
+                            active_session,
+                            audio_cb,
+                            on_control,
+                            on_video,
+                            on_status,
+                            ctx,
+                            &conn_msg,
+                            "client disconnected",
+                            None,
+                        );
+                    }
+                    Ok(Err(crate::error::OpenUUError::PreHandshakeClosed(_))) => {}
+                    Ok(Err(e)) => {
+                        let msg = format!("{e}");
+                        if !msg.contains("closed") && host_running.load(Ordering::SeqCst) {
+                            emit_status(on_status, ctx, &format!("accept error: {e}"));
                         }
                     }
-                    let conn_msg = format!("client connected: {} (LAN/IP)", hello.device_name);
-                    attach_session_callbacks(
-                        session,
-                        channels,
-                        Arc::clone(&active_session_lan),
-                        Arc::clone(&audio_cb_lan),
-                        on_control,
-                        on_video,
-                        on_status,
-                        ctx,
-                        &conn_msg,
-                        "client disconnected",
-                        None,
-                    );
+                    Err(_) => {}
                 }
-                Err(e) => {
-                    let msg = format!("{e}");
-                    if msg.contains("closed") {
-                        break;
-                    }
-                    emit_status(on_status, ctx, &format!("accept error: {e}"));
-                }
-            }
+            });
         }
     });
 
@@ -1766,13 +1832,15 @@ pub unsafe extern "C" fn openuu_start_host(
 
             // Accept incoming WAN Iroh P2P / Relay connections on the shared endpoint.
             // Uses level-triggered `stop_rx` so stopping Host exits cleanly without closing
-            // the shared endpoint when outbound client sessions are still active.
+            // the shared endpoint when outbound client sessions are still active, and spawns
+            // each handshake concurrently so abandoned race probes never stall accept().
+            let wan_handshake_sem =
+                Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_HOST_HANDSHAKES));
             loop {
                 if *stop_rx.borrow() || !host_running.load(Ordering::SeqCst) {
                     break;
                 }
-                let cur_id = identity_arc_wan.lock().unwrap().clone();
-                let accept_res = tokio::select! {
+                let incoming_opt = tokio::select! {
                     biased;
                     changed = stop_rx.changed() => {
                         if changed.is_err() || *stop_rx.borrow() {
@@ -1780,53 +1848,88 @@ pub unsafe extern "C" fn openuu_start_host(
                         }
                         continue;
                     }
-                    res = accept_iroh_session(&iroh_ep, &cur_id, Some(&pin_wan), &limiter_wan) => res,
+                    inc = iroh_ep.accept() => inc,
                 };
-                match accept_res {
-                    Ok((session, channels, hello, verified_pk)) => {
-                        if let Some(pk) = verified_pk {
-                            if let Ok(mut guard) = identity_arc_wan.lock() {
-                                let _ = guard.trust_peer(TrustedPeer {
-                                    device_id: hello.device_id.clone(),
-                                    device_name: hello.device_name.clone(),
-                                    cert_fingerprint: String::new(),
-                                    endpoint_id: pk,
-                                    device_code: String::new(),
-                                    last_relay_url: String::new(),
-                                    last_ticket: String::new(),
-                                    last_connected_ms: now_epoch_ms(),
-                                });
+                let Some(incoming) = incoming_opt else {
+                    break;
+                };
+                if *stop_rx.borrow() || !host_running.load(Ordering::SeqCst) {
+                    incoming.refuse();
+                    break;
+                }
+                let Ok(permit) = Arc::clone(&wan_handshake_sem).try_acquire_owned() else {
+                    incoming.refuse();
+                    continue;
+                };
+                let identity_arc = Arc::clone(&identity_arc_wan);
+                let active_session = Arc::clone(&active_session_wan);
+                let audio_cb = Arc::clone(&audio_cb_wan);
+                let host_running_task = Arc::clone(&host_running);
+                let stop_rx_task = stop_rx.clone();
+                let limiter = limiter_wan.clone();
+                let pin = pin_wan.clone();
+                tokio::spawn(async move {
+                    let _permit = permit;
+                    let cur_id = identity_arc.lock().unwrap().clone();
+                    match tokio::time::timeout(
+                        HOST_HANDSHAKE_TIMEOUT,
+                        accept_iroh_incoming_handshake(incoming, &cur_id, Some(&pin), &limiter),
+                    )
+                    .await
+                    {
+                        Ok(Ok((session, channels, hello, verified_pk))) => {
+                            if *stop_rx_task.borrow() || !host_running_task.load(Ordering::SeqCst) {
+                                session.close();
+                                return;
+                            }
+                            if let Some(pk) = verified_pk {
+                                if let Ok(mut guard) = identity_arc.lock() {
+                                    let _ = guard.trust_peer(TrustedPeer {
+                                        device_id: hello.device_id.clone(),
+                                        device_name: hello.device_name.clone(),
+                                        cert_fingerprint: String::new(),
+                                        endpoint_id: pk,
+                                        device_code: String::new(),
+                                        last_relay_url: String::new(),
+                                        last_ticket: String::new(),
+                                        last_connected_ms: now_epoch_ms(),
+                                    });
+                                }
+                            }
+                            let link = session.link_telemetry();
+                            let conn_msg = format!(
+                                "client connected: {} ({}, {}ms)",
+                                hello.device_name,
+                                link.mode.as_str(),
+                                link.rtt_ms
+                            );
+                            attach_session_callbacks(
+                                session,
+                                channels,
+                                active_session,
+                                audio_cb,
+                                on_control,
+                                on_video,
+                                on_status,
+                                ctx,
+                                &conn_msg,
+                                "client disconnected",
+                                None,
+                            );
+                        }
+                        Ok(Err(crate::error::OpenUUError::PreHandshakeClosed(_))) => {}
+                        Ok(Err(e)) => {
+                            let msg = format!("{e}");
+                            if !msg.contains("closed")
+                                && !*stop_rx_task.borrow()
+                                && host_running_task.load(Ordering::SeqCst)
+                            {
+                                emit_status(on_status, ctx, &format!("wan accept error: {e}"));
                             }
                         }
-                        let link = session.link_telemetry();
-                        let conn_msg = format!(
-                            "client connected: {} ({}, {}ms)",
-                            hello.device_name,
-                            link.mode.as_str(),
-                            link.rtt_ms
-                        );
-                        attach_session_callbacks(
-                            session,
-                            channels,
-                            Arc::clone(&active_session_wan),
-                            Arc::clone(&audio_cb_wan),
-                            on_control,
-                            on_video,
-                            on_status,
-                            ctx,
-                            &conn_msg,
-                            "client disconnected",
-                            None,
-                        );
+                        Err(_) => {}
                     }
-                    Err(e) => {
-                        let msg = format!("{e}");
-                        if msg.contains("closed") {
-                            break;
-                        }
-                        emit_status(on_status, ctx, &format!("wan accept error: {e}"));
-                    }
-                }
+                });
             }
         });
     }
@@ -2538,25 +2641,32 @@ unsafe fn openuu_connect_smart_inner(
             })
             .unwrap_or_default();
 
-        enum RaceOutcome {
-            DirectWin {
+        // Phase 1: Race QUIC transport establishment ONLY (no `Hello` sent during the race).
+        // Once the first transport connects, abort and drain all losing tasks so their
+        // `PendingClientTransport` handles immediately close with `"race lost"`, then execute
+        // Phase 2 (`Hello` / `HelloAck`) on the single winner.
+        enum DialRaceOutcome {
+            DirectReady {
                 is_lan: bool,
-                session: Arc<PeerSession>,
-                channels: IncomingChannels,
-                ack: pb::HelloAck,
-                cert_fp: Option<String>,
-                verified_pk: Option<String>,
+                transport: PendingClientTransport,
             },
-            IrohDone(
-                crate::error::Result<(
-                    Arc<PeerSession>,
-                    IncomingChannels,
-                    pb::HelloAck,
-                    String,
-                    SharedIrohClientLease,
-                )>,
-            ),
+            IrohReady {
+                transport: PendingClientTransport,
+                client_lease: SharedIrohClientLease,
+            },
+            IrohFailed(crate::error::OpenUUError),
             DirectFailed(crate::error::OpenUUError),
+        }
+
+        enum DialWinner {
+            Direct {
+                is_lan: bool,
+                transport: PendingClientTransport,
+            },
+            Iroh {
+                transport: PendingClientTransport,
+                client_lease: SharedIrohClientLease,
+            },
         }
 
         let dial_timeout = Duration::from_secs(22);
@@ -2566,34 +2676,26 @@ unsafe fn openuu_connect_smart_inner(
             dial_timeout
         };
 
-        let mut race_set: tokio::task::JoinSet<RaceOutcome> = tokio::task::JoinSet::new();
+        let mut race_set: tokio::task::JoinSet<DialRaceOutcome> = tokio::task::JoinSet::new();
 
         if let Some((lan_sa, expected_fp)) = same_subnet_lan_sa.clone() {
             emit_step(&format!(
                 "检测到同网段内网地址 {}，正在并发竞速内网直连与跨网穿透...",
                 lan_sa.ip()
             ));
-            let id_lan = cur_id.clone();
-            let pin_lan = pin_owned.clone();
             race_set.spawn(async move {
                 match tokio::time::timeout(
                     Duration::from_millis(1200),
-                    connect_to_host_pinned(&id_lan, lan_sa, &pin_lan, expected_fp),
+                    dial_host_pinned(lan_sa, expected_fp),
                 )
                 .await
                 {
-                    Ok(Ok((session, channels, ack, cert_fp, verified_pk))) => {
-                        RaceOutcome::DirectWin {
-                            is_lan: true,
-                            session,
-                            channels,
-                            ack,
-                            cert_fp,
-                            verified_pk,
-                        }
-                    }
-                    Ok(Err(e)) => RaceOutcome::DirectFailed(e),
-                    Err(_) => RaceOutcome::DirectFailed(crate::error::OpenUUError::Wan(
+                    Ok(Ok(transport)) => DialRaceOutcome::DirectReady {
+                        is_lan: true,
+                        transport,
+                    },
+                    Ok(Err(e)) => DialRaceOutcome::DirectFailed(e),
+                    Err(_) => DialRaceOutcome::DirectFailed(crate::error::OpenUUError::Wan(
                         "lan direct timeout".into(),
                     )),
                 }
@@ -2601,27 +2703,19 @@ unsafe fn openuu_connect_smart_inner(
         }
 
         for (direct_sa, fp) in public_direct_candidates {
-            let id_dir = cur_id.clone();
-            let pin_dir = pin_owned.clone();
             race_set.spawn(async move {
                 match tokio::time::timeout(
                     Duration::from_millis(2500),
-                    connect_to_host_pinned(&id_dir, direct_sa, &pin_dir, Some(fp)),
+                    dial_host_pinned(direct_sa, Some(fp)),
                 )
                 .await
                 {
-                    Ok(Ok((session, channels, ack, cert_fp, verified_pk))) => {
-                        RaceOutcome::DirectWin {
-                            is_lan: false,
-                            session,
-                            channels,
-                            ack,
-                            cert_fp,
-                            verified_pk,
-                        }
-                    }
-                    Ok(Err(e)) => RaceOutcome::DirectFailed(e),
-                    Err(_) => RaceOutcome::DirectFailed(crate::error::OpenUUError::Wan(
+                    Ok(Ok(transport)) => DialRaceOutcome::DirectReady {
+                        is_lan: false,
+                        transport,
+                    },
+                    Ok(Err(e)) => DialRaceOutcome::DirectFailed(e),
+                    Err(_) => DialRaceOutcome::DirectFailed(crate::error::OpenUUError::Wan(
                         "public direct timeout".into(),
                     )),
                 }
@@ -2633,9 +2727,7 @@ unsafe fn openuu_connect_smart_inner(
             let has_lan_headstart = same_subnet_lan_sa.is_some();
             let id_arc_iroh = Arc::clone(&identity_arc);
             let shared_iroh_dial = Arc::clone(&shared_iroh);
-            let cur_id_iroh = cur_id.clone();
             let ep_addr_iroh = ep_addr.clone();
-            let pin_iroh = pin_owned.clone();
             let attempt_seq_iroh = Arc::clone(&attempt_seq);
             race_set.spawn(async move {
                 if has_lan_headstart {
@@ -2654,131 +2746,183 @@ unsafe fn openuu_connect_smart_inner(
                 let (client_ep, client_lease) =
                     match acquire_shared_iroh_for_client(&shared_iroh_dial, &id_arc_iroh).await {
                         Ok(pair) => pair,
-                        Err(e) => return RaceOutcome::IrohDone(Err(e)),
+                        Err(e) => return DialRaceOutcome::IrohFailed(e),
                     };
-                let res = match tokio::time::timeout(
+                match tokio::time::timeout(
                     first_dial_timeout,
-                    connect_via_iroh_with_progress(
-                        &client_ep,
-                        &cur_id_iroh,
-                        ep_addr_iroh,
-                        &pin_iroh,
-                        |step| emit_iroh(step),
-                    ),
+                    dial_iroh_with_progress(&client_ep, ep_addr_iroh, |step| emit_iroh(step)),
                 )
                 .await
                 {
-                    Ok(Ok((session, channels, ack, verified_pk))) => {
-                        Ok((session, channels, ack, verified_pk, client_lease))
-                    }
-                    Ok(Err(e)) => Err(e),
-                    Err(_) => Err(crate::error::OpenUUError::Wan(
+                    Ok(Ok(transport)) => DialRaceOutcome::IrohReady {
+                        transport,
+                        client_lease,
+                    },
+                    Ok(Err(e)) => DialRaceOutcome::IrohFailed(e),
+                    Err(_) => DialRaceOutcome::IrohFailed(crate::error::OpenUUError::Wan(
                         "连接超时：双方中继或直连 UDP 不可达".into(),
                     )),
-                };
-                RaceOutcome::IrohDone(res)
+                }
             });
         }
 
-        let mut connect_res: Option<
-            crate::error::Result<(
-                Arc<PeerSession>,
-                IncomingChannels,
-                pb::HelloAck,
-                String,
-                SharedIrohClientLease,
-            )>,
-        > = None;
+        let mut winner: Option<DialWinner> = None;
+        let mut iroh_dial_err: Option<crate::error::OpenUUError> = None;
+        let mut last_direct_err: Option<crate::error::OpenUUError> = None;
 
         while let Some(joined) = race_set.join_next().await {
             let Ok(outcome) = joined else { continue };
             match outcome {
-                RaceOutcome::DirectWin {
-                    is_lan,
-                    session,
-                    channels,
-                    ack,
-                    cert_fp,
-                    verified_pk,
-                } => {
-                    race_set.abort_all();
-                    if !is_current() {
-                        session.close();
-                        return;
-                    }
-                    let link = session.link_telemetry();
-                    if let Some(ref t) = resolved_ticket {
-                        let ticket_str = t.encode().unwrap_or_default();
-                        if let Ok(mut guard) = identity_arc.lock() {
-                            let _ = guard.trust_peer(TrustedPeer {
-                                device_id: ack.device_id.clone(),
-                                device_name: ack.device_name.clone(),
-                                cert_fingerprint: cert_fp
-                                    .unwrap_or_else(|| t.cert_fingerprint.clone()),
-                                endpoint_id: verified_pk
-                                    .unwrap_or_else(|| t.endpoint_id.clone()),
-                                device_code: saved_code,
-                                last_relay_url: t
-                                    .relay_urls
-                                    .first()
-                                    .cloned()
-                                    .unwrap_or_default(),
-                                last_ticket: ticket_str,
-                                last_connected_ms: now_epoch_ms(),
-                            });
-                        }
-                    }
-                    let conn_msg = if is_lan {
-                        format!("connected to host: {} (局域网直连)", ack.device_name)
-                    } else {
-                        format!(
-                            "connected to host: {} (P2P 直连 {}ms)",
-                            ack.device_name, link.rtt_ms
-                        )
-                    };
-                    attach_session_callbacks(
-                        session,
-                        channels,
-                        active_session,
-                        audio_cb,
-                        on_control,
-                        on_video,
-                        on_status,
-                        ctx,
-                        &conn_msg,
-                        "disconnected from host",
-                        None,
-                    );
-                    return;
-                }
-                RaceOutcome::IrohDone(Ok(win)) => {
-                    race_set.abort_all();
-                    connect_res = Some(Ok(win));
+                DialRaceOutcome::DirectReady { is_lan, transport } => {
+                    winner = Some(DialWinner::Direct { is_lan, transport });
                     break;
                 }
-                RaceOutcome::IrohDone(Err(e)) => {
-                    let is_auth_err = matches!(e, crate::error::OpenUUError::PairingRejected(_));
-                    connect_res = Some(Err(e));
-                    if is_auth_err {
-                        race_set.abort_all();
-                        break;
-                    }
+                DialRaceOutcome::IrohReady {
+                    transport,
+                    client_lease,
+                } => {
+                    winner = Some(DialWinner::Iroh {
+                        transport,
+                        client_lease,
+                    });
+                    break;
                 }
-                RaceOutcome::DirectFailed(e) => {
-                    if matches!(e, crate::error::OpenUUError::PairingRejected(_)) {
-                        race_set.abort_all();
-                        connect_res = Some(Err(e));
-                        break;
-                    }
+                DialRaceOutcome::IrohFailed(e) => {
+                    iroh_dial_err = Some(e);
+                }
+                DialRaceOutcome::DirectFailed(e) => {
+                    last_direct_err = Some(e);
                 }
             }
         }
 
-        let mut connect_res = connect_res.unwrap_or_else(|| {
-            Err(crate::error::OpenUUError::Wan(
-                "连接超时：双方中继或直连 UDP 不可达".into(),
-            ))
-        });
+        // Abort and drain every losing task BEFORE starting the single Phase 2 `Hello` handshake.
+        // Any already-completed losing `PendingClientTransport` is dropped here and immediately
+        // closes its QUIC connection with `"race lost"`.
+        race_set.shutdown().await;
+
+        if !is_current() {
+            drop(winner);
+            return;
+        }
+
+        let mut direct_handshake_failed = false;
+        let mut connect_res: crate::error::Result<(
+            Arc<PeerSession>,
+            IncomingChannels,
+            pb::HelloAck,
+            String,
+            SharedIrohClientLease,
+        )> = match winner {
+            Some(DialWinner::Direct { is_lan, transport }) => {
+                match tokio::time::timeout(
+                    CLIENT_HANDSHAKE_TIMEOUT,
+                    transport.handshake(&cur_id, &pin_owned),
+                )
+                .await
+                {
+                    Ok(Ok((session, channels, ack, cert_fp, verified_pk))) => {
+                        if !is_current() {
+                            session.close();
+                            return;
+                        }
+                        let link = session.link_telemetry();
+                        if let Some(ref t) = resolved_ticket {
+                            let ticket_str = t.encode().unwrap_or_default();
+                            if let Ok(mut guard) = identity_arc.lock() {
+                                let _ = guard.trust_peer(TrustedPeer {
+                                    device_id: ack.device_id.clone(),
+                                    device_name: ack.device_name.clone(),
+                                    cert_fingerprint: cert_fp
+                                        .unwrap_or_else(|| t.cert_fingerprint.clone()),
+                                    endpoint_id: verified_pk
+                                        .unwrap_or_else(|| t.endpoint_id.clone()),
+                                    device_code: saved_code,
+                                    last_relay_url: t
+                                        .relay_urls
+                                        .first()
+                                        .cloned()
+                                        .unwrap_or_default(),
+                                    last_ticket: ticket_str,
+                                    last_connected_ms: now_epoch_ms(),
+                                });
+                            }
+                        }
+                        let conn_msg = if is_lan {
+                            format!("connected to host: {} (局域网直连)", ack.device_name)
+                        } else {
+                            format!(
+                                "connected to host: {} (P2P 直连 {}ms)",
+                                ack.device_name, link.rtt_ms
+                            )
+                        };
+                        attach_session_callbacks(
+                            session,
+                            channels,
+                            active_session,
+                            audio_cb,
+                            on_control,
+                            on_video,
+                            on_status,
+                            ctx,
+                            &conn_msg,
+                            "disconnected from host",
+                            None,
+                        );
+                        return;
+                    }
+                    Ok(Err(e)) => {
+                        if !matches!(e, crate::error::OpenUUError::PairingRejected(_)) {
+                            direct_handshake_failed = true;
+                        }
+                        Err(e)
+                    }
+                    Err(_) => {
+                        direct_handshake_failed = true;
+                        Err(crate::error::OpenUUError::Wan(
+                            "直连握手超时，正在切换跨网穿透重试...".into(),
+                        ))
+                    }
+                }
+            }
+            Some(DialWinner::Iroh {
+                transport,
+                client_lease,
+            }) => {
+                if let Some(telemetry) = transport.link_telemetry() {
+                    emit_step(&format_iroh_tunnel_ready_step(&telemetry));
+                }
+                match tokio::time::timeout(
+                    CLIENT_HANDSHAKE_TIMEOUT,
+                    transport.handshake(&cur_id, &pin_owned),
+                )
+                .await
+                {
+                    Ok(Ok((session, channels, ack, _cert_fp, verified_pk))) => Ok((
+                        session,
+                        channels,
+                        ack,
+                        verified_pk.unwrap_or_default(),
+                        client_lease,
+                    )),
+                    Ok(Err(e)) => {
+                        drop(client_lease);
+                        Err(e)
+                    }
+                    Err(_) => {
+                        drop(client_lease);
+                        Err(crate::error::OpenUUError::Wan(
+                            "跨网握手超时：远端主机未响应身份认证".into(),
+                        ))
+                    }
+                }
+            }
+            None => Err(iroh_dial_err.or(last_direct_err).unwrap_or_else(|| {
+                crate::error::OpenUUError::Wan(
+                    "连接超时：双方中继或直连 UDP 不可达".into(),
+                )
+            })),
+        };
 
         // On non-auth WAN errors: refresh (or reset when idle) the shared `iroh::Endpoint`
         // (handles Wi-Fi/5G/VPN changes and mobile Doze/background socket suspension without
@@ -2823,7 +2967,7 @@ unsafe fn openuu_connect_smart_inner(
                     }
                 }
 
-                if refreshed_ticket || has_warm_ep {
+                if refreshed_ticket || has_warm_ep || direct_handshake_failed {
                     if !is_current() {
                         return;
                     }
@@ -4741,6 +4885,571 @@ mod tests {
             openuu_stop_host(host_rt);
             openuu_runtime_destroy(phone_rt);
             openuu_runtime_destroy(probe_rt);
+            openuu_runtime_destroy(host_rt);
+            let _ = std::fs::remove_dir_all(&tmp_h);
+            let _ = std::fs::remove_dir_all(&tmp_c);
+        }
+    }
+
+    struct TestEventCtx {
+        ctrl_tx: std_mpsc::Sender<String>,
+        status_tx: std_mpsc::Sender<String>,
+    }
+
+    extern "C" fn test_ctx_ctrl_cb(ctx: *mut c_void, json_ptr: *const c_char) {
+        unsafe {
+            let ev_ctx = &*(ctx as *const TestEventCtx);
+            let s = CStr::from_ptr(json_ptr).to_string_lossy().into_owned();
+            let _ = ev_ctx.ctrl_tx.send(s);
+        }
+    }
+
+    extern "C" fn test_ctx_status_cb(ctx: *mut c_void, msg_ptr: *const c_char) {
+        unsafe {
+            let ev_ctx = &*(ctx as *const TestEventCtx);
+            let s = CStr::from_ptr(msg_ptr).to_string_lossy().into_owned();
+            let _ = ev_ctx.status_tx.send(s);
+        }
+    }
+
+    #[test]
+    fn ffi_smart_connect_multipath_race_keeps_single_stable_session() {
+        let _guard = FFI_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let suffix = uuid::Uuid::new_v4().to_string();
+        let tmp_h = std::env::temp_dir().join(format!("openuu-race-host-{suffix}"));
+        let tmp_c = std::env::temp_dir().join(format!("openuu-race-client-{suffix}"));
+        let _ = std::fs::remove_dir_all(&tmp_h);
+        let _ = std::fs::remove_dir_all(&tmp_c);
+
+        let free_port = {
+            let sock = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+            let p = sock.local_addr().unwrap().port();
+            if p < u16::MAX - 2 { p } else { 42111 }
+        };
+
+        unsafe {
+            let h_dir = CString::new(tmp_h.to_string_lossy().as_ref()).unwrap();
+            let c_dir = CString::new(tmp_c.to_string_lossy().as_ref()).unwrap();
+            let h_name = CString::new("Race-Host").unwrap();
+            let c_name = CString::new("Race-Client").unwrap();
+
+            let host_rt = openuu_runtime_create_with_dir(h_name.as_ptr(), h_dir.as_ptr());
+            let client_rt = openuu_runtime_create_with_dir(c_name.as_ptr(), c_dir.as_ptr());
+            assert!(!host_rt.is_null() && !client_rt.is_null());
+
+            let offline_wan = CString::new(
+                r#"{"coord_url":"","relay_url":"https://127.0.0.1:1","relay_auth_token":"test","enable_public_fallback":false,"allow_insecure_tls":false}"#,
+            )
+            .unwrap();
+            assert_eq!(openuu_set_wan_config_json(host_rt, offline_wan.as_ptr()), 0);
+            assert_eq!(openuu_set_wan_config_json(client_rt, offline_wan.as_ptr()), 0);
+
+            let (h_ctrl_tx, h_ctrl_rx) = std_mpsc::channel::<String>();
+            let (h_stat_tx, h_stat_rx) = std_mpsc::channel::<String>();
+            let host_ctx = TestEventCtx {
+                ctrl_tx: h_ctrl_tx,
+                status_tx: h_stat_tx,
+            };
+
+            let (c_ctrl_tx, _c_ctrl_rx) = std_mpsc::channel::<String>();
+            let (c_stat_tx, c_stat_rx) = std_mpsc::channel::<String>();
+            let client_ctx = TestEventCtx {
+                ctrl_tx: c_ctrl_tx,
+                status_tx: c_stat_tx,
+            };
+
+            let mut pin_buf = [0 as c_char; 16];
+            let bound_port = openuu_start_host(
+                host_rt,
+                free_port,
+                pin_buf.as_mut_ptr(),
+                pin_buf.len(),
+                Some(test_ctx_ctrl_cb),
+                None,
+                Some(test_ctx_status_cb),
+                (&host_ctx as *const TestEventCtx) as *mut c_void,
+            );
+            assert!(bound_port > 0);
+            let pin = CStr::from_ptr(pin_buf.as_ptr()).to_str().unwrap().to_string();
+
+            // Wait for Host's Iroh endpoint to bind so BOTH LAN Quinn AND Iroh are reachable simultaneously
+            let mut host_ep = None;
+            for _ in 0..80 {
+                if let Some(ep) = (&*host_rt).shared_iroh.current_live_endpoint() {
+                    host_ep = Some(ep);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let host_ep = host_ep.expect("host iroh endpoint must bind");
+            let host_id = (&*host_rt).snapshot_identity();
+
+            // Build ticket with BOTH a same-subnet private LAN address (if present) AND Iroh direct sockets
+            let mut direct_addrs: Vec<SocketAddr> = Vec::new();
+            for priv_ip in local_private_ipv4s() {
+                direct_addrs.push(SocketAddr::new(std::net::IpAddr::V4(priv_ip), bound_port));
+            }
+            for sa in host_ep.bound_sockets() {
+                let mapped = if sa.ip().is_unspecified() {
+                    match sa {
+                        SocketAddr::V4(v4) => SocketAddr::new(
+                            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                            v4.port(),
+                        ),
+                        SocketAddr::V6(v6) => SocketAddr::new(
+                            std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+                            v6.port(),
+                        ),
+                    }
+                } else {
+                    sa
+                };
+                if !direct_addrs.contains(&mapped) {
+                    direct_addrs.push(mapped);
+                }
+            }
+
+            let race_ticket = OpenUUTicket {
+                v: 1,
+                endpoint_id: host_id.endpoint_id_str(),
+                device_id: host_id.device_id.clone(),
+                device_name: host_id.device_name.clone(),
+                device_code: host_id.device_code.clone(),
+                relay_urls: Vec::new(),
+                direct_addrs,
+                lan_quic_port: bound_port,
+                cert_fingerprint: host_id.cert_fingerprint.clone(),
+            };
+            let ticket_c = CString::new(race_ticket.encode().unwrap()).unwrap();
+            let pin_c = CString::new(pin).unwrap();
+
+            assert_eq!(
+                openuu_connect_smart(
+                    client_rt,
+                    ticket_c.as_ptr(),
+                    bound_port,
+                    pin_c.as_ptr(),
+                    Some(test_ctx_ctrl_cb),
+                    None,
+                    Some(test_ctx_status_cb),
+                    (&client_ctx as *const TestEventCtx) as *mut c_void,
+                ),
+                0
+            );
+
+            // Wait for Client to report connected
+            let mut client_statuses = Vec::new();
+            let mut client_connected = false;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                if let Ok(msg) = c_stat_rx.recv_timeout(Duration::from_millis(100)) {
+                    if msg.starts_with("connected to host:") {
+                        client_connected = true;
+                        client_statuses.push(msg);
+                        break;
+                    }
+                    client_statuses.push(msg);
+                }
+            }
+            assert!(
+                client_connected,
+                "client must connect via smart race; statuses={client_statuses:?}"
+            );
+
+            // Wait past the 60ms-350ms window where Issue #4 used to mutually kill both sessions
+            std::thread::sleep(Duration::from_millis(450));
+            while let Ok(msg) = c_stat_rx.try_recv() {
+                client_statuses.push(msg);
+            }
+            let mut host_statuses = Vec::new();
+            while let Ok(msg) = h_stat_rx.try_recv() {
+                host_statuses.push(msg);
+            }
+
+            let host_connect_count = host_statuses
+                .iter()
+                .filter(|m| m.starts_with("client connected:"))
+                .count();
+            assert_eq!(
+                host_connect_count, 1,
+                "host must accept exactly ONE session from smart race; host_statuses={host_statuses:?}"
+            );
+            assert!(
+                !host_statuses
+                    .iter()
+                    .any(|m| m.contains("disconnected") || m.contains("accept error")),
+                "host must not emit disconnect or spurious accept error during race; host_statuses={host_statuses:?}"
+            );
+            assert!(
+                !client_statuses.iter().any(|m| m.contains("disconnected")),
+                "client must stay connected without 23ms drop; client_statuses={client_statuses:?}"
+            );
+
+            // Confirm control traffic still works after settle window
+            let payload_c = CString::new("issue4-stable-after-race").unwrap();
+            assert_eq!(openuu_send_text_commit(client_rt, 42, payload_c.as_ptr()), 0);
+            let mut got_payload = false;
+            for _ in 0..8 {
+                if let Ok(ev) = h_ctrl_rx.recv_timeout(Duration::from_millis(400)) {
+                    if ev.contains("issue4-stable-after-race") {
+                        got_payload = true;
+                        break;
+                    }
+                }
+            }
+            assert!(got_payload, "winning session must carry control messages after race");
+
+            openuu_disconnect(client_rt);
+            openuu_stop_host(host_rt);
+            openuu_runtime_destroy(client_rt);
+            openuu_runtime_destroy(host_rt);
+            let _ = std::fs::remove_dir_all(&tmp_h);
+            let _ = std::fs::remove_dir_all(&tmp_c);
+        }
+    }
+
+    #[test]
+    fn ffi_replaced_host_session_does_not_emit_false_client_disconnected() {
+        let _guard = FFI_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let suffix = uuid::Uuid::new_v4().to_string();
+        let tmp_h = std::env::temp_dir().join(format!("openuu-replace-host-{suffix}"));
+        let tmp_c1 = std::env::temp_dir().join(format!("openuu-replace-c1-{suffix}"));
+        let tmp_c2 = std::env::temp_dir().join(format!("openuu-replace-c2-{suffix}"));
+        let _ = std::fs::remove_dir_all(&tmp_h);
+        let _ = std::fs::remove_dir_all(&tmp_c1);
+        let _ = std::fs::remove_dir_all(&tmp_c2);
+
+        unsafe {
+            let h_dir = CString::new(tmp_h.to_string_lossy().as_ref()).unwrap();
+            let c1_dir = CString::new(tmp_c1.to_string_lossy().as_ref()).unwrap();
+            let c2_dir = CString::new(tmp_c2.to_string_lossy().as_ref()).unwrap();
+            let h_name = CString::new("Replace-Host").unwrap();
+            let c1_name = CString::new("Client-One").unwrap();
+            let c2_name = CString::new("Client-Two").unwrap();
+
+            let host_rt = openuu_runtime_create_with_dir(h_name.as_ptr(), h_dir.as_ptr());
+            let c1_rt = openuu_runtime_create_with_dir(c1_name.as_ptr(), c1_dir.as_ptr());
+            let c2_rt = openuu_runtime_create_with_dir(c2_name.as_ptr(), c2_dir.as_ptr());
+
+            let (h_ctrl_tx, h_ctrl_rx) = std_mpsc::channel::<String>();
+            let (h_stat_tx, h_stat_rx) = std_mpsc::channel::<String>();
+            let host_ctx = TestEventCtx {
+                ctrl_tx: h_ctrl_tx,
+                status_tx: h_stat_tx,
+            };
+
+            let mut pin_buf = [0 as c_char; 16];
+            let port = openuu_start_host(
+                host_rt,
+                0,
+                pin_buf.as_mut_ptr(),
+                pin_buf.len(),
+                Some(test_ctx_ctrl_cb),
+                None,
+                Some(test_ctx_status_cb),
+                (&host_ctx as *const TestEventCtx) as *mut c_void,
+            );
+            assert!(port > 0);
+            let host_ip = CString::new("127.0.0.1").unwrap();
+            let pin_c = CString::new(CStr::from_ptr(pin_buf.as_ptr()).to_str().unwrap()).unwrap();
+
+            // 1. Connect Client-One
+            assert_eq!(
+                openuu_connect_client(c1_rt, host_ip.as_ptr(), port, pin_c.as_ptr(), None, None, None, std::ptr::null_mut()),
+                0
+            );
+            let mut host_statuses = Vec::new();
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                if let Ok(m) = h_stat_rx.recv_timeout(Duration::from_millis(100)) {
+                    let done = m.contains("client connected: Client-One");
+                    host_statuses.push(m);
+                    if done {
+                        break;
+                    }
+                }
+            }
+            assert!(
+                host_statuses.iter().any(|m| m.contains("client connected: Client-One")),
+                "Client-One must connect; got {host_statuses:?}"
+            );
+
+            // 2. Connect Client-Two, superseding Client-One in Host's active_session
+            assert_eq!(
+                openuu_connect_client(c2_rt, host_ip.as_ptr(), port, pin_c.as_ptr(), None, None, None, std::ptr::null_mut()),
+                0
+            );
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                if let Ok(m) = h_stat_rx.recv_timeout(Duration::from_millis(100)) {
+                    let done = m.contains("client connected: Client-Two");
+                    host_statuses.push(m);
+                    if done {
+                        break;
+                    }
+                }
+            }
+            assert!(
+                host_statuses.iter().any(|m| m.contains("client connected: Client-Two")),
+                "Client-Two must connect; got {host_statuses:?}"
+            );
+
+            // Wait for Client-One's superseded reader task to finish exiting
+            std::thread::sleep(Duration::from_millis(300));
+            while let Ok(m) = h_stat_rx.try_recv() {
+                host_statuses.push(m);
+            }
+            assert!(
+                !host_statuses.iter().any(|m| m.contains("client disconnected")),
+                "replacing Client-One with Client-Two must NOT emit false 'client disconnected'; got {host_statuses:?}"
+            );
+
+            // Verify Client-Two is live and active on Host
+            let msg_c = CString::new("from-client-two").unwrap();
+            assert_eq!(openuu_send_text_commit(c2_rt, 9, msg_c.as_ptr()), 0);
+            let mut got_c2 = false;
+            for _ in 0..8 {
+                if let Ok(ev) = h_ctrl_rx.recv_timeout(Duration::from_millis(300)) {
+                    if ev.contains("from-client-two") {
+                        got_c2 = true;
+                        break;
+                    }
+                }
+            }
+            assert!(got_c2, "Client-Two session must remain active on Host");
+
+            // 3. Now genuinely disconnect Client-Two -> Host MUST emit 'client disconnected'
+            openuu_disconnect(c2_rt);
+            let mut saw_real_disconnect = false;
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                if let Ok(m) = h_stat_rx.recv_timeout(Duration::from_millis(100)) {
+                    if m.contains("client disconnected") {
+                        saw_real_disconnect = true;
+                        break;
+                    }
+                }
+            }
+            assert!(
+                saw_real_disconnect,
+                "genuinely disconnecting active Client-Two must still emit 'client disconnected'"
+            );
+
+            openuu_disconnect(c1_rt);
+            openuu_stop_host(host_rt);
+            openuu_runtime_destroy(c1_rt);
+            openuu_runtime_destroy(c2_rt);
+            openuu_runtime_destroy(host_rt);
+            let _ = std::fs::remove_dir_all(&tmp_h);
+            let _ = std::fs::remove_dir_all(&tmp_c1);
+            let _ = std::fs::remove_dir_all(&tmp_c2);
+        }
+    }
+
+    #[test]
+    fn ffi_stalled_pre_hello_peer_does_not_block_host_accept_loop() {
+        let _guard = FFI_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let suffix = uuid::Uuid::new_v4().to_string();
+        let tmp_h = std::env::temp_dir().join(format!("openuu-stall-host-{suffix}"));
+        let tmp_c = std::env::temp_dir().join(format!("openuu-stall-client-{suffix}"));
+        let _ = std::fs::remove_dir_all(&tmp_h);
+        let _ = std::fs::remove_dir_all(&tmp_c);
+
+        let free_port = {
+            let sock = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+            let p = sock.local_addr().unwrap().port();
+            if p < u16::MAX - 2 { p } else { 42222 }
+        };
+
+        unsafe {
+            let h_dir = CString::new(tmp_h.to_string_lossy().as_ref()).unwrap();
+            let c_dir = CString::new(tmp_c.to_string_lossy().as_ref()).unwrap();
+            let h_name = CString::new("Stall-Host").unwrap();
+            let c_name = CString::new("Good-Client").unwrap();
+
+            let host_rt = openuu_runtime_create_with_dir(h_name.as_ptr(), h_dir.as_ptr());
+            let client_rt = openuu_runtime_create_with_dir(c_name.as_ptr(), c_dir.as_ptr());
+
+            let offline_wan = CString::new(
+                r#"{"coord_url":"","relay_url":"https://127.0.0.1:1","relay_auth_token":"test","enable_public_fallback":false,"allow_insecure_tls":false}"#,
+            )
+            .unwrap();
+            assert_eq!(openuu_set_wan_config_json(host_rt, offline_wan.as_ptr()), 0);
+            assert_eq!(openuu_set_wan_config_json(client_rt, offline_wan.as_ptr()), 0);
+
+            let (h_ctrl_tx, h_ctrl_rx) = std_mpsc::channel::<String>();
+            let mut pin_buf = [0 as c_char; 16];
+            let port = openuu_start_host(
+                host_rt,
+                free_port,
+                pin_buf.as_mut_ptr(),
+                pin_buf.len(),
+                Some(test_ctrl_cb),
+                None,
+                None,
+                (&h_ctrl_tx as *const _) as *mut c_void,
+            );
+            assert!(port > 0);
+            let pin = CStr::from_ptr(pin_buf.as_ptr()).to_str().unwrap().to_string();
+
+            // 1. LAN Quinn: Hold open a Phase 1 QUIC transport that NEVER sends `Hello`
+            let host_sa: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+            let _stalled_lan = (&*client_rt)
+                .tokio_rt
+                .block_on(dial_host_pinned(host_sa, None))
+                .expect("stalled LAN peer Phase 1 dial must succeed");
+
+            std::thread::sleep(Duration::from_millis(80));
+
+            let host_ip = CString::new("127.0.0.1").unwrap();
+            let pin_c = CString::new(pin.clone()).unwrap();
+            assert_eq!(
+                openuu_connect_client(
+                    client_rt,
+                    host_ip.as_ptr(),
+                    port,
+                    pin_c.as_ptr(),
+                    None,
+                    None,
+                    None,
+                    std::ptr::null_mut(),
+                ),
+                0
+            );
+
+            let msg_c = CString::new("unblocked-lan-peer").unwrap();
+            let mut sent = false;
+            for _ in 0..25 {
+                if openuu_send_text_commit(client_rt, 55, msg_c.as_ptr()) == 0 {
+                    sent = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert!(
+                sent,
+                "LAN client must connect quickly even while a half-open LAN peer stalls before Hello"
+            );
+
+            let mut received = false;
+            for _ in 0..8 {
+                if let Ok(ev) = h_ctrl_rx.recv_timeout(Duration::from_millis(300)) {
+                    if ev.contains("unblocked-lan-peer") {
+                        received = true;
+                        break;
+                    }
+                }
+            }
+            assert!(received, "host must receive LAN control message from real client");
+            openuu_disconnect(client_rt);
+
+            // 2. WAN Iroh: Hold open a Phase 1 Iroh transport that NEVER sends `Hello`
+            let mut host_ep = None;
+            for _ in 0..80 {
+                if let Some(ep) = (&*host_rt).shared_iroh.current_live_endpoint() {
+                    host_ep = Some(ep);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let host_ep = host_ep.expect("host iroh endpoint must bind");
+            let host_id = (&*host_rt).snapshot_identity();
+            let iroh_direct_addrs: Vec<SocketAddr> = host_ep
+                .bound_sockets()
+                .into_iter()
+                .map(|sa| {
+                    if sa.ip().is_unspecified() {
+                        match sa {
+                            SocketAddr::V4(v4) => SocketAddr::new(
+                                std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
+                                v4.port(),
+                            ),
+                            SocketAddr::V6(v6) => SocketAddr::new(
+                                std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST),
+                                v6.port(),
+                            ),
+                        }
+                    } else {
+                        sa
+                    }
+                })
+                .collect();
+            let iroh_ticket = OpenUUTicket {
+                v: 1,
+                endpoint_id: host_id.endpoint_id_str(),
+                device_id: host_id.device_id.clone(),
+                device_name: host_id.device_name.clone(),
+                device_code: host_id.device_code.clone(),
+                relay_urls: Vec::new(),
+                direct_addrs: iroh_direct_addrs,
+                lan_quic_port: 0,
+                cert_fingerprint: host_id.cert_fingerprint.clone(),
+            };
+            let iroh_ep_addr = iroh_ticket.to_endpoint_addr(&[]).unwrap();
+
+            let (_stalled_iroh, _stalled_lease) = (&*client_rt)
+                .tokio_rt
+                .block_on(async {
+                    let (ep, lease) = acquire_shared_iroh_for_client(
+                        &(&*client_rt).shared_iroh,
+                        &(&*client_rt).identity,
+                    )
+                    .await
+                    .unwrap();
+                    let pending = dial_iroh_with_progress(&ep, iroh_ep_addr, |_| {})
+                        .await
+                        .expect("stalled Iroh Phase 1 dial must succeed");
+                    (pending, lease)
+                });
+
+            std::thread::sleep(Duration::from_millis(80));
+
+            let ticket_c = CString::new(iroh_ticket.encode().unwrap()).unwrap();
+            assert_eq!(
+                openuu_connect_smart(
+                    client_rt,
+                    ticket_c.as_ptr(),
+                    0,
+                    pin_c.as_ptr(),
+                    None,
+                    None,
+                    None,
+                    std::ptr::null_mut(),
+                ),
+                0
+            );
+
+            let wan_msg_c = CString::new("unblocked-wan-peer").unwrap();
+            let mut wan_sent = false;
+            for _ in 0..40 {
+                if openuu_send_text_commit(client_rt, 56, wan_msg_c.as_ptr()) == 0 {
+                    wan_sent = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            assert!(
+                wan_sent,
+                "WAN Iroh client must connect quickly even while a half-open Iroh peer stalls before Hello"
+            );
+
+            let mut wan_received = false;
+            for _ in 0..8 {
+                if let Ok(ev) = h_ctrl_rx.recv_timeout(Duration::from_millis(300)) {
+                    if ev.contains("unblocked-wan-peer") {
+                        wan_received = true;
+                        break;
+                    }
+                }
+            }
+            assert!(wan_received, "host must receive WAN control message from real client");
+
+            drop(_stalled_iroh);
+            drop(_stalled_lease);
+            drop(_stalled_lan);
+            openuu_disconnect(client_rt);
+            openuu_stop_host(host_rt);
+            openuu_runtime_destroy(client_rt);
             openuu_runtime_destroy(host_rt);
             let _ = std::fs::remove_dir_all(&tmp_h);
             let _ = std::fs::remove_dir_all(&tmp_c);

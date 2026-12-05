@@ -4,6 +4,38 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.7.19] - 2026-12-04
+
+### English
+
+#### ⚡ Fix Multi-Path Race Session Self-Eviction (Fixes #4)
+- **Two-phase client connection (`openuu-core`)**:
+  - Decoupled QUIC transport dialing (`dial_host_pinned`, `dial_iroh_with_progress`) from application-level `Hello` / `HelloAck` authentication (`PendingClientTransport::handshake`) in `openuu_connect_smart`.
+  - In multi-NIC environments (physical LAN, EasyTier/Tailscale virtual LANs, dual-stack IPv6 + Iroh P2P), `race_set` now races only underlying QUIC transport establishment. As soon as the fastest path connects, all losing candidates are aborted and drained via `race_set.shutdown().await` (immediately closing losing QUIC connections with `"race lost"`) before sending a single `Hello` on the sole winning transport.
+  - Eliminates the immediate post-connect disconnect loop where the Client kept the first winner while the Host replaced it with a second racing path — with zero extra RTT and backward compatibility with older Hosts (updating the Client alone resolves the mutual eviction).
+- **Host session lifecycle & concurrent accept hardening (`openuu-core`)**:
+  - Updated `attach_session_callbacks` to check `Arc::ptr_eq` against `active_session` before emitting `"client disconnected"` / `"disconnected from host"` and inside the periodic `LinkQuality` observer, so superseded or explicitly closed sessions never emit spurious disconnect events or tear down a live replacement session.
+  - Refactored both Host LAN Quinn and WAN Iroh `accept()` loops to spawn concurrent, semaphore-bounded (`32`), timeout-guarded (`12s`) per-connection handshake tasks (`accept_quinn_incoming_handshake`, `accept_iroh_incoming_handshake`), preventing abandoned or half-open pre-`Hello` peers from blocking subsequent connections.
+  - Added `OpenUUError::PreHandshakeClosed` so race-abandoned pre-`Hello` closures are ignored quietly without flashing spurious `accept error` / `wan accept error` notices on the Host.
+- **Regression tests**:
+  - Added `two_phase_race_loser_drop_never_triggers_host_session`, `ffi_smart_connect_multipath_race_keeps_single_stable_session`, `ffi_replaced_host_session_does_not_emit_false_client_disconnected`, and `ffi_stalled_pre_hello_peer_does_not_block_host_accept_loop`.
+
+### 简体中文
+
+#### ⚡ 修复多网络接口连接竞速导致的会话互相替换与秒断（Fixes #4）
+- **控制端两阶段建连（`openuu-core`）**：
+  - 将 `openuu_connect_smart` 中的底层 QUIC 传输建连（`dial_host_pinned`、`dial_iroh_with_progress`）与应用层 `Hello` / `HelloAck` 身份认证（`PendingClientTransport::handshake`）解耦；
+  - 在同时具备物理局域网、EasyTier/Tailscale 虚拟局域网、公网 IPv6 与 Iroh P2P 打洞等多条低延迟路径时，`race_set` 阶段仅并发竞速 QUIC 传输建立；首个胜者打通后立即执行 `race_set.shutdown().await` 取消并关闭其余落选连接（`Drop` 立即发送 `"race lost"` 关闭帧），再仅对唯一胜者发送一次 `Hello`；
+  - 彻底根治“控制端保留先完成的路径 A、被控端被后到达的路径 B 替换并踢掉 A、最终双双秒断死循环”的问题，零额外 RTT 且兼容旧版被控端（仅升级控制端即可解决互踢）。
+- **被控端会话退出校验与入站握手并发加固（`openuu-core`）**：
+  - `attach_session_callbacks` 退出回调与 `LinkQuality` 定时监控增加 `Arc::ptr_eq` 校验，仅当当前活跃 `active_session` 仍是本会话时才清空状态并上报 `client disconnected` / `disconnected from host`，防止被替换的旧会话误报断开并停掉新会话推流；
+  - 将被控端 LAN Quinn 与 WAN Iroh 监听循环改为按连接并发执行握手（`Semaphore(32)` 限流 + `12s` 握手超时，`accept_quinn_incoming_handshake` / `accept_iroh_incoming_handshake`），彻底消除半开或被放弃的连接阻塞 `accept()`；
+  - 新增 `OpenUUError::PreHandshakeClosed`，对竞速落选导致的 `Hello` 前关闭静默忽略，避免被控端误刷 `accept error` / `wan accept error`。
+- **回归测试**：
+  - 新增 `two_phase_race_loser_drop_never_triggers_host_session`、`ffi_smart_connect_multipath_race_keeps_single_stable_session`、`ffi_replaced_host_session_does_not_emit_false_client_disconnected` 与 `ffi_stalled_pre_hello_peer_does_not_block_host_accept_loop`。
+
+---
+
 ## [v0.7.17] - 2026-12-04
 
 ### English

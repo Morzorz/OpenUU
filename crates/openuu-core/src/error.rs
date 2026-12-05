@@ -37,6 +37,9 @@ pub enum OpenUUError {
 
     #[error("WAN / P2P error: {0}")]
     Wan(String),
+
+    #[error("peer closed before handshake: {0}")]
+    PreHandshakeClosed(String),
 }
 
 pub type Result<T> = std::result::Result<T, OpenUUError>;
