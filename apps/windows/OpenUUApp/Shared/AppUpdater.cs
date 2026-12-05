@@ -15,7 +15,7 @@ public static class AppVersion
     public const string Fallback = "0.8.0";
     /// Non-empty prerelease suffix (e.g. "exp.1") marks a Beta build and shows the BETA tag.
     /// Leave empty ("") on stable releases.
-    public const string PrereleaseTag = "exp.1";
+    public const string PrereleaseTag = "exp.2";
 
     public static string Current
     {
@@ -33,7 +33,7 @@ public static class AppVersion
     public static string FullSemVer =>
         (Current.Contains('-') || string.IsNullOrEmpty(PrereleaseTag)) ? Current : $"{Current}-{PrereleaseTag}";
 
-    public static string Display => $"v{Current}";
+    public static string Display => $"v{FullSemVer}";
 
     public static (int Major, int Minor, int Patch)? ParseSemVer(string? raw)
     {

@@ -6,19 +6,19 @@
 // - Always-on-top Document Picture-in-Picture (Chrome/Edge 116+)
 // - Native CJK IME input, cross-OS shortcut translation, clipboard sync, drag-drop file transfer
 
-import { detectLang, setLang, t } from "./i18n.js?v=0.8.0-exp4";
-import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp4";
+import { detectLang, setLang, t } from "./i18n.js?v=0.8.0-exp.2";
+import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp.2";
 import {
   probeHevcWebCodecsSupport,
   WindowVideoDecoder,
   RemoteAudioPlayer,
-} from "./media.js?v=0.8.0-exp4";
+} from "./media.js?v=0.8.0-exp.2";
 import {
   OpenUUHybridClient,
   DEFAULT_COORD_URL,
   DEFAULT_RELAY_URL,
   DEFAULT_RELAY_AUTH_TOKEN,
-} from "./transport.js?v=0.8.0-exp4";
+} from "./transport.js?v=0.8.0-exp.2";
 
 const FULL_DESKTOP_BUNDLE_ID = "__openuu_full_desktop__";
 const FULL_DESKTOP_WINDOW_ID = 0x7fffff00;
@@ -39,15 +39,17 @@ const state = {
   appBadges: new Map(), // bundle_id -> badge_text
   // Remote windows discovered via WindowTopologyUpdate or StartSessionResponse
   windows: new Map(), // window_id -> { window_id, parent_window_id, kind, rel_x, rel_y, width, height, title, icon_png_b64, bundle_id }
+  seenInTopology: new Set(), // window_ids previously announced in WindowTopologyUpdate
   bundleToWindowIds: new Map(), // bundle_id -> Set<window_id>
-  openMainWindows: new Set(), // main window_ids opened in workbench or popped out
+  openMainWindows: new Set(), // normal window_ids (kind=0 primary & kind=1 secondary) opened in workbench or detached
   activeWindowId: 0,
   decoders: new Map(), // window_id -> WindowVideoDecoder
   audioPlayer: new RemoteAudioPlayer(),
-  // Independent OS pop-out windows (window_id -> { win, ready, frameInFlight, frameInFlightSince })
+  // Independent OS pop-out windows (window_id -> { win, winName, ready, frameInFlight, frameInFlightSince, closingSilently, initialSnapshot })
   popups: new Map(),
+  popupWatchTimer: null,
   // Active Document Picture-in-Picture window (only 1 allowed per browser origin)
-  pipState: null, // { windowId, pipWin, canvas, ctx, cleanup }
+  pipState: null, // { windowId, pipWin, canvas, ctx, cleanup, closingSilently }
   // Pending sidebar click target awaiting StartSessionResp / WindowTopologyUpdate
   pendingSelect: null, // { bundleId, knownIds: Set<number>, popOut: boolean, createdAt: number }
   stageSubCanvases: new Map(),
@@ -135,6 +137,7 @@ function applyI18n() {
   renderRecentDevices();
   renderTelemetryBadge();
   renderAudioButtons();
+  syncEmptyStageText();
 }
 
 function showToast(message) {
@@ -435,6 +438,175 @@ function getOrCreateDecoder(windowId) {
   return dec;
 }
 
+// In OpenUU WindowTopologyUpdate:
+// - kind === 0: primary app window (or Full Desktop) -> own tab / window
+// - kind === 1: secondary normal window (e.g. QQ Mail, WeChat image viewer) -> own independent tab / window
+// - kind === 2: transient floating popover / menu -> overlay canvas on parent_window_id
+function isFloatingOverlay(winInfo) {
+  return Boolean(winInfo && winInfo.kind === 2);
+}
+
+function isWindowPoppedOut(windowId) {
+  if (!windowId) return false;
+  const p = state.popups.get(windowId);
+  return Boolean(p && p.win && !p.win.closed);
+}
+
+function isWindowInPip(windowId) {
+  if (!windowId) return false;
+  return Boolean(state.pipState && state.pipState.windowId === windowId && !state.pipState.pipWin.closed);
+}
+
+function isWindowDetached(windowId) {
+  return isWindowPoppedOut(windowId) || isWindowInPip(windowId);
+}
+
+function getDockedMainWindows() {
+  return Array.from(state.openMainWindows).filter((wid) => !isWindowDetached(wid));
+}
+
+function syncEmptyStageText() {
+  const h2 = el.emptyStage.querySelector("h2");
+  const p = el.emptyStage.querySelector("p");
+  if (!h2 || !p) return;
+  const hasDetached = state.popups.size > 0 || Boolean(state.pipState && !state.pipState.pipWin.closed);
+  h2.textContent = t(hasDetached ? "emptyStageDetachedTitle" : "emptyStageTitle", state.lang);
+  p.textContent = t(hasDetached ? "emptyStageDetachedSub" : "emptyStageSub", state.lang);
+}
+
+function captureStageSnapshot(windowId) {
+  if (windowId !== state.activeWindowId || el.stageCanvas.width <= 0 || el.stageCanvas.height <= 0) {
+    return null;
+  }
+  try {
+    const snap = document.createElement("canvas");
+    snap.width = el.stageCanvas.width;
+    snap.height = el.stageCanvas.height;
+    snap.getContext("2d", { alpha: false }).drawImage(el.stageCanvas, 0, 0);
+    return snap;
+  } catch {
+    return null;
+  }
+}
+
+function ensurePopupWatcher() {
+  if (state.popupWatchTimer || state.popups.size === 0) return;
+  state.popupWatchTimer = setInterval(() => {
+    for (const [wid, p] of Array.from(state.popups.entries())) {
+      if (!p.win || p.win.closed) {
+        handlePopupClosed(wid);
+      }
+    }
+    if (state.popups.size === 0 && state.popupWatchTimer) {
+      clearInterval(state.popupWatchTimer);
+      state.popupWatchTimer = null;
+    }
+  }, 400);
+}
+
+function closePopupSilently(windowId) {
+  const p = state.popups.get(windowId);
+  if (!p) return;
+  p.closingSilently = true;
+  state.popups.delete(windowId);
+  if (p.win && !p.win.closed) {
+    try {
+      p.win.postMessage({ type: "close_window" }, window.location.origin);
+      p.win.close();
+    } catch {}
+  }
+  if (state.popups.size === 0 && state.popupWatchTimer) {
+    clearInterval(state.popupWatchTimer);
+    state.popupWatchTimer = null;
+  }
+}
+
+function closePipSilently() {
+  const pip = state.pipState;
+  if (!pip) return;
+  pip.closingSilently = true;
+  pip.cleanup?.();
+  state.pipState = null;
+  if (pip.pipWin && !pip.pipWin.closed) {
+    try {
+      pip.pipWin.close();
+    } catch {}
+  }
+}
+
+function detachFromMainStage(windowId) {
+  if (state.activeWindowId === windowId) {
+    const next = getDockedMainWindows()[0] || 0;
+    if (next) {
+      selectActiveWindow(next);
+    } else {
+      state.activeWindowId = 0;
+      el.canvasHost.hidden = true;
+      el.emptyStage.hidden = false;
+      syncEmptyStageText();
+      layoutStageSubwindows();
+    }
+  }
+  renderWindowTabs();
+  renderAppsSidebar();
+}
+
+function dockWindowBack(windowId) {
+  if (windowId && state.openMainWindows.has(windowId) && !isWindowDetached(windowId)) {
+    selectActiveWindow(windowId);
+  } else {
+    syncEmptyStageText();
+    renderWindowTabs();
+    renderAppsSidebar();
+  }
+}
+
+function handlePopupClosed(windowId) {
+  const popup = state.popups.get(windowId);
+  if (!popup) return;
+  const silent = Boolean(popup.closingSilently);
+  state.popups.delete(windowId);
+  if (state.popups.size === 0 && state.popupWatchTimer) {
+    clearInterval(state.popupWatchTimer);
+    state.popupWatchTimer = null;
+  }
+  if (!silent && state.openMainWindows.has(windowId)) {
+    dockWindowBack(windowId);
+  } else {
+    syncEmptyStageText();
+    renderWindowTabs();
+    renderAppsSidebar();
+  }
+}
+
+function focusDetachedWindow(windowId) {
+  if (!windowId) return false;
+  if (isWindowPoppedOut(windowId)) {
+    const p = state.popups.get(windowId);
+    // Re-targeting the existing named window with empty URL raises it reliably in Chrome/Edge/Safari
+    // inside a user click gesture without reloading its contents.
+    if (p.winName) {
+      try {
+        window.open("", p.winName);
+      } catch {}
+    }
+    try {
+      p.win.focus();
+      p.win.postMessage({ type: "bring_to_front" }, window.location.origin);
+    } catch {}
+    state.client?.sendControl({ type: "focus_window", window_id: windowId });
+    return true;
+  }
+  if (isWindowInPip(windowId)) {
+    try {
+      state.pipState.pipWin.focus();
+    } catch {}
+    state.client?.sendControl({ type: "focus_window", window_id: windowId });
+    return true;
+  }
+  return false;
+}
+
 function handleDecodedVideoFrame(windowId, frame, meta) {
   let winInfo = state.windows.get(windowId);
 
@@ -466,8 +638,10 @@ function handleDecodedVideoFrame(windowId, frame, meta) {
     }
   }
 
-  // Determine whether this frame belongs to a sub-window (POPUP / MENU) whose parent is popped out
-  const parentId = winInfo && winInfo.kind !== 0 && winInfo.parent_window_id ? winInfo.parent_window_id : windowId;
+  // Only `kind === 2` floating popovers/menus route onto their parent window;
+  // `kind === 0` (primary) and `kind === 1` (secondary normal windows like QQ Mail) are independent windows!
+  const isOverlay = isFloatingOverlay(winInfo);
+  const parentId = isOverlay && winInfo.parent_window_id ? winInfo.parent_window_id : windowId;
   let keepFrameOpen = false;
 
   try {
@@ -488,8 +662,7 @@ function handleDecodedVideoFrame(windowId, frame, meta) {
     // Route 2: Independent OS Pop-Out Window (`popup.html`)
     const popup = state.popups.get(parentId);
     if (popup && (!popup.win || popup.win.closed)) {
-      state.popups.delete(parentId);
-      renderWindowTabs();
+      handlePopupClosed(parentId);
     } else if (popup && popup.win && !popup.win.closed) {
       // Auto-promote readiness as soon as the same-origin popup exposes its direct renderer
       // so we never stall even if an early `popup_ready` message raced with window.open().
@@ -559,8 +732,8 @@ function handleDecodedVideoFrame(windowId, frame, meta) {
       }
     }
 
-    // Route 3: In-Page Workbench Sub-Window Overlay (`kind=1 POPUP`, `kind=2 MENU`)
-    if (winInfo && winInfo.kind !== 0 && parentId === state.activeWindowId) {
+    // Route 3: In-Page Workbench Floating Popover / Menu Overlay (strictly `kind === 2`)
+    if (isOverlay && parentId === state.activeWindowId && !isWindowDetached(parentId)) {
       const subEntry = state.stageSubCanvases.get(windowId);
       if (subEntry) {
         if (subEntry.canvas.width !== frame.displayWidth || subEntry.canvas.height !== frame.displayHeight) {
@@ -571,8 +744,8 @@ function handleDecodedVideoFrame(windowId, frame, meta) {
       }
     }
 
-    // Route 4: In-Page Main Workbench Canvas (always keep active stage live even if popped out or in PiP)
-    if ((!winInfo || winInfo.kind === 0) && windowId === state.activeWindowId) {
+    // Route 4: In-Page Main Workbench Canvas (for docked normal windows `kind === 0 || kind === 1`)
+    if (!isOverlay && windowId === state.activeWindowId && !isWindowDetached(windowId)) {
       el.emptyStage.hidden = true;
       el.canvasHost.hidden = false;
       if (el.stageCanvas.width !== frame.displayWidth || el.stageCanvas.height !== frame.displayHeight) {
@@ -614,7 +787,7 @@ function layoutStageSubwindows() {
 
   const activeSubIds = new Set();
   for (const w of state.windows.values()) {
-    if (w.kind !== 0 && w.parent_window_id === activeId) {
+    if (isFloatingOverlay(w) && w.parent_window_id === activeId) {
       activeSubIds.add(w.window_id);
       let entry = state.stageSubCanvases.get(w.window_id);
       if (!entry) {
@@ -652,17 +825,23 @@ function layoutStageSubwindows() {
 
 function popOutWindow(windowId) {
   if (!windowId) return;
-  const existing = state.popups.get(windowId);
-  if (existing && existing.win && !existing.win.closed) {
-    existing.win.focus();
+  if (isWindowPoppedOut(windowId)) {
+    focusDetachedWindow(windowId);
     return;
   }
 
+  // If currently pinned in Document PiP, silently move it to Pop-Out without docking back
+  if (isWindowInPip(windowId)) {
+    closePipSilently();
+  }
+
+  const initialSnapshot = captureStageSnapshot(windowId);
   const info = state.windows.get(windowId);
   const w = Math.max(420, Math.min(1440, Math.round(info?.width || 1024)));
   const h = Math.max(320, Math.min(960, Math.round(info?.height || 700) + 32));
+  const winName = `openuu_win_${windowId}`;
   const url = `./popup.html?win=${encodeURIComponent(windowId)}&os=${encodeURIComponent(state.remoteOs)}`;
-  const popupWin = window.open(url, `openuu_win_${windowId}`, `popup=yes,width=${w},height=${h}`);
+  const popupWin = window.open(url, winName, `popup=yes,width=${w},height=${h}`);
 
   if (!popupWin) {
     showToast(t("popupBlocked", state.lang));
@@ -671,11 +850,16 @@ function popOutWindow(windowId) {
 
   state.popups.set(windowId, {
     win: popupWin,
+    winName,
     ready: false,
     frameInFlight: false,
     frameInFlightSince: 0,
+    closingSilently: false,
+    initialSnapshot,
   });
-  renderWindowTabs();
+  ensurePopupWatcher();
+  // Detach from the main browser tab bar immediately so it lives exclusively in the independent window
+  detachFromMainStage(windowId);
 }
 
 function sendPopupMeta(windowId) {
@@ -696,10 +880,10 @@ function sendPopupMeta(windowId) {
     window.location.origin
   );
 
-  // Sync child POPUP/MENU overlays to the pop-out window
+  // Sync strictly floating MENU/POPOVER overlays (`kind === 2`) to the pop-out window
   const subs = [];
   for (const w of state.windows.values()) {
-    if (w.kind !== 0 && w.parent_window_id === windowId) subs.push(w);
+    if (isFloatingOverlay(w) && w.parent_window_id === windowId) subs.push(w);
   }
   popup.win.postMessage({ type: "subwindows", windows: subs }, window.location.origin);
 }
@@ -710,16 +894,25 @@ async function openDocumentPip(windowId) {
     showToast(t("pipUnsupported", state.lang));
     return;
   }
+  if (isWindowInPip(windowId)) {
+    focusDetachedWindow(windowId);
+    return;
+  }
   try {
-    // Tear down any previous PiP observers cleanly before opening a new one
+    // Capture current frame before detaching / switching from another PiP or popup
+    const initialSnapshot = captureStageSnapshot(windowId);
+
+    // If another window was previously in PiP, close it cleanly so its tab docks back
     if (state.pipState) {
-      state.pipState.cleanup?.();
-      if (!state.pipState.pipWin.closed) {
-        try {
-          state.pipState.pipWin.close();
-        } catch {}
+      const prevWid = state.pipState.windowId;
+      closePipSilently();
+      if (prevWid && prevWid !== windowId && state.openMainWindows.has(prevWid)) {
+        dockWindowBack(prevWid);
       }
-      state.pipState = null;
+    }
+    // If this window was popped out in a standalone popup, close the popup silently
+    if (isWindowPoppedOut(windowId)) {
+      closePopupSilently(windowId);
     }
 
     const info = state.windows.get(windowId);
@@ -737,11 +930,11 @@ async function openDocumentPip(windowId) {
     pipWin.document.body.appendChild(canvas);
     const ctx = canvas.getContext("2d", { alpha: false });
 
-    // Paint the current active stage frame immediately so PiP opens with 0ms blank flash
-    if (windowId === state.activeWindowId && el.stageCanvas.width > 0 && el.stageCanvas.height > 0) {
-      canvas.width = el.stageCanvas.width;
-      canvas.height = el.stageCanvas.height;
-      ctx.drawImage(el.stageCanvas, 0, 0);
+    // Paint the captured stage snapshot immediately so PiP opens with 0ms blank flash
+    if (initialSnapshot) {
+      canvas.width = initialSnapshot.width;
+      canvas.height = initialSnapshot.height;
+      ctx.drawImage(initialSnapshot, 0, 0);
     }
 
     bindStagePointerInput(
@@ -849,11 +1042,23 @@ async function openDocumentPip(windowId) {
       } catch {}
     };
 
-    state.pipState = { windowId, pipWin, canvas, ctx, cleanup };
+    const pipEntry = { windowId, pipWin, canvas, ctx, cleanup, closingSilently: false };
+    state.pipState = pipEntry;
+    // Remove tab from main browser workbench while pinned in PiP
+    detachFromMainStage(windowId);
+
     pipWin.addEventListener("pagehide", () => {
       cleanup();
-      if (state.pipState && state.pipState.pipWin === pipWin) {
+      const silent = Boolean(pipEntry.closingSilently);
+      if (state.pipState === pipEntry) {
         state.pipState = null;
+      }
+      if (!silent && state.openMainWindows.has(windowId)) {
+        dockWindowBack(windowId);
+      } else {
+        syncEmptyStageText();
+        renderWindowTabs();
+        renderAppsSidebar();
       }
     });
     state.client?.sendControl({ type: "request_keyframe", window_id: windowId });
@@ -911,17 +1116,17 @@ window.addEventListener("message", async (ev) => {
       popup.frameInFlightSince = 0;
       sendPopupMeta(wid);
       renderTelemetryBadge();
-      // Paint current stage snapshot immediately so static desktops appear at 0ms
+      // Paint captured snapshot immediately so static desktops appear at 0ms even after main tab switched away
+      const snap = popup.initialSnapshot || (wid === state.activeWindowId && el.stageCanvas.width > 0 ? el.stageCanvas : null);
       if (
-        wid === state.activeWindowId &&
-        el.stageCanvas.width > 0 &&
-        el.stageCanvas.height > 0 &&
+        snap &&
         popup.win &&
         !popup.win.closed &&
         typeof popup.win.__openuuDrawFrame === "function"
       ) {
         try {
-          popup.win.__openuuDrawFrame(wid, el.stageCanvas);
+          popup.win.__openuuDrawFrame(wid, snap);
+          popup.initialSnapshot = null;
         } catch {}
       }
       state.client?.sendControl({ type: "request_keyframe", window_id: wid });
@@ -937,11 +1142,9 @@ window.addEventListener("message", async (ev) => {
   } else if (msg.type === "popup_shortcut") {
     sendRemoteShortcut(wid, msg.shortcut);
   } else if (msg.type === "popup_dock_back") {
-    state.popups.delete(wid);
-    selectActiveWindow(wid);
+    handlePopupClosed(wid);
   } else if (msg.type === "popup_closed") {
-    state.popups.delete(wid);
-    renderWindowTabs();
+    handlePopupClosed(wid);
   } else if (msg.type === "popup_file_drop" && msg.buffer) {
     try {
       const f = new File([msg.buffer], msg.filename || "file.bin");
@@ -977,20 +1180,27 @@ function findOpenWindowForBundle(bundleId) {
   if (bundleId === FULL_DESKTOP_BUNDLE_ID) {
     return state.openMainWindows.has(FULL_DESKTOP_WINDOW_ID) ? FULL_DESKTOP_WINDOW_ID : 0;
   }
-  // Prefer the currently active window if it belongs to this bundle
+  const pickPrimaryFrom = (candidates) => {
+    let fallback = 0;
+    for (const wid of candidates) {
+      if (!state.openMainWindows.has(wid)) continue;
+      const info = state.windows.get(wid);
+      if (info && info.kind === 0) return wid;
+      if (!fallback) fallback = wid;
+    }
+    return fallback;
+  };
   const mapped = state.bundleToWindowIds.get(bundleId);
   if (mapped && mapped.size > 0) {
-    if (mapped.has(state.activeWindowId) && state.openMainWindows.has(state.activeWindowId)) {
-      return state.activeWindowId;
-    }
-    for (const wid of mapped) {
-      if (state.openMainWindows.has(wid)) return wid;
-    }
+    const best = pickPrimaryFrom(mapped);
+    if (best) return best;
   }
+  const byBundle = [];
   for (const wid of state.openMainWindows) {
     const info = state.windows.get(wid);
-    if (info && info.bundle_id === bundleId) return wid;
+    if (info && info.bundle_id === bundleId) byBundle.push(wid);
   }
+  if (byBundle.length > 0) return pickPrimaryFrom(byBundle);
   // Fallback: match by app display name if Host WindowTopology omitted bundle_id
   const app = state.apps.find((a) => a.bundle_id === bundleId);
   const appName = (app?.name || "").trim().toLowerCase();
@@ -998,6 +1208,7 @@ function findOpenWindowForBundle(bundleId) {
     for (const wid of state.openMainWindows) {
       if (wid === FULL_DESKTOP_WINDOW_ID) continue;
       const info = state.windows.get(wid);
+      if (info && info.kind !== 0) continue;
       const title = (info?.title || "").trim().toLowerCase();
       if (title && (title === appName || title.startsWith(`${appName} `) || title.startsWith(`${appName}—`) || title.startsWith(`${appName}-`) || title.endsWith(`— ${appName}`) || title.endsWith(`- ${appName}`))) {
         registerWindowBundle(wid, bundleId);
@@ -1024,15 +1235,14 @@ function resolvePendingSelect(candidateWindowId = 0, topologyList = null) {
   } else if (candidateWindowId && state.openMainWindows.has(candidateWindowId) && !pending.knownIds.has(candidateWindowId)) {
     targetWid = candidateWindowId;
   } else if (Array.isArray(topologyList)) {
-    // Pick the first newly opened main window (kind === 0) that was not in openMainWindows before click
+    // Pick newly opened normal windows (`kind !== 2`), preferring `kind === 0` primary window first
     const newlyOpened = topologyList.filter(
-      (w) => w.kind === 0 && !pending.knownIds.has(w.window_id)
+      (w) => w.kind !== 2 && !pending.knownIds.has(w.window_id)
     );
     if (newlyOpened.length > 0) {
-      for (const w of newlyOpened) {
-        registerWindowBundle(w.window_id, pending.bundleId);
-      }
-      targetWid = newlyOpened[0].window_id;
+      const primary = newlyOpened.find((w) => w.kind === 0) || newlyOpened[0];
+      registerWindowBundle(primary.window_id, pending.bundleId);
+      targetWid = primary.window_id;
     }
   } else if (candidateWindowId && state.openMainWindows.has(candidateWindowId)) {
     targetWid = candidateWindowId;
@@ -1043,12 +1253,7 @@ function resolvePendingSelect(candidateWindowId = 0, topologyList = null) {
   registerWindowBundle(targetWid, pending.bundleId);
   state.pendingSelect = null;
   if (pending.popOut) {
-    if (!state.activeWindowId) {
-      state.activeWindowId = targetWid;
-    }
     popOutWindow(targetWid);
-    renderWindowTabs();
-    renderAppsSidebar();
   } else {
     selectActiveWindow(targetWid);
   }
@@ -1061,12 +1266,20 @@ function renderAppsSidebar() {
   // Full Desktop Entry (always pinned at top)
   const deskRow = document.createElement("div");
   const deskOpen = state.openMainWindows.has(FULL_DESKTOP_WINDOW_ID);
-  deskRow.className = `app-row ${state.activeWindowId === FULL_DESKTOP_WINDOW_ID ? "active" : ""} ${deskOpen ? "opened" : ""}`;
+  const deskPopped = isWindowPoppedOut(FULL_DESKTOP_WINDOW_ID);
+  const deskPip = isWindowInPip(FULL_DESKTOP_WINDOW_ID);
+  const deskDetached = deskPopped || deskPip;
+  const deskSub = deskPopped
+    ? `↗ ${t("poppedOutTag", state.lang)}`
+    : deskPip
+      ? `📌 ${t("pipActiveTag", state.lang)}`
+      : state.remoteName || "Host";
+  deskRow.className = `app-row ${state.activeWindowId === FULL_DESKTOP_WINDOW_ID && !deskDetached ? "active" : ""} ${deskOpen ? "opened" : ""} ${deskDetached ? "detached" : ""}`;
   deskRow.innerHTML = `
     <div class="app-icon-wrap">🖥️</div>
     <div class="app-info">
       <div class="app-name">${t("entireDesktop", state.lang)}</div>
-      <div class="app-sub">${state.remoteName || "Host"}</div>
+      <div class="app-sub">${deskSub}</div>
     </div>
   `;
   const deskPop = document.createElement("button");
@@ -1084,9 +1297,12 @@ function renderAppsSidebar() {
 
   for (const app of state.apps) {
     const existingWid = findOpenWindowForBundle(app.bundle_id);
-    const isActiveApp = existingWid !== 0 && existingWid === state.activeWindowId;
+    const popped = isWindowPoppedOut(existingWid);
+    const inPip = isWindowInPip(existingWid);
+    const detached = popped || inPip;
+    const isActiveApp = existingWid !== 0 && existingWid === state.activeWindowId && !detached;
     const row = document.createElement("div");
-    row.className = `app-row ${isActiveApp ? "active" : ""} ${existingWid ? "opened" : ""}`;
+    row.className = `app-row ${isActiveApp ? "active" : ""} ${existingWid ? "opened" : ""} ${detached ? "detached" : ""}`;
     const iconWrap = document.createElement("div");
     iconWrap.className = "app-icon-wrap";
     if (app.icon_png_b64) {
@@ -1112,7 +1328,11 @@ function renderAppsSidebar() {
     nm.textContent = app.name || app.bundle_id;
     const sub = document.createElement("div");
     sub.className = "app-sub";
-    sub.textContent = `${app.window_count || 1} win`;
+    sub.textContent = popped
+      ? `↗ ${t("poppedOutTag", state.lang)}`
+      : inPip
+        ? `📌 ${t("pipActiveTag", state.lang)}`
+        : `${app.window_count || 1} win`;
     info.append(nm, sub);
 
     const popBtn = document.createElement("button");
@@ -1135,17 +1355,27 @@ function openRemoteApp(bundleId, windowId = 0, popOut = false) {
   if (!state.client) return;
   const existingWid = findOpenWindowForBundle(bundleId);
   if (existingWid) {
+    // If already detached in an independent popup window, bring that popup directly to the front!
+    if (isWindowPoppedOut(existingWid)) {
+      focusDetachedWindow(existingWid);
+      return;
+    }
+    // If already pinned in Document PiP: either pop out into standalone window (↗) or focus PiP directly
+    if (isWindowInPip(existingWid)) {
+      if (popOut) {
+        popOutWindow(existingWid);
+      } else {
+        focusDetachedWindow(existingWid);
+      }
+      return;
+    }
     if (popOut) {
       // Preserves user gesture when opening independent popup window
       popOutWindow(existingWid);
       return;
     }
-    // App tab is already open: switch to it immediately (and focus its pop-out if detached)
+    // Docked app tab is already open: switch straight to it
     selectActiveWindow(existingWid);
-    const p = state.popups.get(existingWid);
-    if (p && p.win && !p.win.closed) {
-      p.win.focus();
-    }
     return;
   }
 
@@ -1165,6 +1395,10 @@ function openRemoteApp(bundleId, windowId = 0, popOut = false) {
 }
 
 function selectActiveWindow(windowId) {
+  if (windowId && isWindowDetached(windowId)) {
+    focusDetachedWindow(windowId);
+    return;
+  }
   const switched = state.activeWindowId !== windowId;
   state.activeWindowId = windowId;
   renderWindowTabs();
@@ -1179,63 +1413,66 @@ function selectActiveWindow(windowId) {
     state.client?.sendControl({ type: "focus_window", window_id: windowId });
     state.client?.sendControl({ type: "request_keyframe", window_id: windowId });
     layoutStageSubwindows();
+  } else {
+    el.canvasHost.hidden = true;
+    el.emptyStage.hidden = false;
+    syncEmptyStageText();
   }
 }
 
-function closeRemoteWindow(windowId) {
+function removeWindowLocally(windowId, notifyHost = false) {
+  const closedInfo = state.windows.get(windowId);
   state.openMainWindows.delete(windowId);
+  state.seenInTopology.delete(windowId);
+  state.windows.delete(windowId);
   for (const set of state.bundleToWindowIds.values()) {
     set.delete(windowId);
   }
-  const popup = state.popups.get(windowId);
-  if (popup && popup.win && !popup.win.closed) {
-    popup.win.postMessage({ type: "close_window" }, window.location.origin);
-  }
-  state.popups.delete(windowId);
+  closePopupSilently(windowId);
   if (state.pipState && state.pipState.windowId === windowId) {
-    state.pipState.cleanup?.();
-    if (!state.pipState.pipWin.closed) {
-      try {
-        state.pipState.pipWin.close();
-      } catch {}
-    }
-    state.pipState = null;
+    closePipSilently();
   }
   const dec = state.decoders.get(windowId);
   if (dec) {
     dec.close();
     state.decoders.delete(windowId);
   }
-  state.client?.sendControl({ type: "stop_session", window_id: windowId });
+  if (notifyHost) {
+    state.client?.sendControl({ type: "stop_session", window_id: windowId });
+  }
 
   if (state.activeWindowId === windowId) {
-    const next = state.openMainWindows.values().next().value || 0;
-    state.activeWindowId = next;
-    if (!next) {
-      el.canvasHost.hidden = true;
-      el.emptyStage.hidden = false;
-    } else {
-      selectActiveWindow(next);
-    }
+    const parentId = closedInfo?.parent_window_id || 0;
+    const next =
+      (parentId && state.openMainWindows.has(parentId) && !isWindowDetached(parentId) ? parentId : 0) ||
+      getDockedMainWindows()[0] ||
+      0;
+    selectActiveWindow(next);
+  } else {
+    syncEmptyStageText();
+    renderWindowTabs();
+    renderAppsSidebar();
   }
-  renderWindowTabs();
-  renderAppsSidebar();
+}
+
+function closeRemoteWindow(windowId) {
+  removeWindowLocally(windowId, true);
 }
 
 function renderWindowTabs() {
   el.winTabsList.innerHTML = "";
-  const ids = Array.from(state.openMainWindows);
-  el.winStageActions.hidden = !state.activeWindowId;
+  // Detached windows (popped out or in PiP) are hidden from the main browser tab bar until closed/docked back
+  const ids = getDockedMainWindows();
+  el.winStageActions.hidden = !state.activeWindowId || isWindowDetached(state.activeWindowId);
 
   for (const wid of ids) {
     const info = state.windows.get(wid);
-    const isPopped = state.popups.has(wid);
     const tab = document.createElement("div");
-    tab.className = `win-tab ${wid === state.activeWindowId ? "active" : ""} ${isPopped ? "popped" : ""}`;
+    tab.className = `win-tab ${wid === state.activeWindowId ? "active" : ""}`;
 
     const title = document.createElement("span");
     title.className = "win-tab-title";
-    title.textContent = `${isPopped ? "↗ " : ""}${info?.title || `Window #${wid}`}`;
+    title.textContent = info?.title || `Window #${wid}`;
 
     const closeBtn = document.createElement("button");
     closeBtn.type = "button";
@@ -1248,12 +1485,7 @@ function renderWindowTabs() {
     });
 
     tab.addEventListener("click", () => {
-      if (isPopped) {
-        const p = state.popups.get(wid);
-        if (p && p.win && !p.win.closed) p.win.focus();
-      } else {
-        selectActiveWindow(wid);
-      }
+      selectActiveWindow(wid);
     });
 
     tab.append(title, closeBtn);
@@ -1308,7 +1540,9 @@ function handleControlEvent(evt) {
     case "window_topology": {
       const list = evt.windows || [];
       const seen = new Set();
-      let firstMainId = 0;
+      const newlyAddedNormalIds = [];
+      let firstDockedId = 0;
+
       for (const w of list) {
         seen.add(w.window_id);
         const prev = state.windows.get(w.window_id);
@@ -1317,28 +1551,46 @@ function handleControlEvent(evt) {
           merged.bundle_id = FULL_DESKTOP_BUNDLE_ID;
         }
         state.windows.set(w.window_id, merged);
-        if (w.kind === 0) {
-          if (!firstMainId) firstMainId = w.window_id;
+        // Both `kind === 0` (primary window) AND `kind === 1` (secondary normal window, e.g. QQ Mail /
+        // WeChat image viewer / separate chat window) are independent top-level tabs — ONLY `kind === 2`
+        // is a floating menu/popover overlay drawn inside its parent window!
+        if (w.kind !== 2) {
+          const wasOpen = state.openMainWindows.has(w.window_id);
           state.openMainWindows.add(w.window_id);
-          if (merged.bundle_id) registerWindowBundle(w.window_id, merged.bundle_id);
+          state.seenInTopology.add(w.window_id);
+          if (!wasOpen) newlyAddedNormalIds.push(w.window_id);
+          if (!firstDockedId && !isWindowDetached(w.window_id)) firstDockedId = w.window_id;
+          if (merged.bundle_id && w.kind === 0) registerWindowBundle(w.window_id, merged.bundle_id);
         }
       }
-      // Remove stale subwindows no longer in topology
+
+      // Remove stale overlays (`kind === 2`) and normal windows closed on the remote Host
       for (const [wid, info] of Array.from(state.windows.entries())) {
-        if (info.kind !== 0 && !seen.has(wid)) {
-          state.windows.delete(wid);
-          const dec = state.decoders.get(wid);
-          if (dec) {
-            dec.close();
-            state.decoders.delete(wid);
+        if (!seen.has(wid)) {
+          if (isFloatingOverlay(info)) {
+            state.windows.delete(wid);
+            const dec = state.decoders.get(wid);
+            if (dec) {
+              dec.close();
+              state.decoders.delete(wid);
+            }
+          } else if (state.seenInTopology.has(wid)) {
+            removeWindowLocally(wid, false);
           }
         }
       }
-      // Auto-switch to the window just opened from the left sidebar (even if another tab was active)
+
+      // Auto-switch to a window opened via sidebar click OR a newly opened secondary normal window (e.g. QQ Mail!)
       const switched = resolvePendingSelect(0, list);
-      if (!switched && !state.activeWindowId && firstMainId) {
-        selectActiveWindow(firstMainId);
+      if (!switched && newlyAddedNormalIds.length > 0) {
+        const nextNew = newlyAddedNormalIds.find((wid) => !isWindowDetached(wid));
+        if (nextNew) {
+          selectActiveWindow(nextNew);
+        }
+      } else if (!switched && !state.activeWindowId && firstDockedId) {
+        selectActiveWindow(firstDockedId);
       } else {
+        syncEmptyStageText();
         renderWindowTabs();
         renderAppsSidebar();
       }
@@ -1762,19 +2014,10 @@ function teardownSessionUI() {
     state.client.close(false);
     state.client = null;
   }
-  for (const [, p] of state.popups.entries()) {
-    if (p.win && !p.win.closed) {
-      p.win.postMessage({ type: "close_window" }, window.location.origin);
-    }
+  for (const wid of Array.from(state.popups.keys())) {
+    closePopupSilently(wid);
   }
-  state.popups.clear();
-  if (state.pipState) {
-    state.pipState.cleanup?.();
-    if (!state.pipState.pipWin.closed) {
-      state.pipState.pipWin.close();
-    }
-  }
-  state.pipState = null;
+  closePipSilently();
 
   for (const dec of state.decoders.values()) dec.close();
   state.decoders.clear();
@@ -1784,6 +2027,7 @@ function teardownSessionUI() {
   state.apps = [];
   state.appBadges.clear();
   state.windows.clear();
+  state.seenInTopology.clear();
   state.bundleToWindowIds.clear();
   state.openMainWindows.clear();
   state.pendingSelect = null;
@@ -1796,6 +2040,7 @@ function teardownSessionUI() {
   el.sessionTopActions.hidden = true;
   el.canvasHost.hidden = true;
   el.emptyStage.hidden = false;
+  syncEmptyStageText();
   el.connectScreen.hidden = false;
   renderAudioButtons();
 }

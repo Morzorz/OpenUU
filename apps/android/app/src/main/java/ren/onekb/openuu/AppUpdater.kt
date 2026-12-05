@@ -108,7 +108,7 @@ class AppUpdater(
         private const val KEY_SKIPPED_VER = "skipped_ver"
 
         /** Non-empty prerelease identifier marks a Beta build and renders the BETA badge. Leave empty on stable builds. */
-        const val PRERELEASE_TAG = "exp.1"
+        const val PRERELEASE_TAG = "exp.2"
 
         val currentVersion: String
             get() = BuildConfig.VERSION_NAME.ifBlank { "0.8.0" }
@@ -124,7 +124,7 @@ class AppUpdater(
             }
 
         val displayVersion: String
-            get() = if (currentVersion.startsWith("v")) currentVersion else "v$currentVersion"
+            get() = if (fullSemVer.startsWith("v")) fullSemVer else "v$fullSemVer"
 
         fun parseSemVer(raw: String): Triple<Int, Int, Int>? = parseSemVerFull(raw)?.first
 

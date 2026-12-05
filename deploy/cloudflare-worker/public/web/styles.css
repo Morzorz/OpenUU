@@ -599,6 +599,21 @@ textarea {
   vertical-align: middle;
 }
 
+.app-row.detached {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.app-row.detached .app-sub {
+  color: #6ee7b7;
+}
+
+.app-row.detached .app-popout-btn {
+  opacity: 1;
+  border-color: rgba(16, 185, 129, 0.5);
+  color: #6ee7b7;
+}
+
 .app-icon-wrap {
   position: relative;
   width: 28px;

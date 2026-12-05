@@ -159,12 +159,19 @@ private struct WorkspaceBodyView: View {
                     HStack(spacing: 5) {
                         Text("OpenUU")
                             .font(.system(size: 14.5, weight: .bold))
+                        if AppVersion.isBeta {
+                            BetaVersionTag(compact: true)
+                        } else {
+                            Text(AppVersion.display)
+                                .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    if AppVersion.isBeta {
                         Text(AppVersion.display)
                             .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(.secondary)
-                        if AppVersion.isBeta {
-                            BetaVersionTag(compact: true)
-                        }
+                            .lineLimit(1)
                     }
                     if state.updater.hasAvailableUpdate, let rel = state.updater.releaseInfo {
                         Button {

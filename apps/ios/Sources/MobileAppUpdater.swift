@@ -7,7 +7,7 @@ enum MobileAppVersion {
     static let fallback = "0.8.0"
     /// Non-empty prerelease identifier marks a Beta build and renders the BETA badge.
     /// Set to `""` on stable releases.
-    static let prereleaseTag = "exp.1"
+    static let prereleaseTag = "exp.2"
 
     static var current: String {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
@@ -29,7 +29,7 @@ enum MobileAppVersion {
     }
 
     static var display: String {
-        current.hasPrefix("v") ? current : "v\(current)"
+        fullSemVer.hasPrefix("v") ? fullSemVer : "v\(fullSemVer)"
     }
 
     static func parseSemVer(_ raw: String) -> (Int, Int, Int)? {

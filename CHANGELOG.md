@@ -4,6 +4,36 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.8.0-exp.2] - 2026-12-05 (Experimental / 实验分支 `exp/web-client`)
+
+### English
+
+#### 🪟 Secondary App Windows as Independent Tabs & Detached Pop-Out / PiP Lifecycle
+- **Secondary normal windows (`kind == 1`) open in their own tabs**:
+  - Fixed Web Client treating `kind == 1` secondary normal windows (e.g. clicking QQ Mail / WeChat image viewer / separate chat windows inside a shared app) as floating overlays drawn inside the parent window. Only `kind == 2` transient popovers/menus now overlay on their parent; `kind == 0` and `kind == 1` windows each open in their own independent tab and auto-switch when newly launched.
+  - Added remote-close topology pruning so closing a secondary window on the Host cleanly closes its browser tab and returns focus to the parent tab.
+- **Clean Pop-Out & Document PiP Tab Lifecycle**:
+  - Detaching a window via **Pop Out (`↗`)** or **Always-on-Top PiP (`📌`)** now immediately removes its tab from the main browser tab bar and switches the main stage to the next docked tab (or shows a detached-windows hint).
+  - Closing the independent popup window or PiP window automatically docks the window back into the main browser tab bar and activates it (backed by a 400ms closed-window watcher for abrupt OS closes).
+  - Clicking an already-detached app in the left sidebar directly raises/focuses its existing independent popup or PiP window (`window.open("", winName)` + `focus()` + `bring_to_front`) instead of creating a duplicate tab.
+- **Beta Revision Tagging (`v0.8.0-exp.2`)**:
+  - Incremental prerelease versioning (`v0.8.0-exp.2`) without overwriting previous `v0.8.0-exp.1` releases, displaying the full prerelease version alongside the orange **`BETA`** capsule across macOS, Windows, Android, iOS, and Web so Beta channel users receive automatic in-app update notifications from `v0.8.0-exp.1` → `v0.8.0-exp.2`.
+
+### 简体中文
+
+#### 🪟 应用二级独立窗口自动分 Tab 与独立窗/置顶窗生命周期优化
+- **修复应用二级正常窗口（如 QQ 邮件）直接叠在原窗口内的问题**：
+  - 严格对齐宿主拓扑语义：仅 `kind == 2`（右键菜单/临时浮层）叠加在父窗口内部；`kind == 0`（主窗口）与 `kind == 1`（应用内打开的二级正常窗口，如点开 QQ 里的邮件、微信独立聊天窗/图片查看器等）均作为独立 Tab 打开并自动切换，不再覆盖原有窗口画面；
+  - 同步清理被控端已关闭的远端窗口 Tab，关闭后自动切回父窗口或下一个标签页。
+- **独立弹窗 / 置顶小窗与主浏览器 Tab 联动**：
+  - 点击「拆出独立窗口」或「置顶小窗 (PiP)」后，立即关闭主浏览器界面里的对应 Tab，并自动切到其余未拆出的标签页；
+  - 关闭独立窗口或置顶小窗时，自动将对应窗口收回主浏览器 Tab 并激活（内置 400ms 关窗轮询兜底，系统原生点 `×` 也能即时收回）；
+  - 当应用已处于独立窗口或置顶小窗状态时，再次点击左侧列表会直接前置聚焦该独立窗口，不再重复新建 Tab 或弹窗。
+- **递增 Beta 修订号（`v0.8.0-exp.2`）**：
+  - 保留原有 `v0.8.0-exp.1` 发行版不覆盖，递增发布 `v0.8.0-exp.2` 并在 macOS / Windows / Android / iOS / Web 全端展示 `v0.8.0-exp.2` + 橙色 **`BETA`** 标签，已装 `v0.8.0-exp.1` 的测试通道用户可直接检测到更新。
+
+---
+
 ## [v0.8.0-exp.1] - 2026-12-04 (Experimental / 实验分支 `exp/web-client`)
 
 ### English
