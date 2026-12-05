@@ -6,23 +6,35 @@
   <title>OpenUU — 把另一台电脑上的软件，直接拉到眼前用</title>
   <meta
     name="description"
-    content="OpenUU 是完全免费的远程控制工具。不只是远程桌面，更能把家里或公司电脑上的某一个软件窗口单独拉到当前屏幕上并排使用，也支持在电脑桌面直接远程操控安卓手机，覆盖 Mac、Windows、安卓与 iPhone / iPad。"
+    content="OpenUU 是免费开源的远程控制工具。除了完整远程桌面，还能把家里或公司电脑上的单个软件窗口拉到当前屏幕并排使用，也能在电脑上远程操控安卓手机。支持 Mac、Windows、安卓、iPhone / iPad，以及免安装的浏览器网页版。"
   />
-  <meta name="theme-color" content="#fbfbfd" />
+  <meta name="theme-color" content="#fafafa" />
   <link rel="icon" type="image/png" href="/favicon.png" />
   <link rel="apple-touch-icon" href="/assets/logo-192.png" />
+
+  <link rel="alternate" hreflang="zh-Hans" href="https://openuu.1kb.ren/?lang=zh-Hans" />
+  <link rel="alternate" hreflang="zh-Hant" href="https://openuu.1kb.ren/?lang=zh-Hant" />
+  <link rel="alternate" hreflang="en" href="https://openuu.1kb.ren/?lang=en" />
+  <link rel="alternate" hreflang="ja" href="https://openuu.1kb.ren/?lang=ja" />
+  <link rel="alternate" hreflang="ko" href="https://openuu.1kb.ren/?lang=ko" />
+  <link rel="alternate" hreflang="de" href="https://openuu.1kb.ren/?lang=de" />
+  <link rel="alternate" hreflang="es" href="https://openuu.1kb.ren/?lang=es" />
+  <link rel="alternate" hreflang="fr" href="https://openuu.1kb.ren/?lang=fr" />
+  <link rel="alternate" hreflang="pt-BR" href="https://openuu.1kb.ren/?lang=pt-BR" />
+  <link rel="alternate" hreflang="ru" href="https://openuu.1kb.ren/?lang=ru" />
+  <link rel="alternate" hreflang="x-default" href="https://openuu.1kb.ren/" />
 
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://openuu.1kb.ren/" />
   <meta property="og:title" content="OpenUU — 把另一台电脑或手机，直接拉到眼前用" />
   <meta
     property="og:description"
-    content="完全免费的开源远程控制软件：支持把远端 Mac / Windows 电脑的单个软件窗口单独拉到当前屏幕并排使用，也支持免 Root 远程操控安卓手机，全平台覆盖 Mac、Windows、安卓与 iPhone / iPad。"
+    content="免费开源的远程控制软件：把远端 Mac / Windows 电脑的单个软件窗口拉到当前屏幕并排使用，免 Root 操控安卓手机。支持 Mac、Windows、安卓、iPhone / iPad 与浏览器网页版。"
   />
   <meta property="og:image" content="https://openuu.1kb.ren/assets/single-window-mode.webp" />
   <meta name="twitter:card" content="summary_large_image" />
 
-  <link rel="stylesheet" href="/styles.css?v=20261205-1" />
+  <link rel="stylesheet" href="/styles.css?v=20261205-2" />
 </head>
 <body>
   <!-- ========================================================================
@@ -32,7 +44,7 @@
     <div class="container nav-inner">
       <a href="#" class="brand">
         <img src="/assets/app-icon.webp" alt="OpenUU" width="28" height="28" />
-        <span>OpenUU</span>
+        <span class="brand-name">OpenUU</span>
       </a>
 
       <nav class="nav-links" data-i18n-aria="nav.aria" aria-label="页面导航">
@@ -46,10 +58,11 @@
         <div class="lang-switch" id="lang-switch">
           <button
             type="button"
-            class="btn btn-sm btn-lang"
+            class="btn btn-sm btn-quiet btn-lang"
             id="lang-toggle"
             aria-haspopup="menu"
             aria-expanded="false"
+            aria-controls="lang-menu"
             data-i18n-aria="lang.aria"
             aria-label="切换语言"
           >
@@ -65,16 +78,16 @@
             </svg>
           </button>
           <div class="lang-menu" id="lang-menu" role="menu" hidden>
-            <button type="button" class="lang-opt active" role="menuitemradio" data-lang-opt="zh-Hans" aria-checked="true">简体中文</button>
-            <button type="button" class="lang-opt" role="menuitemradio" data-lang-opt="zh-Hant" aria-checked="false">繁體中文</button>
-            <button type="button" class="lang-opt" role="menuitemradio" data-lang-opt="en" aria-checked="false">English</button>
-            <button type="button" class="lang-opt" role="menuitemradio" data-lang-opt="ja" aria-checked="false">日本語</button>
-            <button type="button" class="lang-opt" role="menuitemradio" data-lang-opt="ko" aria-checked="false">한국어</button>
-            <button type="button" class="lang-opt" role="menuitemradio" data-lang-opt="de" aria-checked="false">Deutsch</button>
-            <button type="button" class="lang-opt" role="menuitemradio" data-lang-opt="es" aria-checked="false">Español</button>
-            <button type="button" class="lang-opt" role="menuitemradio" data-lang-opt="fr" aria-checked="false">Français</button>
-            <button type="button" class="lang-opt" role="menuitemradio" data-lang-opt="pt-BR" aria-checked="false">Português (Brasil)</button>
-            <button type="button" class="lang-opt" role="menuitemradio" data-lang-opt="ru" aria-checked="false">Русский</button>
+            <button type="button" class="lang-opt active" role="menuitemradio" tabindex="-1" data-lang-opt="zh-Hans" aria-checked="true">简体中文</button>
+            <button type="button" class="lang-opt" role="menuitemradio" tabindex="-1" data-lang-opt="zh-Hant" aria-checked="false">繁體中文</button>
+            <button type="button" class="lang-opt" role="menuitemradio" tabindex="-1" data-lang-opt="en" aria-checked="false">English</button>
+            <button type="button" class="lang-opt" role="menuitemradio" tabindex="-1" data-lang-opt="ja" aria-checked="false">日本語</button>
+            <button type="button" class="lang-opt" role="menuitemradio" tabindex="-1" data-lang-opt="ko" aria-checked="false">한국어</button>
+            <button type="button" class="lang-opt" role="menuitemradio" tabindex="-1" data-lang-opt="de" aria-checked="false">Deutsch</button>
+            <button type="button" class="lang-opt" role="menuitemradio" tabindex="-1" data-lang-opt="es" aria-checked="false">Español</button>
+            <button type="button" class="lang-opt" role="menuitemradio" tabindex="-1" data-lang-opt="fr" aria-checked="false">Français</button>
+            <button type="button" class="lang-opt" role="menuitemradio" tabindex="-1" data-lang-opt="pt-BR" aria-checked="false">Português (Brasil)</button>
+            <button type="button" class="lang-opt" role="menuitemradio" tabindex="-1" data-lang-opt="ru" aria-checked="false">Русский</button>
           </div>
         </div>
 
@@ -82,17 +95,23 @@
           href="https://github.com/onekb/OpenUU"
           target="_blank"
           rel="noopener noreferrer"
-          class="btn btn-sm btn-gh"
+          class="btn btn-sm btn-quiet btn-gh"
           data-i18n-aria="nav.gh_aria"
           aria-label="前往 GitHub 开源仓库"
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.09 3.29 9.4 7.86 10.92.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11.02 11.02 0 0 1 5.78 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.24 2.76.12 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.79-.01 3.17 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
           </svg>
-          <span>GitHub</span>
+          <span class="gh-label">GitHub</span>
           <span class="gh-star-pill" data-gh-stars hidden></span>
         </a>
-        <a href="/web/" class="btn btn-sm" title="OpenUU Web Client">Web</a>
+        <a
+          href="/web/"
+          class="btn btn-sm btn-quiet btn-web"
+          data-i18n="nav.web"
+          data-i18n-title="nav.web_title"
+          title="在浏览器中打开 OpenUU Web 控制端"
+        >网页版</a>
         <a href="#download" class="btn btn-sm btn-primary" data-i18n="nav.download_btn">下载</a>
       </div>
     </div>
@@ -100,26 +119,19 @@
 
   <main>
     <!-- ======================================================================
-         HERO + SUNLIT MAC DESKTOP DEMO
+         HERO + DESKTOP DEMO
          ====================================================================== -->
     <section class="hero">
       <div class="container">
-        <a
-          href="https://github.com/onekb/OpenUU"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="hero-oss-pill"
-        >
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.09 3.29 9.4 7.86 10.92.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11.02 11.02 0 0 1 5.78 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.24 2.76.12 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.79-.01 3.17 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
-          </svg>
-          <span data-i18n="hero.oss_pill">100% 免费开源 · 查看 GitHub 源码 ›</span>
+        <a href="#web-client" class="hero-announce">
+          <i class="live-dot" aria-hidden="true"></i>
+          <span data-i18n="hero.announce">v0.8.0 · 正式支持浏览器免安装远控 ›</span>
         </a>
 
         <h1 data-i18n-html="hero.h1">把另一台电脑上的软件，<br />直接拉到眼前用。</h1>
 
         <p class="hero-sub" data-i18n-html="hero.sub">
-          免费、顺手的远程控制工具。不只是远程整块屏幕——你可以只把家里或公司电脑上的<strong>某一个窗口</strong>（比如聊天、文件夹、浏览器）单独拉过来并排用，也能把<strong>安卓手机屏幕</strong>直接拉成电脑桌面上的独立小窗顺手操控。
+          免费开源的远程控制。只把远端电脑的<strong>某一个窗口</strong>拉到本机并排用，也能在电脑上操控<strong>安卓手机</strong>。
         </p>
 
         <div class="hero-actions">
@@ -131,33 +143,44 @@
           >
             <span id="hero-dl-label">免费下载 Mac 版</span>
           </a>
-          <a href="#download" class="link-more" id="hero-more-link">查看全部平台版本 ›</a>
+          <a href="/web/" id="hero-web-btn" class="btn btn-lg btn-secondary" data-i18n="hero.web_btn">在浏览器中打开 →</a>
         </div>
 
+        <p class="hero-caption">
+          <span data-i18n="hero.caption">网页版免安装即用，被控电脑需安装 OpenUU。</span>
+          <a href="#download" class="link-more" id="hero-more-link">查看全部平台与手机版 ›</a>
+        </p>
+
         <div class="hero-reassure">
-          <span data-i18n="hero.r1">支持 Mac · Windows · iOS · 安卓</span>
+          <span data-i18n="hero.r1">Mac · Windows · iOS · 安卓 · 网页版</span>
           <i aria-hidden="true">·</i>
           <span data-i18n="hero.r2">完全免费不限速</span>
           <i aria-hidden="true">·</i>
           <span data-i18n="hero.r3">支持 10 种语言</span>
           <i aria-hidden="true">·</i>
-          <a
-            href="https://github.com/onekb/OpenUU/releases/latest"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="ver-release-link"
-          >
-            <span data-i18n="hero.ver_prefix">当前版本 </span><b data-ver>v0.8.0</b>
-          </a>
+          <span class="ver-tag"><span data-i18n="hero.ver_prefix">当前版本 </span><b data-ver>v0.8.0</b></span>
         </div>
 
+        <!-- Static preview for small screens (no animation, no timers) -->
+        <figure class="stage-static">
+          <img
+            src="/assets/single-window-mode.webp"
+            alt="OpenUU 单窗口模式：远端电脑的软件窗口与本机窗口并排显示"
+            data-i18n-alt="stage.static_alt"
+            loading="lazy"
+            decoding="async"
+          />
+          <figcaption data-i18n="stage.static_caption">单窗口模式：远端软件与本机软件并排使用</figcaption>
+        </figure>
+
+        <div class="stage-live">
         <!-- Mode Toggle + Live Story Progress Pills -->
         <div class="stage-controls">
           <div class="seg-switch" role="tablist" data-i18n-aria="stage.tablist_aria" aria-label="使用效果对比">
-            <button type="button" class="seg-item active" data-mode="single">
+            <button type="button" class="seg-item active" role="tab" aria-selected="true" aria-controls="mac-stage-viewport" data-mode="single">
               <span data-i18n="stage.mode_single">OpenUU 单窗口同屏</span><span class="seg-extra" data-i18n="stage.mode_single_extra">（自动演示中）</span>
             </button>
-            <button type="button" class="seg-item" data-mode="legacy">
+            <button type="button" class="seg-item" role="tab" aria-selected="false" aria-controls="mac-stage-viewport" tabindex="-1" data-mode="legacy">
               <span data-i18n="stage.mode_legacy">传统远程桌面</span><span class="seg-extra" data-i18n="stage.mode_legacy_extra">（对比痛点）</span>
             </button>
           </div>
@@ -169,18 +192,18 @@
             <span class="story-pill" data-step="3" data-i18n="stage.s3">4. 顺手勾掉本机待办</span>
           </div>
 
-          <div class="story-steps" id="story-steps-legacy" style="display: none;">
+          <div class="story-steps" id="story-steps-legacy" hidden>
             <span class="story-pill warn active" data-lstep="0" data-i18n="stage.l0">1. 整块大屏缩成 52%，小字模糊费眼</span>
             <span class="story-pill warn" data-lstep="1" data-i18n="stage.l1">2. 上下两排程序坞重叠，极易点错</span>
             <span class="story-pill warn" data-lstep="2" data-i18n="stage.l2">3. 大黑框挡住本地软件，无法对照</span>
           </div>
         </div>
 
-        <!-- Realistic MacBook Screen Preview + Live Choreographed Animation -->
-        <div class="mac-bezel">
-          <div class="mac-stage-viewport" id="mac-stage-viewport">
+        <!-- MacBook Screen Preview + Choreographed Animation -->
+        <div class="mac-bezel" id="mac-bezel">
+          <div class="mac-stage-viewport" id="mac-stage-viewport" role="tabpanel">
           <div class="mac-wallpaper" id="mac-wallpaper" data-mode="single">
-            <!-- Authentic macOS Top Menu Bar -->
+            <!-- macOS Top Menu Bar -->
             <div class="mac-top-bar">
               <div class="mac-bar-left">
                 <svg width="12" height="12" viewBox="0 0 170 170" fill="currentColor" aria-hidden="true">
@@ -196,11 +219,9 @@
               <div class="mac-bar-right">
                 <span class="mac-connected-tag" id="mac-connected-tag" data-i18n="mac.connected_1">OpenUU 已连 1 台电脑</span>
                 <span class="bar-icons" aria-hidden="true">
-                  <!-- Wi-Fi icon -->
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
                     <path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1" fill="currentColor"/>
                   </svg>
-                  <!-- Battery icon -->
                   <svg width="17" height="12" viewBox="0 0 26 14" fill="none">
                     <rect x="1" y="1" width="21" height="12" rx="3" stroke="currentColor" stroke-width="1.6"/>
                     <rect x="3" y="3" width="16" height="8" rx="1.5" fill="currentColor"/>
@@ -211,30 +232,14 @@
               </div>
             </div>
 
-            <!-- Top-Right Native macOS Notification Banner (Animated) -->
-            <div class="mac-notif" id="mac-notif">
-              <div class="notif-icon">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-                </svg>
-              </div>
-              <div class="notif-body">
-                <div class="notif-top">
-                  <span data-i18n="notif.group">家人群 (5)</span>
-                  <span data-i18n="notif.from">来自 家里电脑 · 刚刚</span>
-                </div>
-                <div class="notif-text" data-i18n="notif.text">老妈：三亚拍的全家福原图发群里呗？</div>
-              </div>
-            </div>
-
-            <!-- Floating Dragged File Ghost Card (Animated across windows) -->
+            <!-- Floating Dragged File Ghost Card -->
             <div class="drag-ghost" id="drag-ghost">
               <span class="f-badge jpg">JPG</span>
               <span data-i18n="drag.file">三亚海边全家福_原图.jpg</span>
-              <span style="color: #0071e3; font-size: 0.65rem;">6.8 MB</span>
+              <span class="ghost-size">6.8 MB</span>
             </div>
 
-            <!-- Animated Realistic macOS Pointer Cursor -->
+            <!-- Animated macOS Pointer Cursor -->
             <div class="demo-cursor" id="demo-cursor" aria-hidden="true">
               <span class="cursor-ripple"></span>
               <svg width="22" height="26" viewBox="0 0 22 26" fill="none">
@@ -249,10 +254,10 @@
             </div>
 
             <!-- ==============================================================
-                 MODE 1: OPENUU SEAMLESS SINGLE WINDOWS (3 REALISTIC APPS)
+                 MODE 1: OPENUU SINGLE WINDOWS (3 APPS)
                  ============================================================== -->
             <div class="desk-area">
-              <!-- WINDOW 1: Local Apple Notes -->
+              <!-- WINDOW 1: Local Notes -->
               <div class="app-win" data-win="notes" data-label="备忘录" data-i18n-label="notes.label">
                 <div class="win-head">
                   <span class="dots"><i></i><i></i><i></i></span>
@@ -289,9 +294,8 @@
                 </div>
               </div>
 
-              <!-- CENTER SLOT: OpenUU Client Launcher -> Smoothly Opens Remote WeChat Window -->
+              <!-- CENTER SLOT: OpenUU Launcher -> Remote Chat Window -->
               <div class="center-slot">
-                <!-- STEP 1 & 2: OpenUU Native Connection & Single-Window Picker -->
                 <div class="app-win is-focused" id="win-openuu" data-win="openuu" data-label="OpenUU">
                   <div class="win-head">
                     <span class="dots"><i></i><i></i><i></i></span>
@@ -317,7 +321,7 @@
                           <label data-i18n="ouu.code_label">设备代码（家里电脑）</label>
                           <div class="ouu-input" id="ouu-code-box">
                             <span id="ouu-code-text"><span class="ouu-placeholder" data-i18n="ouu.code_ph">例如 996 007 886</span></span>
-                            <span class="ouu-caret" id="ouu-code-caret" style="display: none;"></span>
+                            <span class="ouu-caret" id="ouu-code-caret" hidden></span>
                           </div>
                         </div>
 
@@ -325,7 +329,7 @@
                           <label data-i18n="ouu.pwd_label">访问密码（首次配对后自动记住）</label>
                           <div class="ouu-input" id="ouu-pwd-box">
                             <span id="ouu-pwd-text"><span class="ouu-placeholder" data-i18n="ouu.pwd_ph">输入访问密码</span></span>
-                            <span class="ouu-caret" id="ouu-pwd-caret" style="display: none;"></span>
+                            <span class="ouu-caret" id="ouu-pwd-caret" hidden></span>
                           </div>
                         </div>
 
@@ -337,7 +341,7 @@
                       <div class="ouu-foot-tip" data-i18n="ouu.foot_tip">支持单独拉出某个软件窗口，也可进入整屏桌面</div>
                     </div>
 
-                    <!-- Sub-pane B: Connected -> Pick a Single App Window to Pull Out -->
+                    <!-- Sub-pane B: Pick a Single App Window -->
                     <div class="ouu-pane hidden-pane" id="ouu-picker-pane">
                       <div class="ouu-connected-banner">
                         <span data-i18n="ouu.connected_banner">● 已连上：家里电脑 (Mac mini)</span>
@@ -360,7 +364,7 @@
 
                         <div class="ouu-app-row">
                           <div class="ouu-app-info">
-                            <div class="ouu-app-ico" style="background: #007aff;" data-i18n="ouu.app_safari_ico">浏</div>
+                            <div class="ouu-app-ico ouu-app-ico-safari" data-i18n="ouu.app_safari_ico">浏</div>
                             <div>
                               <div class="ouu-app-name" data-i18n="ouu.app_safari">Safari 浏览器</div>
                               <div class="ouu-app-sub" data-i18n="ouu.app_running">正在运行 · 应用窗口</div>
@@ -371,7 +375,7 @@
 
                         <div class="ouu-app-row">
                           <div class="ouu-app-info">
-                            <div class="ouu-app-ico" style="background: #636366;" data-i18n="ouu.app_desk_ico">桌</div>
+                            <div class="ouu-app-ico ouu-app-ico-desk" data-i18n="ouu.app_desk_ico">桌</div>
                             <div>
                               <div class="ouu-app-name" data-i18n="ouu.app_desk">整屏远程桌面</div>
                               <div class="ouu-app-sub" data-i18n="ouu.app_desk_sub">显示完整远端屏幕</div>
@@ -384,7 +388,7 @@
                   </div>
                 </div>
 
-                <!-- STEP 2–4: Pulled-Out Home Mac Two-Column Desktop WeChat -->
+                <!-- Pulled-Out Home Mac Chat Window -->
                 <div class="app-win win-unopened" id="win-chat" data-win="chat" data-label="微信 — 家里电脑" data-i18n-label="wx.label">
                   <div class="win-head">
                     <span class="dots"><i></i><i></i><i></i></span>
@@ -396,25 +400,24 @@
                   </div>
 
                 <div class="wechat-split">
-                  <!-- Left Session Column -->
                   <div class="wx-sidebar">
                     <div class="wx-search" data-i18n="wx.search">搜索</div>
                     <div class="wx-conv active">
-                      <div class="wx-avatar" style="background: #34c759;" data-i18n="wx.ava_fam">家</div>
+                      <div class="wx-avatar ava-green" data-i18n="wx.ava_fam">家</div>
                       <div class="wx-conv-meta">
                         <div class="wx-conv-title" data-i18n="wx.conv_fam">一家人 (5)</div>
                         <div class="wx-conv-sub" id="wx-sidebar-preview" data-i18n="wx.preview_init">老妈: 原图发群里</div>
                       </div>
                     </div>
                     <div class="wx-conv">
-                      <div class="wx-avatar" style="background: #007aff;" data-i18n="wx.ava_prop">物</div>
+                      <div class="wx-avatar ava-blue" data-i18n="wx.ava_prop">物</div>
                       <div class="wx-conv-meta">
                         <div class="wx-conv-title" data-i18n="wx.conv_prop">管家小李</div>
                         <div class="wx-conv-sub" data-i18n="wx.sub_prop">快递放驿站啦</div>
                       </div>
                     </div>
                     <div class="wx-conv">
-                      <div class="wx-avatar" style="background: #28cd41;" data-i18n="wx.ava_ft">传</div>
+                      <div class="wx-avatar ava-mint" data-i18n="wx.ava_ft">传</div>
                       <div class="wx-conv-meta">
                         <div class="wx-conv-title" data-i18n="wx.conv_ft">文件传输助手</div>
                         <div class="wx-conv-sub" data-i18n="wx.sub_ft">[图片]</div>
@@ -422,23 +425,21 @@
                     </div>
                   </div>
 
-                  <!-- Right Conversation Area -->
                   <div class="wx-main" id="wx-drop-zone">
                     <div class="wx-chat-header">
                       <span data-i18n="wx.header_fam">相亲相爱一家人 (5)</span>
-                      <span style="color: #8e8e93; font-weight: 400;">···</span>
+                      <span class="wx-header-more">···</span>
                     </div>
                     <div class="wx-messages">
                       <div class="wx-row">
-                        <div class="wx-mini-ava" style="background: #ff9500;" data-i18n="wx.ava_mom">妈</div>
+                        <div class="wx-mini-ava ava-orange" data-i18n="wx.ava_mom">妈</div>
                         <div class="wx-bubble" data-i18n="wx.msg_mom">
                           上次去三亚拍的全家福原图存哪啦？发群里我洗一张摆客厅～
                         </div>
                       </div>
 
-                      <!-- Revealed upon animated file drop -->
                       <div class="wx-row me wx-photo-msg" id="wx-sent-photo">
-                        <div class="wx-mini-ava" style="background: #007aff;" data-i18n="wx.ava_me">我</div>
+                        <div class="wx-mini-ava ava-blue" data-i18n="wx.ava_me">我</div>
                         <div class="photo-card-bubble">
                           <div class="photo-thumb-art" data-i18n="wx.photo_art">三亚海边全家福</div>
                           <div class="photo-card-meta">
@@ -449,7 +450,7 @@
                       </div>
 
                       <div class="wx-row me wx-followup-msg" id="wx-sent-text">
-                        <div class="wx-mini-ava" style="background: #007aff;" data-i18n="wx.ava_me">我</div>
+                        <div class="wx-mini-ava ava-blue" data-i18n="wx.ava_me">我</div>
                         <div class="wx-bubble" data-i18n="wx.msg_me">刚直接拖进群里啦，原图超清楚！</div>
                       </div>
                     </div>
@@ -473,7 +474,7 @@
               </div>
               </div>
 
-              <!-- WINDOW 3: Office Mac Finder with Sidebar + File Rows -->
+              <!-- WINDOW 3: Office Mac Finder -->
               <div class="app-win" id="win-files" data-win="files" data-label="访达 — 公司电脑" data-i18n-label="finder.label">
                 <div class="win-head">
                   <span class="dots"><i></i><i></i><i></i></span>
@@ -490,7 +491,7 @@
                     <div class="finder-nav-item" data-i18n="finder.desktop">桌面</div>
                     <div class="finder-nav-item" data-i18n="finder.downloads">下载</div>
                     <div class="finder-nav-item active" data-i18n="finder.backup">备份盘</div>
-                    <div class="finder-sec-label" style="margin-top: 6px;" data-i18n="finder.locations">位置</div>
+                    <div class="finder-sec-label finder-sec-gap" data-i18n="finder.locations">位置</div>
                     <div class="finder-nav-item" data-i18n="finder.office_pc">公司电脑</div>
                   </div>
 
@@ -545,10 +546,9 @@
             </div>
 
             <!-- ==============================================================
-                 MODE 2: REALISTIC TRADITIONAL NESTED REMOTE DESKTOP PAIN STAGE
+                 MODE 2: TRADITIONAL NESTED REMOTE DESKTOP
                  ============================================================== -->
             <div class="legacy-area" id="legacy-area">
-              <!-- Local Notes stuck & covered behind the big black viewer -->
               <div class="app-win legacy-blocked-local" id="legacy-local-notes">
                 <div class="win-head">
                   <span class="dots"><i></i><i></i><i></i></span>
@@ -558,33 +558,29 @@
                 <div class="notes-paper">
                   <div>
                     <div class="todo-title" data-i18n="notes.todo_title">周末收尾清单</div>
-                    <p style="font-size: 0.75rem; color: #6e6e73; line-height: 1.6;" data-i18n="legacy.notes_desc">
+                    <p class="legacy-notes-desc" data-i18n="legacy.notes_desc">
                       想一边看手头的清单、一边操作远端电脑？传统远程软件一个大窗口直接盖住大半个屏幕，只能来回最小化切换。
                     </p>
                   </div>
                 </div>
               </div>
 
-              <!-- Clunky Traditional Remote Desktop Viewer Window -->
               <div class="legacy-viewer-win" id="legacy-viewer">
                 <div class="legacy-viewer-bar">
-                  <span class="dots"><i style="background:#ff5f57;"></i><i style="background:#febc2e;"></i><i style="background:#28c840;"></i></span>
+                  <span class="dots dots-live"><i></i><i></i><i></i></span>
                   <span data-i18n="legacy.viewer_bar">传统远程桌面 — 正在控制：家里电脑 (3840×2160 缩至 52%)</span>
-                  <span style="color: #ff6961; font-size: 0.66rem;" data-i18n="legacy.viewer_limit">● 非会员标清限速</span>
+                  <span></span>
                 </div>
 
                 <div class="legacy-floating-strip">
                   <span data-i18n="legacy.strip_fit">适应窗口 (52%)</span>
                   <span>|</span>
-                  <span data-i18n="legacy.strip_qual">画质：流畅 (受限)</span>
-                  <span>|</span>
                   <span data-i18n="legacy.strip_nested">整屏桌面套桌面</span>
                 </div>
 
-                <!-- Shrunken Second Mac Desktop inside Black Letterbox -->
                 <div class="legacy-letterbox">
                   <div class="nested-menubar">
-                    <span data-i18n="legacy.menubar"> 微信 文件 编辑 窗口（第二层远端菜单栏）</span>
+                    <span data-i18n="legacy.menubar"> 微信 文件 编辑 窗口（第二层远端菜单栏）</span>
                     <span>14:30</span>
                   </div>
 
@@ -592,7 +588,7 @@
                     <div class="tiny-win">
                       <div class="tiny-win-bar" data-i18n="legacy.tiny1_bar">家人群 (5) — 画面被缩小字发虚</div>
                       <div data-i18n="legacy.tiny1_msg">老妈：上次去三亚拍的全家福原图存哪啦？发群里我洗一张…</div>
-                      <div style="margin-top: 6px; color: #8e8e93;" data-i18n="legacy.tiny1_hint">（整块 4K 屏幕挤在小窗里，字小看不清）</div>
+                      <div class="tiny-hint" data-i18n="legacy.tiny1_hint">（整块 4K 屏幕挤在小窗里，字小看不清）</div>
                     </div>
 
                     <div class="tiny-win">
@@ -612,7 +608,7 @@
               </div>
             </div>
 
-            <!-- Authentic Frosted Glass macOS Dock -->
+            <!-- Frosted Dock -->
             <div class="dock-wrap">
               <div class="frosted-dock" id="real-mac-dock" data-i18n-aria="dock.aria" aria-label="底部程序坞演示">
                 <button type="button" class="dock-app" data-win="notes" data-i18n-title="dock.notes" title="本机：备忘录">
@@ -624,8 +620,8 @@
                   </svg>
                 </button>
 
-                <button type="button" class="dock-app active" data-win="openuu" title="OpenUU" style="background: transparent; box-shadow: none;">
-                  <img src="/assets/app-icon.webp" alt="OpenUU" width="38" height="38" style="border-radius: 9px; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);" />
+                <button type="button" class="dock-app dock-app-brand active" data-win="openuu" title="OpenUU">
+                  <img src="/assets/app-icon.webp" alt="OpenUU" width="38" height="38" />
                 </button>
 
                 <div class="dock-remote-part">
@@ -640,7 +636,7 @@
                   </button>
 
                   <button type="button" class="dock-app" data-win="files" data-i18n-title="dock.files" title="来自公司电脑：访达">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#0071e3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#0a84ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                       <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
                     </svg>
                     <img src="/assets/app-icon.webp" alt="" class="corner-logo" />
@@ -651,27 +647,26 @@
           </div>
           </div>
         </div>
+        </div>
       </div>
     </section>
 
     <!-- ======================================================================
-         WHY PEOPLE LOVE IT
+         WHY
          ====================================================================== -->
     <section class="section" id="why">
       <div class="container">
         <div class="sec-head">
           <h2 data-i18n="why.h2">用起来就像自己的电脑一样自然</h2>
-          <p data-i18n="why.sub">不需要懂任何网络知识，装好就能连，所有贴心细节都替你想好了。</p>
+          <p data-i18n="why.sub">不用懂网络知识，装好输入 9 位代码就能连。</p>
         </div>
 
         <div class="cards-3">
           <div class="soft-card">
-            <div class="icon-circle">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="3" width="18" height="18" rx="3"/>
-                <path d="M9 3v18"/>
-              </svg>
-            </div>
+            <svg class="feat-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="3"/>
+              <path d="M9 3v18"/>
+            </svg>
             <h3 data-i18n="why.c1_h3">只拉你要用的那个窗口</h3>
             <p data-i18n="why.c1_p">
               不用在公司电脑登录私人聊天账号，也不用把整块远端屏幕缩成小框。无论远端是 Mac 还是 Windows，需要哪个软件就单独拉哪个过来，底下程序坞或任务栏还会同步独立图标与消息红点。
@@ -679,11 +674,9 @@
           </div>
 
           <div class="soft-card">
-            <div class="icon-circle">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
-              </svg>
-            </div>
+            <svg class="feat-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+            </svg>
             <h3 data-i18n="why.c2_h3">真免费，不限画质不限速</h3>
             <p data-i18n="why.c2_p">
               没有“开会员才给高清流畅画面”的收费墙，也没有弹窗广告。不管是在同一个房间连 Wi-Fi，还是跨城市远程连接，都会自动走最快路线，画面清晰跟手。
@@ -691,12 +684,10 @@
           </div>
 
           <div class="soft-card">
-            <div class="icon-circle">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-                <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-              </svg>
-            </div>
+            <svg class="feat-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+              <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+            </svg>
             <h3 data-i18n="why.c3_h3">声音剪贴板互通，隐私有保障</h3>
             <p data-i18n="why.c3_p">
               跨 Mac 与 Windows 复制文字、截图或拖文件直接互通，自动映射 Ctrl 与 ⌘ 快捷键，还能同步远端声音并让被控电脑自动静音。全程端到端加密，外人输错密码自动锁定。
@@ -715,7 +706,7 @@
             </p>
             <ul class="mobile-points">
               <li data-i18n-html="mob.p1"><strong>安卓免 Root 被控上线：</strong>开启无障碍与录屏后，电脑鼠标点击拖拽、滚轮滑动、本地中文输入法打字与内录声音同步全可用</li>
-              <li data-i18n-html="mob.p2"><strong>手机控电脑超顺手：</strong>横屏自动无黑边铺满，像浏览器标签页一样切换多个电脑窗口，右键浮层菜单原位可点</li>
+              <li data-i18n-html="mob.p2"><strong>用手机控电脑：</strong>横屏自动铺满无黑边，像浏览器标签页一样切换多个电脑窗口，右键菜单原位弹出</li>
               <li data-i18n-html="mob.p3"><strong>应用直达与文件互传：</strong>电脑端可一键拉起手机已安装 App，手机相册与电脑文件、双向剪贴板随时互传</li>
             </ul>
           </div>
@@ -731,8 +722,8 @@
               </div>
               <div class="pad-content">
                 <div>
-                  <div style="font-weight: 600; color: #1d1d1f; margin-bottom: 6px;" data-i18n="mob.gest_title">专为触屏优化的顺手手势</div>
-                  <div style="color: #6e6e73; font-size: 0.82rem;" data-i18n="mob.gest_desc">
+                  <div class="pad-gest-title" data-i18n="mob.gest_title">专为触屏优化的顺手手势</div>
+                  <div class="pad-gest-desc" data-i18n="mob.gest_desc">
                     既可以直接用手指点屏幕，也可以切换成笔记本一样的「虚拟触控板」精细移动鼠标指针。
                   </div>
                 </div>
@@ -750,7 +741,100 @@
     </section>
 
     <!-- ======================================================================
-         HOW IT WORKS (3 SIMPLE STEPS)
+         OPENUU WEB (DARK OBSIDIAN BAND)
+         ====================================================================== -->
+    <section class="web-band" id="web-client">
+      <div class="container web-band-inner">
+        <div class="web-copy">
+          <span class="web-eyebrow"><i class="live-dot" aria-hidden="true"></i><span data-i18n="web.eyebrow">v0.8.0 新功能 · OpenUU Web</span></span>
+          <h2 data-i18n="web.h2">不装软件，打开浏览器就能远控</h2>
+          <p class="web-sub" data-i18n="web.sub">在任意电脑的浏览器里输入 9 位设备代码，连上家里或公司已安装 OpenUU 的电脑。</p>
+
+          <ul class="web-points">
+            <li>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+              </svg>
+              <div>
+                <h3 data-i18n="web.f1_h">控制端免安装</h3>
+                <p data-i18n="web.f1_p">借用的电脑、公司受管理的电脑、Linux 或 ChromeOS 都能用，关闭标签页即断开。</p>
+              </div>
+            </li>
+            <li>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="12" r="2.5"/><path d="M7.5 12h9"/>
+              </svg>
+              <div>
+                <h3 data-i18n="web.f2_h">WebRTC 点对点直连</h3>
+                <p data-i18n="web.f2_p">局域网、IPv6 和大多数家庭宽带下直接点对点传输，不占中继流量；无法直连时自动回退加密中继。</p>
+              </div>
+            </li>
+            <li>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="4" width="14" height="12" rx="2"/><rect x="10" y="10" width="12" height="10" rx="2"/>
+              </svg>
+              <div>
+                <h3 data-i18n="web.f3_h">独立窗口与 PWA</h3>
+                <p data-i18n="web.f3_p">每个远端软件都能弹出为独立窗口，支持置顶画中画（Document PiP），Chrome / Edge 可安装为桌面应用。</p>
+              </div>
+            </li>
+          </ul>
+
+          <div class="web-actions">
+            <a href="/web/" class="btn btn-lg btn-light" data-i18n="web.cta">在浏览器中打开 →</a>
+            <span class="web-req" data-i18n="web.req">推荐 Chrome / Edge 116+</span>
+          </div>
+          <p class="web-note" data-i18n="web.note">控制端免安装，被控电脑需安装 OpenUU。</p>
+        </div>
+
+        <!-- Miniature of the /web/ workbench + detached pop-out window -->
+        <div class="wb-mock" role="img" data-i18n-aria="web.mock_aria" aria-label="OpenUU Web 工作台与弹出窗口示意">
+          <div class="wb-app" aria-hidden="true">
+            <div class="wb-titlebar">
+              <span class="wb-dots"><i></i><i></i><i></i></span>
+              <span class="wb-url">openuu.1kb.ren/web</span>
+              <span class="wb-status"><i class="live-dot"></i>WebRTC P2P</span>
+            </div>
+            <div class="wb-body">
+              <div class="wb-side">
+                <div class="wb-side-label" data-i18n="web.mock_host">家里电脑</div>
+                <div class="wb-side-item active">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></svg>
+                  <span data-i18n="web.mock_full">完整桌面</span>
+                </div>
+                <div class="wb-side-label" data-i18n="web.mock_apps">窗口</div>
+                <div class="wb-side-item"><i class="wb-ico wb-ico-1"></i><span>Safari</span></div>
+                <div class="wb-side-item is-popped"><i class="wb-ico wb-ico-2"></i><span>VS Code</span><b>↗</b></div>
+                <div class="wb-side-item"><i class="wb-ico wb-ico-3"></i><span>Figma</span></div>
+              </div>
+              <div class="wb-canvas">
+                <div class="wb-screen">
+                  <div class="wb-rwin wb-rwin-a"><i></i><span></span><span></span><span class="short"></span></div>
+                  <div class="wb-rwin wb-rwin-b"><i></i><span></span><span class="short"></span></div>
+                </div>
+                <div class="wb-keys">
+                  <kbd>⌘W</kbd><kbd>⌘C</kbd><kbd>⌘V</kbd><kbd>⌘Tab</kbd><kbd>Esc</kbd>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="wb-popout" aria-hidden="true">
+            <div class="wb-pop-bar">
+              <span class="wb-dots"><i></i><i></i><i></i></span>
+              <span class="wb-pop-title">VS Code · <span data-i18n="web.mock_host">家里电脑</span></span>
+              <span class="wb-pop-keys"><kbd>⌘</kbd><kbd>Esc</kbd></span>
+            </div>
+            <div class="wb-pop-body">
+              <span class="w60"></span><span class="w80 accent"></span><span class="w45"></span><span class="w70"></span><span class="w30 accent"></span><span class="w55"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         HOW IT WORKS
          ====================================================================== -->
     <section class="section section-alt" id="how">
       <div class="container">
@@ -789,13 +873,13 @@
     </section>
 
     <!-- ======================================================================
-         DOWNLOADS & FAQ
+         DOWNLOADS
          ====================================================================== -->
     <section class="section" id="download">
       <div class="container">
         <div class="sec-head">
           <h2 data-i18n="dl.h2">免费下载 OpenUU</h2>
-          <p><span data-i18n="dl.sub_prefix">系统已自动为你标出适合当前设备的安装包（最新版本 </span><span data-ver>v0.8.0</span><span data-i18n="dl.sub_suffix">，四端均内置 10 种语言）。</span></p>
+          <p><span data-i18n="dl.sub_prefix">系统已自动为你标出适合当前设备的安装包（最新版本 </span><span data-ver>v0.8.0</span><span data-i18n="dl.sub_suffix">，全部原生客户端均内置 10 种语言）。</span></p>
         </div>
 
         <div class="dl-grid">
@@ -830,6 +914,7 @@
               <p class="dl-desc" data-i18n="dl.win_desc">
                 既能控制别的 Mac / Windows 电脑，也能让别的设备连回来。同时提供标准安装版与免安装便携版，适合 Windows 10 / 11（64 位）。
               </p>
+              <p class="dl-fallback-note" id="win-fallback-note">当前提供 v0.7.21，v0.8.0 Windows 版即将上传</p>
             </div>
             <div class="dl-actions-col">
               <a
@@ -859,7 +944,7 @@
                 <span class="rec-tag" hidden data-i18n="dl.rec">适合当前设备</span>
               </div>
               <p class="dl-desc" data-i18n="dl.and_desc">
-                双向全能：既能远控电脑与手机，也能开启「基础整屏」或「多窗口增强模式」，在电脑上同时拉出多个独立手机 App 与微信分身窗口（Android 8.0+）。
+                可远控电脑与其他手机，也能作为被控端：「基础整屏」模式即开即用，「多窗口增强模式」可在电脑上同时拉出多个独立手机 App 窗口（Android 8.0+）。
               </p>
             </div>
             <a
@@ -880,7 +965,7 @@
                 <span class="rec-tag" hidden data-i18n="dl.rec">适合当前设备</span>
               </div>
               <p class="dl-desc" data-i18n="dl.ios_desc">
-                用 iPhone 或 iPad 远程控制你的 Mac 或 Windows 电脑。暂未上架应用商店，提供安装包供爱思助手 / AltStore / SideStore 安装。
+                用 iPhone 或 iPad 远程控制你的 Mac 或 Windows 电脑。暂未上架 App Store，提供未签名安装包，可用 AltStore / SideStore / Sideloadly 等工具安装。
               </p>
             </div>
             <a
@@ -894,27 +979,63 @@
           </div>
         </div>
 
-        <div class="dl-sub-links">
-          <span data-i18n="dl.sub_q">需要查看历史版本、SHA-256 校验值或自行编译？</span>
-          <div class="dl-sub-actions">
-            <a href="https://github.com/onekb/OpenUU/releases" target="_blank" rel="noopener noreferrer" data-i18n="dl.sub_rel">GitHub Releases 全部版本 ›</a>
-            <a href="https://github.com/onekb/OpenUU" target="_blank" rel="noopener noreferrer" data-i18n="dl.sub_src">查看开源代码 ›</a>
+        <!-- Web Client (full-width banner card) -->
+        <div class="dl-box dl-web" data-os="web">
+          <div class="dl-web-copy">
+            <div class="dl-top">
+              <span class="dl-title">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+                </svg>
+                <span data-i18n="dl.web_title">浏览器 / 网页版</span>
+              </span>
+              <span class="rec-tag" hidden data-i18n="dl.rec">适合当前设备</span>
+            </div>
+            <p class="dl-desc" data-i18n="dl.web_desc">
+              免安装控制端，在 Chrome、Edge、Safari 26+、Firefox 中直接连接远端电脑。Chrome / Edge 116+ 可安装为 PWA 并弹出独立窗口。
+            </p>
+          </div>
+          <div class="dl-actions-col dl-web-actions">
+            <a data-dl-link="web" href="/web/" class="btn btn-secondary" data-i18n="dl.web_btn">在浏览器中打开 →</a>
+            <a
+              data-dl-link="web-zip"
+              href="https://github.com/onekb/OpenUU/releases/download/v0.8.0/OpenUU-v0.8.0-Web-Client.zip"
+              class="dl-alt-link"
+              data-i18n="dl.web_zip"
+            >
+              自托管静态包 (.zip) ›
+            </a>
           </div>
         </div>
 
-        <!-- Friendly Everyday FAQ -->
-        <div class="faq-wrap" id="faq">
+        <div class="dl-sub-links">
+          <span data-i18n="dl.sub_q">需要查看历史版本、SHA-256 校验值或自行编译？</span>
+          <a href="https://github.com/onekb/OpenUU/releases" target="_blank" rel="noopener noreferrer" data-i18n="dl.sub_rel">GitHub Releases 全部版本 ›</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+         FAQ
+         ====================================================================== -->
+    <section class="section section-alt" id="faq">
+      <div class="container">
+        <div class="sec-head">
+          <h2 data-i18n="faq.h2">常见问题</h2>
+        </div>
+
+        <div class="faq-wrap">
           <details class="faq-item" open>
             <summary>
               <span data-i18n="faq.q1">Mac / Windows 第一次打开弹出系统安全提醒怎么办？</span>
-              <span class="faq-plus">+</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
             </summary>
             <div class="faq-body">
               <div data-i18n-html="faq.a1_intro">
-                这是因为 OpenUU 是个人免费开源作品（<a href="https://github.com/onekb/OpenUU" target="_blank" rel="noopener noreferrer" class="inline-link">全部源码在 GitHub 公开可查</a>），暂时没有每年付费购买苹果或微软的商业企业签名证书，属于系统的正常首次提醒，软件本身完全安全。<br />
-                <strong>Windows 电脑：</strong>双击运行安装版 <code>OpenUU-*-Setup.exe</code>（或解压便携版双击 <code>OpenUU.exe</code>），若弹出蓝色 SmartScreen 窗口，点击<strong>「更多信息」→「仍要运行」</strong>即可直接打开（无需安装额外依赖；若需远控以管理员权限运行的软件窗口，可在设置内一键以管理员身份重启）。<br />
-                <strong>Mac 电脑（方式一）：</strong>在弹窗点「完成」，然后打开 Mac 的<strong>「系统设置 → 隐私与安全性」</strong>，滑到最底部点一下<strong>「仍要打开」</strong>即可。<br />
-                <strong>Mac 电脑（方式二，最快）：</strong>把 OpenUU 拖进「应用程序」文件夹后，打开「终端」粘贴下面这行命令回车，就能直接打开：
+                这是因为 OpenUU 是个人免费开源作品（全部源码公开），暂时没有每年付费购买苹果或微软的商业签名证书，属于系统的正常首次提醒。<br />
+                <strong>Windows 电脑：</strong>双击运行安装版 <code>OpenUU-*-Setup.exe</code>（或解压便携版双击 <code>OpenUU.exe</code>），若弹出蓝色 SmartScreen 窗口，点击<strong>「更多信息」→「仍要运行」</strong>即可（若需远控以管理员权限运行的软件窗口，可在设置内一键以管理员身份重启）。<br />
+                <strong>Mac 电脑（方式一）：</strong>在弹窗点「完成」，然后打开<strong>「系统设置 → 隐私与安全性」</strong>，滑到最底部点<strong>「仍要打开」</strong>。<br />
+                <strong>Mac 电脑（方式二，最快）：</strong>把 OpenUU 拖进「应用程序」文件夹后，打开「终端」粘贴下面这行命令回车：
               </div>
               <div class="cmd-inline">
                 <code>xattr -cr /Applications/OpenUU.app</code>
@@ -925,46 +1046,67 @@
 
           <details class="faq-item">
             <summary>
+              <span data-i18n="faq.q7">网页版需要什么浏览器？能不能跳过系统安全提示？</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </summary>
+            <div class="faq-body" data-i18n-html="faq.a7">
+              网页版（<code>/web/</code>）是免安装的控制端，支持新版 Chrome、Edge、Safari 26+ 和 Firefox；Chrome / Edge 116+ 还支持置顶画中画和安装为 PWA。如果你只想控制别的电脑，又不想处理 macOS / Windows 的首次安全提示，直接用网页版即可。被控的那台电脑仍需安装 OpenUU。也可以下载 <code>Web-Client.zip</code> 部署到自己的服务器。
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
               <span data-i18n="faq.q2">安卓手机怎么开启被控？能不能把多个手机 App 和微信分身拉成独立窗口？</span>
-              <span class="faq-plus">+</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
             </summary>
             <div class="faq-body" data-i18n-html="faq.a2">
-              OpenUU 安卓被控端支持<strong>双模式</strong>，无需连接电脑数据线，也无需安装额外辅助工具：<br />
-              <strong>模式一 · 基础整屏模式（零配置即开即用）：</strong>开启「OpenUU 远程触控服务」后点击「开启被控」，系统会自动锁定整屏共享，适合直接在电脑上查看并操控整台手机屏幕。<br />
-              <strong>模式二 · 多窗口增强模式（推荐）：</strong>在首页切到「多窗口增强模式」，按提示通过 Android 11+ 本机「无线调试」在下拉通知栏填入一次 6 位配对码即可激活（重启手机前持续有效，已获取 Root 设备可一键激活）。激活后无需录屏弹窗与无障碍授权，即可在 Mac / Windows 桌面上<strong>同时把多个手机 App 拉成互不干扰的独立窗口并发运行</strong>，并且自动将「微信」与「微信 (分身)」拆分为独立图标直开，不再弹出「打开哪个」选择框。
+              安卓被控端有<strong>两种模式</strong>，都不需要数据线或额外辅助工具：
+              <ul class="faq-list">
+                <li><strong>基础整屏模式（即开即用）：</strong>开启「OpenUU 远程触控服务」后点「开启被控」，在电脑上查看并操控整台手机屏幕。</li>
+                <li><strong>多窗口增强模式（推荐）：</strong>在首页切到「多窗口增强模式」，通过 Android 11+ 的「无线调试」在通知栏输入一次 6 位配对码即可激活（手机重启前有效；已 Root 设备可一键激活）。</li>
+                <li><strong>激活后：</strong>不再需要录屏弹窗和无障碍授权，可在 Mac / Windows 上同时把多个手机 App 拉成独立窗口；「微信」与「微信 (分身)」会拆成两个独立图标直接打开。</li>
+              </ul>
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary>
+              <span data-i18n="faq.q6">怎么切换稳定版和测试版（Beta）更新通道？</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
+            </summary>
+            <div class="faq-body" data-i18n-html="faq.a6">
+              在 Mac、Windows、安卓或 iPhone / iPad 客户端的「设置 → 更新通道」中选择「稳定版（推荐）」或「测试版（Beta）」。测试版会更早收到新功能，版本号旁显示橙色 <strong>BETA</strong> 标记；切回稳定版后，下一个正式版发布时会照常提示升级。本页下载的都是稳定版。
             </div>
           </details>
 
           <details class="faq-item">
             <summary>
               <span data-i18n="faq.q3">真的完全免费吗？以后会不会限速或收费？</span>
-              <span class="faq-plus">+</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
             </summary>
             <div class="faq-body" data-i18n-html="faq.a3">
-              完全免费，没有VIP会员分级，也不会人为限制你的画面清晰度和帧率。只要两台设备网络条件允许，软件会自动让它们直接点对点传输，把你家宽带的速度跑满。而且全部源代码都在
-              <a href="https://github.com/onekb/OpenUU" target="_blank" rel="noopener noreferrer" class="inline-link">GitHub 公开</a>，任何人都可以监督。
+              完全免费，没有会员分级，也不会人为限制画面清晰度和帧率。网络条件允许时，两台设备会直接点对点传输。全部源代码公开，任何人都可以审查。
             </div>
           </details>
 
           <details class="faq-item">
             <summary>
               <span data-i18n="faq.q4">远程连接安全吗？别人会不会猜中我的 9 位数字连进来？</span>
-              <span class="faq-plus">+</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
             </summary>
             <div class="faq-body" data-i18n="faq.a4">
-              非常安全。除了 9 位数字代码外，必须同时输入你电脑上的访问密码才能发起连接；如果有人连续输错密码，系统会自动暂时封锁尝试。并且所有画面和操作都是端到端加密的，中间任何服务器都无法偷看你的屏幕内容。
+              连接需要同时知道 9 位设备代码和访问密码；密码以零知识证明方式校验，不会明文传输，连续输错会自动临时封禁。原生客户端之间使用 TLS 1.3 + Ed25519 信道绑定鉴权加密，网页版的 WebRTC 直连使用 DTLS 加密。走中继时，中继服务器只转发密文，看不到你的屏幕内容。
             </div>
           </details>
 
           <details class="faq-item">
             <summary>
               <span data-i18n="faq.q5">进阶选项：我想自己搭建专属私有服务器，或者查看开源代码？</span>
-              <span class="faq-plus">+</span>
+              <span class="faq-plus" aria-hidden="true">+</span>
             </summary>
             <div class="faq-body">
               <div data-i18n-html="faq.a5_intro">
-                OpenUU 默认装好就能直接跨网使用，普通用户无需折腾任何配置。如果你是技术爱好者、或者公司内部希望 100% 私有化部署，可以查看
-                <a href="https://github.com/onekb/OpenUU" target="_blank" rel="noopener noreferrer" class="inline-link">GitHub 开源仓库</a>，或者直接复制下方提示词发给 AI 助手帮你全自动部署：
+                OpenUU 默认装好就能跨网使用，普通用户不需要任何配置。如果你希望 100% 私有化部署，可以参考仓库中的 <code>deploy/</code> 目录，或复制下方提示词交给 AI 编程助手自动部署：
               </div>
               <pre class="prompt-drawer" id="ai-prompt-box"></pre>
               <button type="button" class="btn btn-sm btn-secondary" id="copy-prompt" data-i18n="faq.copy_prompt">复制一键部署提示词</button>
@@ -972,17 +1114,17 @@
           </details>
         </div>
 
-        <!-- Open-Source Community Star Callout -->
+        <!-- Open source / self-host block -->
         <div class="oss-cta-card">
           <div class="oss-cta-copy">
             <div class="oss-cta-title">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.09 3.29 9.4 7.86 10.92.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11.02 11.02 0 0 1 5.78 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.24 2.76.12 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.79-.01 3.17 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
               </svg>
               <span data-i18n="oss.title">开源不易，去 GitHub 点颗 Star 支持一下？</span>
             </div>
             <p data-i18n="oss.desc">
-              OpenUU 完全免费开源、无广告无套路，现已完整支持 Mac、Windows、iPhone / iPad 与安卓全平台互控及 10 种语言。欢迎前往 GitHub 查看源码、点颗 Star 支持持续迭代，或在 Issues 交流反馈。
+              OpenUU 免费开源，没有广告，支持 Mac、Windows、iPhone / iPad、安卓与浏览器网页版。可以在 GitHub 查看源码、点 Star 关注更新，或在 Issues 反馈问题。
             </p>
           </div>
           <div class="oss-cta-buttons">
@@ -990,12 +1132,10 @@
               href="https://github.com/onekb/OpenUU"
               target="_blank"
               rel="noopener noreferrer"
-              class="btn btn-dark"
+              class="btn btn-primary"
             >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.09 3.29 9.4 7.86 10.92.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.68-1.28-1.68-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.18-3.09-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11.02 11.02 0 0 1 5.78 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.24 2.76.12 3.05.74.81 1.18 1.83 1.18 3.09 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.79-.01 3.17 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
-              </svg>
               <span data-i18n="oss.star_btn">前往 GitHub 点 Star</span>
+              <span class="gh-star-pill gh-star-pill-inverse" data-gh-stars hidden></span>
             </a>
             <a
               href="https://github.com/onekb/OpenUU/issues"
@@ -1017,17 +1157,22 @@
        ======================================================================== -->
   <footer class="footer">
     <div class="container footer-inner">
-      <div data-i18n="footer.tagline">OpenUU · 免费开源的远程控制工具</div>
+      <div class="footer-left">
+        <span data-i18n="footer.tagline">OpenUU · 免费开源的远程控制工具</span>
+        <span class="status-pill" id="footer-health" data-state="checking" role="status">
+          <i class="status-dot" aria-hidden="true"></i>
+          <span id="footer-health-text">正在检测服务状态</span>
+        </span>
+      </div>
       <div class="footer-links">
         <a href="https://github.com/onekb/OpenUU" target="_blank" rel="noopener noreferrer" data-i18n="footer.gh">开源主页 (GitHub)</a>
-        <a href="https://github.com/onekb/OpenUU/releases/latest" target="_blank" rel="noopener noreferrer" data-i18n="footer.releases">历史版本下载</a>
+        <a href="https://github.com/onekb/OpenUU/releases" target="_blank" rel="noopener noreferrer" data-i18n="footer.releases">历史版本下载</a>
         <a href="https://github.com/onekb/OpenUU/issues" target="_blank" rel="noopener noreferrer" data-i18n="footer.issues">意见反馈</a>
-        <a href="/health" target="_blank" rel="noopener noreferrer" id="footer-health" data-i18n="footer.health">连接服务状态</a>
       </div>
     </div>
   </footer>
 
-  <script src="/i18n.js?v=20261205-1" defer></script>
-  <script src="/app.js?v=20261205-1" defer></script>
+  <script src="/i18n.js?v=20261205-2" defer></script>
+  <script src="/app.js?v=20261205-2" defer></script>
 </body>
 </html>

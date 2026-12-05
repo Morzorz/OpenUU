@@ -2,43 +2,65 @@
   const t = (key, vars) => (window.OpenUUI18n ? window.OpenUUI18n.t(key, vars) : key);
   const getSelfHostPrompt = () => t("self_host_prompt");
 
-  let lastHealthMs = null;
+  const reducedMotionMq = window.matchMedia("(prefers-reduced-motion: reduce)");
+  // Must match the ≤640px breakpoint in styles.css that swaps the live demo for a static image.
+  const staticStageMq = window.matchMedia("(max-width: 640px)");
+
+  function onMqChange(mq, fn) {
+    if (typeof mq.addEventListener === "function") mq.addEventListener("change", fn);
+    else if (typeof mq.addListener === "function") mq.addListener(fn);
+  }
+
+  // 1. Footer service status pill (silent /health probe)
+  const health = { state: "checking", ms: null };
 
   function renderHealthStatus() {
     const el = document.getElementById("footer-health");
-    if (!el) return;
-    if (lastHealthMs !== null) {
-      el.innerHTML = `<span class="live-dot"></span>${t("footer.health_ok", { ms: lastHealthMs })}`;
+    const txt = document.getElementById("footer-health-text");
+    if (!el || !txt) return;
+    el.dataset.state = health.state;
+    if (health.state === "ok") {
+      txt.textContent = t("footer.health_ok");
+      el.title = t("footer.health_ok_title", { ms: health.ms });
+    } else if (health.state === "down") {
+      txt.textContent = t("footer.health_down");
+      el.title = t("footer.health_down_title");
     } else {
-      el.textContent = t("footer.health");
+      txt.textContent = t("footer.health");
+      el.removeAttribute("title");
     }
   }
 
-  // 1. Subtle footer server online status check
   async function checkHealth() {
     const t0 = performance.now();
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timeout = ctrl ? setTimeout(() => ctrl.abort(), 6000) : null;
     try {
-      const resp = await fetch("/health", { cache: "no-store" });
-      if (!resp.ok) return;
-      const data = await resp.json();
-      const ms = Math.max(1, Math.round(performance.now() - t0));
+      const resp = await fetch("/health", { cache: "no-store", signal: ctrl ? ctrl.signal : undefined });
+      const data = resp.ok ? await resp.json() : null;
       if (data && data.status === "ok") {
-        lastHealthMs = ms;
-        renderHealthStatus();
+        health.state = "ok";
+        health.ms = Math.max(1, Math.round(performance.now() - t0));
+      } else {
+        health.state = "down";
       }
     } catch {
-      // Quiet fallback
+      health.state = "down";
+    } finally {
+      if (timeout) clearTimeout(timeout);
     }
+    renderHealthStatus();
   }
 
-  // 2. End-to-End Choreographed Mac Desktop Stage
+  // 2. Choreographed Mac desktop demo
   function initDesktopStage() {
+    const bezel = document.getElementById("mac-bezel");
     const stageViewport = document.getElementById("mac-stage-viewport");
     const wallpaper = document.getElementById("mac-wallpaper");
     const activeApp = document.getElementById("mac-active-name");
     const connectedTag = document.getElementById("mac-connected-tag");
-    const segs = document.querySelectorAll(".seg-item");
-    const wins = document.querySelectorAll(".app-win[data-win]");
+    const segs = Array.from(document.querySelectorAll(".seg-item"));
+    const wins = document.querySelectorAll(".desk-area .app-win[data-win]");
     const dockIcons = document.querySelectorAll(".dock-app[data-win]");
 
     const stepsSingleWrap = document.getElementById("story-steps-single");
@@ -46,7 +68,7 @@
     const singlePills = document.querySelectorAll("#story-steps-single .story-pill");
     const legacyPills = document.querySelectorAll("#story-steps-legacy .story-pill");
 
-    // OpenUU Launcher elements (Step 0 & Step 1)
+    // OpenUU launcher (steps 0–1)
     const winOpenUU = document.getElementById("win-openuu");
     const winChat = document.getElementById("win-chat");
     const ouuConnectPane = document.getElementById("ouu-connect-pane");
@@ -61,9 +83,8 @@
     const ouuConnectLabel = document.getElementById("ouu-connect-label");
     const ouuPullWxBtn = document.getElementById("ouu-pull-wx-btn");
 
-    // Drag & WeChat & Notes elements (Step 2 & Step 3)
+    // Drag, chat & notes (steps 2–3)
     const cursor = document.getElementById("demo-cursor");
-    const notif = document.getElementById("mac-notif");
     const ghost = document.getElementById("drag-ghost");
     const finderPhotoRow = document.getElementById("finder-photo-row");
     const wxDropZone = document.getElementById("wx-drop-zone");
@@ -76,7 +97,7 @@
     const dockWxBtn = document.getElementById("dock-wx-btn");
     const dockUnread = document.getElementById("dock-unread-dot");
 
-    // Legacy Pain elements
+    // Legacy pain points
     const legacyTinyTarget = document.getElementById("legacy-tiny-target");
     const legacySecondDock = document.getElementById("legacy-second-dock");
     const legacyLocalNotes = document.getElementById("legacy-local-notes");
@@ -87,6 +108,18 @@
     let timers = [];
     let currentMode = "single";
     let lastStageKey = "";
+    let inView = true;
+    let pageVisible = !document.hidden;
+
+    // Animation only runs when motion is allowed, the live demo is displayed,
+    // it is on screen, and the tab is visible.
+    function motionAllowed() {
+      return !reducedMotionMq.matches && !staticStageMq.matches;
+    }
+
+    function canAnimate() {
+      return motionAllowed() && inView && pageVisible;
+    }
 
     function updateStageScale() {
       if (!stageViewport || !wallpaper) return;
@@ -174,8 +207,15 @@
       legacyPills.forEach((p, i) => p.classList.toggle("active", i === idx));
     }
 
+    // Drop any mid-animation overlays when the loop is interrupted.
+    function settleTransient() {
+      if (ghost) ghost.classList.remove("dragging");
+      if (finderPhotoRow) finderPhotoRow.classList.remove("dragging-src");
+      if (wxDropMask) wxDropMask.classList.remove("over");
+      if (legacyToast) legacyToast.classList.remove("show");
+    }
+
     function resetToStep0State() {
-      if (notif) notif.classList.remove("visible");
       if (ghost) {
         ghost.style.transition = "none";
         ghost.classList.remove("dragging");
@@ -189,7 +229,6 @@
       if (todoLine) todoLine.classList.remove("completed-line");
       if (legacyToast) legacyToast.classList.remove("show");
 
-      // OpenUU Launcher starts visible; WeChat starts unopened
       if (winOpenUU) winOpenUU.classList.remove("win-minimized");
       if (winChat) winChat.classList.add("win-unopened");
       if (ouuConnectPane) ouuConnectPane.classList.remove("hidden-pane");
@@ -199,8 +238,8 @@
       if (ouuPwdBox) ouuPwdBox.classList.remove("typing-focus");
       if (ouuCodeText) ouuCodeText.innerHTML = `<span class="ouu-placeholder">${t("ouu.code_ph")}</span>`;
       if (ouuPwdText) ouuPwdText.innerHTML = `<span class="ouu-placeholder">${t("ouu.pwd_ph")}</span>`;
-      if (ouuCodeCaret) ouuCodeCaret.style.display = "none";
-      if (ouuPwdCaret) ouuPwdCaret.style.display = "none";
+      if (ouuCodeCaret) ouuCodeCaret.hidden = true;
+      if (ouuPwdCaret) ouuPwdCaret.hidden = true;
       if (ouuConnectBtn) ouuConnectBtn.classList.remove("pressed");
       if (ouuConnectLabel) ouuConnectLabel.textContent = t("ouu.connect_btn");
 
@@ -209,17 +248,41 @@
       if (dockUnread) dockUnread.classList.add("cleared");
     }
 
-    // Complete 4-Step Loop: OpenUU Connect -> Pick WeChat Window -> Drag Photo -> Check Todo
+    // Final frame of the single-window story, shown when not animating.
+    function applyStaticState() {
+      clearTimers();
+      settleTransient();
+      cursor.style.opacity = "0";
+      if (currentMode === "legacy") {
+        setLegacyStep(0);
+        if (activeApp) activeApp.textContent = t("legacy.active_name");
+        return;
+      }
+      setSingleStep(3);
+      if (winOpenUU) winOpenUU.classList.add("win-minimized");
+      if (winChat) winChat.classList.remove("win-unopened");
+      if (dockWxBtn) dockWxBtn.classList.remove("dock-hidden");
+      if (dockUnread) dockUnread.classList.add("cleared");
+      if (wxSentPhoto) wxSentPhoto.classList.add("sent");
+      if (wxSentText) wxSentText.classList.add("sent");
+      if (wxSidebarPreview) wxSidebarPreview.textContent = t("wx.preview_sent");
+      if (todoChk) todoChk.classList.add("done");
+      if (todoLine) todoLine.classList.add("completed-line");
+      if (connectedTag) connectedTag.textContent = t("mac.connected_2");
+      focusWin("chat");
+    }
+
+    // 4-step loop: connect -> pull chat window -> drag photo -> check to-do
     function runSingleLoop() {
       clearTimers();
-      if (currentMode !== "single") return;
+      if (currentMode !== "single" || !canAnimate()) return;
 
       resetToStep0State();
       setSingleStep(0);
       focusWin("openuu");
       cursor.style.opacity = "1";
 
-      // STEP 0: Type 9-digit code & password into OpenUU and click Connect
+      // STEP 0: type code & password, click Connect
       after(250, () => {
         moveCursorTo(ouuCodeBox, 0.45, 0.5);
       });
@@ -228,7 +291,7 @@
         clickPulse();
         if (ouuCodeBox) ouuCodeBox.classList.add("typing-focus");
         if (ouuCodeText) ouuCodeText.textContent = "";
-        if (ouuCodeCaret) ouuCodeCaret.style.display = "inline-block";
+        if (ouuCodeCaret) ouuCodeCaret.hidden = false;
       });
 
       const codeParts = (t("demo.code") || "996 007 886").split(/\s+/);
@@ -253,10 +316,10 @@
       after(2600, () => {
         clickPulse();
         if (ouuCodeBox) ouuCodeBox.classList.remove("typing-focus");
-        if (ouuCodeCaret) ouuCodeCaret.style.display = "none";
+        if (ouuCodeCaret) ouuCodeCaret.hidden = true;
         if (ouuPwdBox) ouuPwdBox.classList.add("typing-focus");
         if (ouuPwdText) ouuPwdText.textContent = "•••";
-        if (ouuPwdCaret) ouuPwdCaret.style.display = "inline-block";
+        if (ouuPwdCaret) ouuPwdCaret.hidden = false;
       });
 
       after(2950, () => {
@@ -265,7 +328,7 @@
 
       after(3250, () => {
         if (ouuPwdBox) ouuPwdBox.classList.remove("typing-focus");
-        if (ouuPwdCaret) ouuPwdCaret.style.display = "none";
+        if (ouuPwdCaret) ouuPwdCaret.hidden = true;
         moveCursorTo(ouuConnectBtn, 0.5, 0.5);
       });
 
@@ -275,7 +338,7 @@
         if (ouuConnectLabel) ouuConnectLabel.textContent = t("ouu.connecting_btn");
       });
 
-      // STEP 1: Connected! Pick "WeChat" to pull out as an independent local window
+      // STEP 1: connected, pull the chat app out as its own window
       after(4450, () => {
         setSingleStep(1);
         if (connectedTag) connectedTag.textContent = t("mac.connected_2");
@@ -295,7 +358,7 @@
         focusWin("chat");
       });
 
-      // STEP 2: Drag photo directly from Office Mac Finder into Home Mac Chat
+      // STEP 2: drag the photo from the office Finder into the home chat
       let dragGrabOffset = { x: 42, y: 16 };
       let dragDestPos = { x: 440, y: 220 };
       after(6900, () => {
@@ -358,7 +421,7 @@
         if (wxSidebarPreview) wxSidebarPreview.textContent = t("wx.preview_sent");
       });
 
-      // STEP 3: Glide over to Local Notes and check off the todo item
+      // STEP 3: check off the local to-do
       after(10650, () => {
         setSingleStep(3);
         moveCursorTo(todoChk, 0.5, 0.5);
@@ -374,7 +437,6 @@
       after(13850, runSingleLoop);
     }
 
-    // Choreographed Loop 2: Traditional Nested Remote Desktop Pain Points
     function showLegacyToast(text, targetEl, offsetY = -38) {
       if (!legacyToast || !targetEl) return;
       const pos = getRelativePos(targetEl, 0.5, 0.35);
@@ -388,10 +450,9 @@
 
     function runLegacyLoop() {
       clearTimers();
-      if (currentMode !== "legacy") return;
+      if (currentMode !== "legacy" || !canAnimate()) return;
 
-      if (ghost) ghost.classList.remove("dragging");
-      if (legacyToast) legacyToast.classList.remove("show");
+      settleTransient();
       if (activeApp) activeApp.textContent = t("legacy.active_name");
       cursor.style.opacity = "1";
 
@@ -425,22 +486,45 @@
       after(8200, runLegacyLoop);
     }
 
-    function switchMode(mode) {
-      currentMode = mode;
-      segs.forEach((s) => s.classList.toggle("active", s.getAttribute("data-mode") === mode));
-      wallpaper.setAttribute("data-mode", mode);
-      if (stepsSingleWrap) stepsSingleWrap.style.display = mode === "single" ? "flex" : "none";
-      if (stepsLegacyWrap) stepsLegacyWrap.style.display = mode === "legacy" ? "flex" : "none";
-      updateStageScale();
-
-      if (mode === "single") {
-        runSingleLoop();
-      } else {
-        runLegacyLoop();
+    // Start (or restart) the loop for the current mode, or settle into a
+    // static frame when motion is not allowed. Merely being off-screen or in
+    // a hidden tab just pauses timers; the loop restarts cleanly on return.
+    function startLoop() {
+      if (!motionAllowed()) {
+        applyStaticState();
+        return;
       }
+      if (!canAnimate()) {
+        clearTimers();
+        return;
+      }
+      if (currentMode === "single") runSingleLoop();
+      else runLegacyLoop();
     }
 
-    // Clicking Dock icons or windows lets visitor explore interactively, then resumes
+    function resumeLater(ms = 5000) {
+      clearTimers();
+      if (canAnimate()) after(ms, startLoop);
+    }
+
+    function switchMode(mode) {
+      currentMode = mode;
+      segs.forEach((s) => {
+        const active = s.getAttribute("data-mode") === mode;
+        s.classList.toggle("active", active);
+        s.setAttribute("aria-selected", active ? "true" : "false");
+        s.tabIndex = active ? 0 : -1;
+      });
+      wallpaper.setAttribute("data-mode", mode);
+      if (stepsSingleWrap) stepsSingleWrap.hidden = mode !== "single";
+      if (stepsLegacyWrap) stepsLegacyWrap.hidden = mode !== "legacy";
+      updateStageScale();
+      settleTransient();
+      startLoop();
+    }
+
+    // Visitors can explore: Dock icons and windows focus on click, then the
+    // story resumes after a short idle period.
     dockIcons.forEach((d) => {
       d.addEventListener("click", () => {
         const key = d.getAttribute("data-win");
@@ -449,7 +533,7 @@
           switchMode("single");
           return;
         }
-        clearTimers();
+        settleTransient();
         if (key === "openuu") {
           if (winOpenUU) winOpenUU.classList.remove("win-minimized");
           if (winChat) winChat.classList.add("win-unopened");
@@ -458,51 +542,66 @@
           if (winChat) winChat.classList.remove("win-unopened");
         }
         focusWin(key);
-        after(5000, () => {
-          if (currentMode === "single") runSingleLoop();
-        });
+        resumeLater();
       });
     });
 
-    segs.forEach((btn) => {
+    wins.forEach((w) => {
+      w.addEventListener("click", () => {
+        if (currentMode !== "single") return;
+        const key = w.getAttribute("data-win");
+        if (!key || w.classList.contains("is-focused")) return;
+        settleTransient();
+        focusWin(key);
+        resumeLater();
+      });
+    });
+
+    segs.forEach((btn, idx) => {
       btn.addEventListener("click", () => {
-        const mode = btn.getAttribute("data-mode") || "single";
-        switchMode(mode);
+        switchMode(btn.getAttribute("data-mode") || "single");
+      });
+      btn.addEventListener("keydown", (e) => {
+        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+        e.preventDefault();
+        const next = segs[(idx + (e.key === "ArrowRight" ? 1 : segs.length - 1)) % segs.length];
+        switchMode(next.getAttribute("data-mode") || "single");
+        next.focus();
       });
     });
 
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (!reducedMotion) {
-      runSingleLoop();
-    } else {
-      cursor.style.display = "none";
-      if (winOpenUU) winOpenUU.classList.add("win-minimized");
-      if (winChat) winChat.classList.remove("win-unopened");
-      if (dockWxBtn) dockWxBtn.classList.remove("dock-hidden");
-      if (wxSentPhoto) wxSentPhoto.classList.add("sent");
-      if (wxSentText) wxSentText.classList.add("sent");
-      focusWin("chat");
+    if (bezel && typeof IntersectionObserver !== "undefined") {
+      new IntersectionObserver(
+        (entries) => {
+          const visible = entries.some((e) => e.isIntersecting);
+          if (visible === inView) return;
+          inView = visible;
+          startLoop();
+        },
+        { threshold: 0.12 }
+      ).observe(bezel);
     }
 
-    window.addEventListener("openuu:langchange", () => {
-      if (!reducedMotion) {
-        if (currentMode === "single") runSingleLoop();
-        else runLegacyLoop();
-      } else {
-        if (currentMode === "legacy" && activeApp) {
-          activeApp.textContent = t("legacy.active_name");
-        } else {
-          const focused = document.querySelector(".app-win.is-focused[data-win]");
-          if (focused && activeApp) {
-            activeApp.textContent = focused.getAttribute("data-label") || "OpenUU";
-          }
-        }
-      }
+    document.addEventListener("visibilitychange", () => {
+      pageVisible = !document.hidden;
+      startLoop();
     });
+
+    onMqChange(reducedMotionMq, startLoop);
+    onMqChange(staticStageMq, startLoop);
+
+    window.addEventListener("openuu:langchange", () => {
+      lastStageKey = "";
+      updateStageScale();
+      startLoop();
+    });
+
+    startLoop();
   }
 
-  // 3. Auto-detect visitor OS for primary download button
+  // 3. Auto-detect visitor OS for the primary download button
   let detectedOS = "macos";
+
   function renderOSButtons() {
     document.querySelectorAll(".dl-box[data-os]").forEach((box) => {
       const match = box.getAttribute("data-os") === detectedOS;
@@ -525,95 +624,136 @@
       if (target) heroBtn.href = target.href;
     }
 
+    // When the Web client is already the primary action, don't repeat it.
+    const heroWebBtn = document.getElementById("hero-web-btn");
+    if (heroWebBtn) heroWebBtn.hidden = detectedOS === "web";
+
     const heroMoreLink = document.getElementById("hero-more-link");
     if (heroMoreLink) {
-      heroMoreLink.textContent =
-        detectedOS === "macos" || detectedOS === "windows"
-          ? t("hero.more.desktop")
-          : t("hero.more.mobile");
+      if (detectedOS === "web") heroMoreLink.textContent = t("hero.more.web");
+      else if (detectedOS === "macos" || detectedOS === "windows") heroMoreLink.textContent = t("hero.more.desktop");
+      else heroMoreLink.textContent = t("hero.more.mobile");
     }
   }
 
   function detectOS() {
     const ua = navigator.userAgent || "";
-    const platform = navigator.platform || "";
+    const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "";
     const isIOS =
       /iPad|iPhone|iPod/i.test(ua) ||
       (platform === "MacIntel" && navigator.maxTouchPoints > 1);
     const isAndroid = /Android/i.test(ua);
-    const isWindows = /Win/i.test(platform) || /Windows/i.test(ua);
+    const isChromeOS = /CrOS/i.test(ua) || /Chrome OS/i.test(platform);
+    const isWindows = /Win/i.test(platform) || /Windows NT/i.test(ua);
+    const isMac = /Mac/i.test(platform) || /Macintosh|Mac OS X/i.test(ua);
 
-    detectedOS = "macos";
+    // Linux, ChromeOS and anything unrecognised get the zero-install Web client.
     if (isAndroid) detectedOS = "android";
     else if (isIOS) detectedOS = "ios";
+    else if (isChromeOS) detectedOS = "web";
     else if (isWindows) detectedOS = "windows";
+    else if (isMac) detectedOS = "macos";
+    else detectedOS = "web";
 
     renderOSButtons();
   }
 
-  // 4. Keep download URLs & GitHub star badge synced
-  async function syncRelease() {
-    try {
-      const repoResp = await fetch("https://api.github.com/repos/onekb/OpenUU", {
-        headers: { Accept: "application/vnd.github+json" },
-      });
-      if (repoResp.ok) {
-        const repo = await repoResp.json();
-        const stars = Number(repo && repo.stargazers_count);
-        if (Number.isFinite(stars) && stars > 0) {
-          const formatted = stars >= 1000 ? `${(stars / 1000).toFixed(1)}k` : String(stars);
-          document.querySelectorAll("[data-gh-stars]").forEach((el) => {
-            el.textContent = `★ ${formatted}`;
-            el.hidden = false;
-          });
-        }
-      }
-    } catch {
-      // Optional star count badge
-    }
+  // 4. Windows build can lag behind other platforms; say so on the card.
+  const versionFromUrl = (url) => {
+    const m = /\/download\/(v\d+\.\d+\.\d+[^/]*)\//.exec(url || "");
+    return m ? m[1] : null;
+  };
 
-    try {
-      let resp = await fetch("/v1/latest-release").catch(() => null);
-      if (!resp || !resp.ok) {
-        resp = await fetch("https://api.github.com/repos/onekb/OpenUU/releases/latest", {
-          headers: { Accept: "application/vnd.github+json" },
-        });
-      }
-      if (!resp.ok) return;
-      const rel = await resp.json();
-      if (rel.tag_name) {
-        document.querySelectorAll("[data-ver]").forEach((el) => {
-          el.textContent = rel.tag_name;
-        });
-      }
-      const assets = Array.isArray(rel.assets) ? rel.assets : [];
-      const map = {
-        macos: assets.find((a) => /\.dmg$/i.test(a.name)),
-        windows:
-          assets.find((a) => /windows.*setup\.exe$/i.test(a.name)) ||
-          assets.find((a) => /windows.*\.(exe|msi)$/i.test(a.name)) ||
-          assets.find((a) => /windows.*\.zip$/i.test(a.name)),
-        "windows-zip": assets.find((a) => /windows.*\.zip$/i.test(a.name)),
-        android: assets.find((a) => /\.apk$/i.test(a.name)),
-        ios: assets.find((a) => /\.ipa$/i.test(a.name)),
-      };
-      Object.entries(map).forEach(([k, asset]) => {
-        const url = asset ? asset.browser_download_url : null;
-        if (!url) return;
-        document.querySelectorAll(`a[data-dl-link="${k}"]`).forEach((a) => {
-          a.href = url;
-        });
-        const heroBtn = document.getElementById("hero-dl-btn");
-        if (heroBtn && heroBtn.getAttribute("data-dl-role") === k) {
-          heroBtn.href = url;
-        }
-      });
-    } catch {
-      // Fallback to v0.8.0 built-in URLs
-    }
+  let latestVer = null;
+  let winFallbackVer = null;
+
+  function initWinFallback() {
+    const verEl = document.querySelector("[data-ver]");
+    latestVer = verEl ? verEl.textContent.trim() : null;
+    const winLink = document.querySelector('a[data-dl-link="windows"]');
+    winFallbackVer = winLink ? versionFromUrl(winLink.href) : null;
+    renderWinFallback();
   }
 
-  // 5. Simple Copy Helper (language-aware)
+  function renderWinFallback() {
+    const note = document.getElementById("win-fallback-note");
+    if (!note) return;
+    const show = Boolean(winFallbackVer && latestVer && winFallbackVer !== latestVer);
+    note.hidden = !show;
+    if (show) note.textContent = t("dl.win_fallback", { ver: winFallbackVer, latest: latestVer });
+  }
+
+  // 5. Download URLs and star count load independently, so a slow or
+  //    rate-limited GitHub API never delays download link resolution.
+  async function fetchJson(url, opts) {
+    const resp = await fetch(url, opts).catch(() => null);
+    if (!resp || !resp.ok) return null;
+    return resp.json().catch(() => null);
+  }
+
+  async function syncStars() {
+    const repo = await fetchJson("https://api.github.com/repos/onekb/OpenUU", {
+      headers: { Accept: "application/vnd.github+json" },
+    });
+    const stars = Number(repo && repo.stargazers_count);
+    if (!Number.isFinite(stars) || stars <= 0) return;
+    const formatted = stars >= 1000 ? `${(stars / 1000).toFixed(1)}k` : String(stars);
+    document.querySelectorAll("[data-gh-stars]").forEach((el) => {
+      el.textContent = `★ ${formatted}`;
+      el.hidden = false;
+    });
+  }
+
+  async function syncDownloads() {
+    const rel =
+      (await fetchJson("/v1/latest-release")) ||
+      (await fetchJson("https://api.github.com/repos/onekb/OpenUU/releases/latest", {
+        headers: { Accept: "application/vnd.github+json" },
+      }));
+    if (!rel) return;
+
+    if (rel.tag_name) {
+      latestVer = rel.tag_name;
+      document.querySelectorAll("[data-ver]").forEach((el) => {
+        el.textContent = rel.tag_name;
+      });
+    }
+    const assets = Array.isArray(rel.assets) ? rel.assets : [];
+    const map = {
+      macos: assets.find((a) => /\.dmg$/i.test(a.name)),
+      windows:
+        assets.find((a) => /windows.*setup\.exe$/i.test(a.name)) ||
+        assets.find((a) => /windows.*\.(exe|msi)$/i.test(a.name)) ||
+        assets.find((a) => /windows.*\.zip$/i.test(a.name)),
+      "windows-zip": assets.find((a) => /windows.*\.zip$/i.test(a.name)),
+      android: assets.find((a) => /\.apk$/i.test(a.name)),
+      ios: assets.find((a) => /\.ipa$/i.test(a.name)),
+      "web-zip": assets.find((a) => /web-client.*\.zip$/i.test(a.name)),
+    };
+    const heroBtn = document.getElementById("hero-dl-btn");
+    Object.entries(map).forEach(([k, asset]) => {
+      const url = asset ? asset.browser_download_url : null;
+      if (!url) return;
+      document.querySelectorAll(`a[data-dl-link="${k}"]`).forEach((a) => {
+        a.href = url;
+      });
+      if (heroBtn && heroBtn.getAttribute("data-dl-role") === k) heroBtn.href = url;
+    });
+
+    if (map.windows) {
+      winFallbackVer = null;
+    } else {
+      const winLink = document.querySelector('a[data-dl-link="windows"]');
+      winFallbackVer = winLink ? versionFromUrl(winLink.href) : null;
+    }
+    renderWinFallback();
+  }
+
+  function syncRelease() {
+    return Promise.allSettled([syncDownloads(), syncStars()]);
+  }
+
+  // 6. Copy helper (language-aware)
   function bindCopy(id, getText, normalKey) {
     const btn = document.getElementById(id);
     if (!btn) return;
@@ -652,6 +792,8 @@
 
     initDesktopStage();
     detectOS();
+    initWinFallback();
+    renderHealthStatus();
     checkHealth();
     syncRelease();
 
@@ -662,6 +804,7 @@
       syncPrompt();
       renderOSButtons();
       renderHealthStatus();
+      renderWinFallback();
     });
   });
 })();

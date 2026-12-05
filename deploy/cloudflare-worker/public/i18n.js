@@ -48,9 +48,9 @@
     "zh-Hans": {
       "html.lang": "zh-CN",
       "page.title": "OpenUU — 把另一台电脑上的软件，直接拉到眼前用",
-      "page.desc": "OpenUU 是完全免费的远程控制工具。不只是远程桌面，更能把家里或公司电脑上的某一个软件窗口单独拉到当前屏幕上并排使用，也支持在电脑桌面直接远程操控安卓手机，覆盖 Mac、Windows、安卓与 iPhone / iPad。",
+      "page.desc": "OpenUU 是免费开源的远程控制工具。除了完整远程桌面，还能把家里或公司电脑上的单个软件窗口拉到当前屏幕并排使用，也能在电脑上远程操控安卓手机。支持 Mac、Windows、安卓、iPhone / iPad，以及免安装的浏览器网页版。",
       "og.title": "OpenUU — 把另一台电脑或手机，直接拉到眼前用",
-      "og.desc": "完全免费的开源远程控制软件：支持把远端 Mac / Windows 电脑的单个软件窗口单独拉到当前屏幕并排使用，也支持免 Root 远程操控安卓手机，全平台覆盖 Mac、Windows、安卓与 iPhone / iPad。",
+      "og.desc": "免费开源的远程控制软件：把远端 Mac / Windows 电脑的单个软件窗口拉到当前屏幕并排使用，免 Root 操控安卓手机。支持 Mac、Windows、安卓、iPhone / iPad 与浏览器网页版。",
 
       "nav.aria": "页面导航",
       "nav.why": "好在哪",
@@ -59,20 +59,26 @@
       "nav.faq": "常见问题",
       "nav.gh_aria": "前往 GitHub 开源仓库",
       "nav.download_btn": "下载",
+      "nav.web": "网页版",
+      "nav.web_title": "在浏览器中打开 OpenUU Web 控制端",
       "lang.aria": "切换语言",
       "lang.label": "简体中文",
       "lang.short": "简",
 
-      "hero.oss_pill": "100% 免费开源 · 查看 GitHub 源码 ›",
+      "hero.announce": "v0.8.0 · 正式支持浏览器免安装远控 ›",
       "hero.h1": "把另一台电脑上的软件，<br />直接拉到眼前用。",
-      "hero.sub": "免费、顺手的远程控制工具。不只是远程整块屏幕——你可以只把家里或公司电脑上的<strong>某一个窗口</strong>（比如聊天、文件夹、浏览器）单独拉过来并排用，也能把<strong>安卓手机屏幕</strong>直接拉成电脑桌面上的独立小窗顺手操控。",
+      "hero.sub": "免费开源的远程控制。只把远端电脑的<strong>某一个窗口</strong>拉到本机并排用，也能在电脑上操控<strong>安卓手机</strong>。",
       "hero.dl.macos": "免费下载 Mac 版",
       "hero.dl.windows": "免费下载 Windows 版",
       "hero.dl.android": "免费下载安卓版",
       "hero.dl.ios": "下载 iPhone / iPad 版",
+      "hero.dl.web": "在浏览器中打开 OpenUU",
+      "hero.web_btn": "在浏览器中打开 →",
+      "hero.caption": "网页版免安装即用，被控电脑需安装 OpenUU。",
       "hero.more.desktop": "查看全部平台与手机版 ›",
       "hero.more.mobile": "查看 Mac / Windows 电脑版 ›",
-      "hero.r1": "支持 Mac · Windows · iOS · 安卓",
+      "hero.more.web": "下载原生客户端 ›",
+      "hero.r1": "Mac · Windows · iOS · 安卓 · 网页版",
       "hero.r2": "完全免费不限速",
       "hero.r3": "支持 10 种语言",
       "hero.ver_prefix": "当前版本 ",
@@ -89,6 +95,8 @@
       "stage.l0": "1. 整块大屏缩成 52%，小字模糊费眼",
       "stage.l1": "2. 上下两排程序坞重叠，极易点错",
       "stage.l2": "3. 大黑框挡住本地软件，无法对照",
+      "stage.static_alt": "OpenUU 单窗口模式：远端电脑的软件窗口与本机窗口并排显示",
+      "stage.static_caption": "单窗口模式：远端软件与本机软件并排使用",
 
       "mac.menu_file": "文件",
       "mac.menu_edit": "编辑",
@@ -99,9 +107,6 @@
       "mac.connected_2": "OpenUU 已连 2 台电脑",
       "mac.clock": "11月21日 周六 14:30",
 
-      "notif.group": "家人群 (5)",
-      "notif.from": "来自 家里电脑 · 刚刚",
-      "notif.text": "老妈：三亚拍的全家福原图发群里呗？",
       "drag.file": "三亚海边全家福_原图.jpg",
 
       "pill.local": "当前电脑",
@@ -192,9 +197,7 @@
       "legacy.notes_title": "备忘录（被大黑框遮挡）",
       "legacy.notes_desc": "想一边看手头的清单、一边操作远端电脑？传统远程软件一个大窗口直接盖住大半个屏幕，只能来回最小化切换。",
       "legacy.viewer_bar": "传统远程桌面 — 正在控制：家里电脑 (3840×2160 缩至 52%)",
-      "legacy.viewer_limit": "● 非会员标清限速",
       "legacy.strip_fit": "适应窗口 (52%)",
-      "legacy.strip_qual": "画质：流畅 (受限)",
       "legacy.strip_nested": "整屏桌面套桌面",
       "legacy.menubar": " 微信 文件 编辑 窗口（第二层远端菜单栏）",
       "legacy.tiny1_bar": "家人群 (5) — 画面被缩小字发虚",
@@ -213,7 +216,7 @@
       "dock.files": "来自公司电脑：访达",
 
       "why.h2": "用起来就像自己的电脑一样自然",
-      "why.sub": "不需要懂任何网络知识，装好就能连，所有贴心细节都替你想好了。",
+      "why.sub": "不用懂网络知识，装好输入 9 位代码就能连。",
       "why.c1_h3": "只拉你要用的那个窗口",
       "why.c1_p": "不用在公司电脑登录私人聊天账号，也不用把整块远端屏幕缩成小框。无论远端是 Mac 还是 Windows，需要哪个软件就单独拉哪个过来，底下程序坞或任务栏还会同步独立图标与消息红点。",
       "why.c2_h3": "真免费，不限画质不限速",
@@ -224,7 +227,7 @@
       "mob.h3": "出门用手机控电脑，桌前也能用电脑直接控安卓手机",
       "mob.desc": "在路上拿 iPhone、iPad 或安卓随时连回 Mac / Windows 处理急事；坐在电脑前，也能把安卓手机画面直接拉成桌面上的独立竖屏窗口，免 Root 点击滑动与回消息。",
       "mob.p1": "<strong>安卓免 Root 被控上线：</strong>开启无障碍与录屏后，电脑鼠标点击拖拽、滚轮滑动、本地中文输入法打字与内录声音同步全可用",
-      "mob.p2": "<strong>手机控电脑超顺手：</strong>横屏自动无黑边铺满，像浏览器标签页一样切换多个电脑窗口，右键浮层菜单原位可点",
+      "mob.p2": "<strong>用手机控电脑：</strong>横屏自动铺满无黑边，像浏览器标签页一样切换多个电脑窗口，右键菜单原位弹出",
       "mob.p3": "<strong>应用直达与文件互传：</strong>电脑端可一键拉起手机已安装 App，手机相册与电脑文件、双向剪贴板随时互传",
       "mob.pad_aria": "手机与平板横屏操控示意",
       "mob.tab1": "公司方案.docx",
@@ -237,6 +240,23 @@
       "mob.g3": "长按拖动 = 拖文件 / 选文字",
       "mob.g4": "三指轻点 = 呼出中文键盘",
 
+      "web.eyebrow": "v0.8.0 新功能 · OpenUU Web",
+      "web.h2": "不装软件，打开浏览器就能远控",
+      "web.sub": "在任意电脑的浏览器里输入 9 位设备代码，连上家里或公司已安装 OpenUU 的电脑。",
+      "web.f1_h": "控制端免安装",
+      "web.f1_p": "借用的电脑、公司受管理的电脑、Linux 或 ChromeOS 都能用，关闭标签页即断开。",
+      "web.f2_h": "WebRTC 点对点直连",
+      "web.f2_p": "局域网、IPv6 和大多数家庭宽带下直接点对点传输，不占中继流量；无法直连时自动回退加密中继。",
+      "web.f3_h": "独立窗口与 PWA",
+      "web.f3_p": "每个远端软件都能弹出为独立窗口，支持置顶画中画（Document PiP），Chrome / Edge 可安装为桌面应用。",
+      "web.cta": "在浏览器中打开 →",
+      "web.req": "推荐 Chrome / Edge 116+",
+      "web.note": "控制端免安装，被控电脑需安装 OpenUU。",
+      "web.mock_aria": "OpenUU Web 工作台与弹出窗口示意",
+      "web.mock_host": "家里电脑",
+      "web.mock_full": "完整桌面",
+      "web.mock_apps": "窗口",
+
       "how.h2": "怎么用？三步就连上",
       "how.sub": "不用注册繁琐的账号，两台设备装好软件就能直接配对。",
       "how.s1_h3": "在被控设备上开启「允许控制」",
@@ -248,7 +268,7 @@
 
       "dl.h2": "免费下载 OpenUU",
       "dl.sub_prefix": "系统已自动为你标出适合当前设备的安装包（最新版本 ",
-      "dl.sub_suffix": "，四端均内置 10 种语言）。",
+      "dl.sub_suffix": "，全部原生客户端均内置 10 种语言）。",
       "dl.rec": "适合当前设备",
       "dl.mac_title": "Mac 电脑版",
       "dl.mac_desc": "既能控制别的 Mac / Windows 电脑，也能让别的设备连回来。适合 M1 / M2 / M3 / M4 系列芯片苹果电脑（macOS 14 及以上）。",
@@ -257,32 +277,41 @@
       "dl.win_desc": "既能控制别的 Mac / Windows 电脑，也能让别的设备连回来。同时提供标准安装版与免安装便携版，适合 Windows 10 / 11（64 位）。",
       "dl.win_btn": "下载安装版 (.exe)",
       "dl.win_zip": "免安装便携版 (.zip) ›",
+      "dl.win_fallback": "当前提供 {ver}，{latest} Windows 版即将上传",
       "dl.and_title": "安卓手机 / 平板",
-      "dl.and_desc": "双向全能：既能远控电脑与手机，也能开启「基础整屏」或「多窗口增强模式」，在电脑上同时拉出多个独立手机 App 与微信分身窗口（Android 8.0+）。",
+      "dl.and_desc": "可远控电脑与其他手机，也能作为被控端：「基础整屏」模式即开即用，「多窗口增强模式」可在电脑上同时拉出多个独立手机 App 窗口（Android 8.0+）。",
       "dl.and_btn": "下载安卓版 (.apk)",
       "dl.ios_title": "iPhone / iPad",
-      "dl.ios_desc": "用 iPhone 或 iPad 远程控制你的 Mac 或 Windows 电脑。暂未上架应用商店，提供安装包供爱思助手 / AltStore / SideStore 安装。",
+      "dl.ios_desc": "用 iPhone 或 iPad 远程控制你的 Mac 或 Windows 电脑。暂未上架 App Store，提供未签名安装包，可用 AltStore / SideStore / Sideloadly 等工具安装。",
       "dl.ios_btn": "下载安装包 (.ipa)",
+      "dl.web_title": "浏览器 / 网页版",
+      "dl.web_desc": "免安装控制端，在 Chrome、Edge、Safari 26+、Firefox 中直接连接远端电脑。Chrome / Edge 116+ 可安装为 PWA 并弹出独立窗口。",
+      "dl.web_btn": "在浏览器中打开 →",
+      "dl.web_zip": "自托管静态包 (.zip) ›",
       "dl.sub_q": "需要查看历史版本、SHA-256 校验值或自行编译？",
       "dl.sub_rel": "GitHub Releases 全部版本 ›",
-      "dl.sub_src": "查看开源代码 ›",
 
+      "faq.h2": "常见问题",
       "faq.q1": "Mac / Windows 第一次打开弹出系统安全提醒怎么办？",
-      "faq.a1_intro": '这是因为 OpenUU 是个人免费开源作品（<a href="https://github.com/onekb/OpenUU" target="_blank" rel="noopener noreferrer" class="inline-link">全部源码在 GitHub 公开可查</a>），暂时没有每年付费购买苹果或微软的商业企业签名证书，属于系统的正常首次提醒，软件本身完全安全。<br /><strong>Windows 电脑：</strong>双击运行安装版 <code>OpenUU-*-Setup.exe</code>（或解压便携版双击 <code>OpenUU.exe</code>），若弹出蓝色 SmartScreen 窗口，点击<strong>「更多信息」→「仍要运行」</strong>即可直接打开（无需安装额外依赖；若需远控以管理员权限运行的软件窗口，可在设置内一键以管理员身份重启）。<br /><strong>Mac 电脑（方式一）：</strong>在弹窗点「完成」，然后打开 Mac 的<strong>「系统设置 → 隐私与安全性」</strong>，滑到最底部点一下<strong>「仍要打开」</strong>即可。<br /><strong>Mac 电脑（方式二，最快）：</strong>把 OpenUU 拖进「应用程序」文件夹后，打开「终端」粘贴下面这行命令回车，就能直接打开：',
+      "faq.a1_intro": "这是因为 OpenUU 是个人免费开源作品（全部源码公开），暂时没有每年付费购买苹果或微软的商业签名证书，属于系统的正常首次提醒。<br /><strong>Windows 电脑：</strong>双击运行安装版 <code>OpenUU-*-Setup.exe</code>（或解压便携版双击 <code>OpenUU.exe</code>），若弹出蓝色 SmartScreen 窗口，点击<strong>「更多信息」→「仍要运行」</strong>即可（若需远控以管理员权限运行的软件窗口，可在设置内一键以管理员身份重启）。<br /><strong>Mac 电脑（方式一）：</strong>在弹窗点「完成」，然后打开<strong>「系统设置 → 隐私与安全性」</strong>，滑到最底部点<strong>「仍要打开」</strong>。<br /><strong>Mac 电脑（方式二，最快）：</strong>把 OpenUU 拖进「应用程序」文件夹后，打开「终端」粘贴下面这行命令回车：",
       "faq.copy_cmd": "复制命令",
       "faq.copied": "已复制",
       "faq.q2": "安卓手机怎么开启被控？能不能把多个手机 App 和微信分身拉成独立窗口？",
-      "faq.a2": "OpenUU 安卓被控端支持<strong>双模式</strong>，无需连接电脑数据线，也无需安装额外辅助工具：<br /><strong>模式一 · 基础整屏模式（零配置即开即用）：</strong>开启「OpenUU 远程触控服务」后点击「开启被控」，系统会自动锁定整屏共享，适合直接在电脑上查看并操控整台手机屏幕。<br /><strong>模式二 · 多窗口增强模式（推荐）：</strong>在首页切到「多窗口增强模式」，按提示通过 Android 11+ 本机「无线调试」在下拉通知栏填入一次 6 位配对码即可激活（重启手机前持续有效，已获取 Root 设备可一键激活）。激活后无需录屏弹窗与无障碍授权，即可在 Mac / Windows 桌面上<strong>同时把多个手机 App 拉成互不干扰的独立窗口并发运行</strong>，并且自动将「微信」与「微信 (分身)」拆分为独立图标直开，不再弹出「打开哪个」选择框。",
+      "faq.a2": "安卓被控端有<strong>两种模式</strong>，都不需要数据线或额外辅助工具：<ul class=\"faq-list\"><li><strong>基础整屏模式（即开即用）：</strong>开启「OpenUU 远程触控服务」后点「开启被控」，在电脑上查看并操控整台手机屏幕。</li><li><strong>多窗口增强模式（推荐）：</strong>在首页切到「多窗口增强模式」，通过 Android 11+ 的「无线调试」在通知栏输入一次 6 位配对码即可激活（手机重启前有效；已 Root 设备可一键激活）。</li><li><strong>激活后：</strong>不再需要录屏弹窗和无障碍授权，可在 Mac / Windows 上同时把多个手机 App 拉成独立窗口；「微信」与「微信 (分身)」会拆成两个独立图标直接打开。</li></ul>",
       "faq.q3": "真的完全免费吗？以后会不会限速或收费？",
-      "faq.a3": '完全免费，没有 VIP 会员分级，也不会人为限制你的画面清晰度和帧率。只要两台设备网络条件允许，软件会自动让它们直接点对点传输，把你家宽带的速度跑满。而且全部源代码都在 <a href="https://github.com/onekb/OpenUU" target="_blank" rel="noopener noreferrer" class="inline-link">GitHub 公开</a>，任何人都可以监督。',
+      "faq.a3": "完全免费，没有会员分级，也不会人为限制画面清晰度和帧率。网络条件允许时，两台设备会直接点对点传输。全部源代码公开，任何人都可以审查。",
       "faq.q4": "远程连接安全吗？别人会不会猜中我的 9 位数字连进来？",
-      "faq.a4": "非常安全。除了 9 位数字代码外，必须同时输入你电脑上的访问密码才能发起连接；如果有人连续输错密码，系统会自动暂时封锁尝试。并且所有画面和操作都是端到端加密的，中间任何服务器都无法偷看你的屏幕内容。",
+      "faq.a4": "连接需要同时知道 9 位设备代码和访问密码；密码以零知识证明方式校验，不会明文传输，连续输错会自动临时封禁。原生客户端之间使用 TLS 1.3 + Ed25519 信道绑定鉴权加密，网页版的 WebRTC 直连使用 DTLS 加密。走中继时，中继服务器只转发密文，看不到你的屏幕内容。",
       "faq.q5": "进阶选项：我想自己搭建专属私有服务器，或者查看开源代码？",
-      "faq.a5_intro": 'OpenUU 默认装好就能直接跨网使用，普通用户无需折腾任何配置。如果你是技术爱好者、或者公司内部希望 100% 私有化部署，可以查看 <a href="https://github.com/onekb/OpenUU" target="_blank" rel="noopener noreferrer" class="inline-link">GitHub 开源仓库</a>，或者直接复制下方提示词发给 AI 助手帮你全自动部署：',
+      "faq.a5_intro": "OpenUU 默认装好就能跨网使用，普通用户不需要任何配置。如果你希望 100% 私有化部署，可以参考仓库中的 <code>deploy/</code> 目录，或复制下方提示词交给 AI 编程助手自动部署：",
       "faq.copy_prompt": "复制一键部署提示词",
+      "faq.q6": "怎么切换稳定版和测试版（Beta）更新通道？",
+      "faq.a6": "在 Mac、Windows、安卓或 iPhone / iPad 客户端的「设置 → 更新通道」中选择「稳定版（推荐）」或「测试版（Beta）」。测试版会更早收到新功能，版本号旁显示橙色 <strong>BETA</strong> 标记；切回稳定版后，下一个正式版发布时会照常提示升级。本页下载的都是稳定版。",
+      "faq.q7": "网页版需要什么浏览器？能不能跳过系统安全提示？",
+      "faq.a7": "网页版（<code>/web/</code>）是免安装的控制端，支持新版 Chrome、Edge、Safari 26+ 和 Firefox；Chrome / Edge 116+ 还支持置顶画中画和安装为 PWA。如果你只想控制别的电脑，又不想处理 macOS / Windows 的首次安全提示，直接用网页版即可。被控的那台电脑仍需安装 OpenUU。也可以下载 <code>Web-Client.zip</code> 部署到自己的服务器。",
 
       "oss.title": "开源不易，去 GitHub 点颗 Star 支持一下？",
-      "oss.desc": "OpenUU 完全免费开源、无广告无套路，现已完整支持 Mac、Windows、iPhone / iPad 与安卓全平台互控及 10 种语言。欢迎前往 GitHub 查看源码、点颗 Star 支持持续迭代，或在 Issues 交流反馈。",
+      "oss.desc": "OpenUU 免费开源，没有广告，支持 Mac、Windows、iPhone / iPad、安卓与浏览器网页版。可以在 GitHub 查看源码、点 Star 关注更新，或在 Issues 反馈问题。",
       "oss.star_btn": "前往 GitHub 点 Star",
       "oss.issue_btn": "提建议 / 反馈问题",
 
@@ -290,8 +319,11 @@
       "footer.gh": "开源主页 (GitHub)",
       "footer.releases": "历史版本下载",
       "footer.issues": "意见反馈",
-      "footer.health": "连接服务状态",
-      "footer.health_ok": "连接服务运行正常 ({ms}ms)",
+      "footer.health": "正在检测服务状态",
+      "footer.health_ok": "服务正常",
+      "footer.health_ok_title": "连接服务在线 · 响应 {ms} ms",
+      "footer.health_down": "服务状态未知",
+      "footer.health_down_title": "暂时无法访问连接服务（/health）",
 
       "self_host_prompt": `请帮我部署一套私有的 OpenUU 跨网寻址（Coord）与打洞中继（Relay）服务器。
 开源仓库地址：https://github.com/onekb/OpenUU （请先拉取或阅读仓库下的 deploy/ 目录与 README.md）。
@@ -306,9 +338,9 @@
     "zh-Hant": {
       "html.lang": "zh-TW",
       "page.title": "OpenUU — 把另一台電腦上的軟體，直接拉到眼前用",
-      "page.desc": "OpenUU 是完全免費的遠端控制工具。不只是遠端桌面，更能把家裡或公司電腦上的某一個軟體視窗單獨拉到目前螢幕上並排使用，也支援在電腦桌面直接遠端操控 Android 手機，涵蓋 Mac、Windows、Android 與 iPhone / iPad。",
+      "page.desc": "OpenUU 是免費開源的遠端控制工具。除了完整遠端桌面，還能把家裡或公司電腦上的單個軟體視窗拉到目前螢幕並排使用，也能在電腦上遠端操控 Android 手機。支援 Mac、Windows、Android、iPhone / iPad，以及免安裝的瀏覽器網頁版。",
       "og.title": "OpenUU — 把另一台電腦或手機，直接拉到眼前用",
-      "og.desc": "完全免費的開源遠端控制軟體：支援把遠端 Mac / Windows 電腦的單個軟體視窗單獨拉到目前螢幕並排使用，也支援免 Root 遠端操控 Android 手機，全平台涵蓋 Mac、Windows、Android 與 iPhone / iPad。",
+      "og.desc": "免費開源的遠端控制軟體：把遠端 Mac / Windows 電腦的單個軟體視窗拉到目前螢幕並排使用，免 Root 操控 Android 手機。支援 Mac、Windows、Android、iPhone / iPad 與瀏覽器網頁版。",
 
       "nav.aria": "頁面導覽",
       "nav.why": "好在哪",
@@ -317,20 +349,26 @@
       "nav.faq": "常見問題",
       "nav.gh_aria": "前往 GitHub 開源倉庫",
       "nav.download_btn": "下載",
+      "nav.web": "網頁版",
+      "nav.web_title": "在瀏覽器中開啟 OpenUU Web 控制端",
       "lang.aria": "切換語言",
       "lang.label": "繁體中文",
       "lang.short": "繁",
 
-      "hero.oss_pill": "100% 免費開源 · 查看 GitHub 原始碼 ›",
+      "hero.announce": "v0.8.0 · 正式支援瀏覽器免安裝遠控 ›",
       "hero.h1": "把另一台電腦上的軟體，<br />直接拉到眼前用。",
-      "hero.sub": "免費、順手的遠端控制工具。不只是遠端整塊螢幕——你可以只把家裡或公司電腦上的<strong>某一個視窗</strong>（例如聊天、資料夾、瀏覽器）單獨拉過來並排使用，也能把 <strong>Android 手機畫面</strong>直接拉成電腦桌面上的獨立小窗順手操控。",
+      "hero.sub": "免費開源的遠端控制。只把遠端電腦的<strong>某一個視窗</strong>拉到本機並排用，也能在電腦上操控 <strong>Android 手機</strong>。",
       "hero.dl.macos": "免費下載 Mac 版",
       "hero.dl.windows": "免費下載 Windows 版",
       "hero.dl.android": "免費下載 Android 版",
       "hero.dl.ios": "下載 iPhone / iPad 版",
+      "hero.dl.web": "在瀏覽器中開啟 OpenUU",
+      "hero.web_btn": "在瀏覽器中開啟 →",
+      "hero.caption": "網頁版免安裝即用，被控電腦需安裝 OpenUU。",
       "hero.more.desktop": "查看全部平台與手機版 ›",
       "hero.more.mobile": "查看 Mac / Windows 電腦版 ›",
-      "hero.r1": "支援 Mac · Windows · iOS · Android",
+      "hero.more.web": "下載原生用戶端 ›",
+      "hero.r1": "Mac · Windows · iOS · Android · 網頁版",
       "hero.r2": "完全免費不限速",
       "hero.r3": "支援 10 種語言",
       "hero.ver_prefix": "目前版本 ",
@@ -347,6 +385,8 @@
       "stage.l0": "1. 整塊大螢幕縮成 52%，小字模糊費眼",
       "stage.l1": "2. 上下兩排 Dock 重疊，極易誤點",
       "stage.l2": "3. 大黑框擋住本機軟體，無法對照",
+      "stage.static_alt": "OpenUU 單視窗模式：遠端電腦的軟體視窗與本機視窗並排顯示",
+      "stage.static_caption": "單視窗模式：遠端軟體與本機軟體並排使用",
 
       "mac.menu_file": "檔案",
       "mac.menu_edit": "編輯",
@@ -357,9 +397,6 @@
       "mac.connected_2": "OpenUU 已連 2 台電腦",
       "mac.clock": "11月21日 週六 14:30",
 
-      "notif.group": "家人群組 (5)",
-      "notif.from": "來自 家裡電腦 · 剛剛",
-      "notif.text": "老媽：海邊拍的全家福原圖發群組吧？",
       "drag.file": "海邊全家福_原圖.jpg",
 
       "pill.local": "目前電腦",
@@ -450,9 +487,7 @@
       "legacy.notes_title": "備忘錄（被大黑框遮擋）",
       "legacy.notes_desc": "想一邊看手邊清單、一邊操作遠端電腦？傳統遠端軟體一個大視窗直接蓋住大半個螢幕，只能來回縮小切換。",
       "legacy.viewer_bar": "傳統遠端桌面 — 正在控制：家裡電腦 (3840×2160 縮至 52%)",
-      "legacy.viewer_limit": "● 非會員標清限速",
       "legacy.strip_fit": "符合視窗 (52%)",
-      "legacy.strip_qual": "畫質：流暢 (受限)",
       "legacy.strip_nested": "整屏桌面套桌面",
       "legacy.menubar": " LINE 檔案 編輯 視窗（第二層遠端選單列）",
       "legacy.tiny1_bar": "家人群組 (5) — 畫面縮小字發虛",
@@ -471,7 +506,7 @@
       "dock.files": "來自公司電腦：Finder",
 
       "why.h2": "用起來就像自己的電腦一樣自然",
-      "why.sub": "不需要懂任何網路知識，裝好就能連，所有貼心細節都替你想好了。",
+      "why.sub": "不用懂網路知識，裝好輸入 9 位代碼就能連。",
       "why.c1_h3": "只拉你要用的那個視窗",
       "why.c1_p": "不用在公司電腦登入私人聊天帳號，也不用把整塊遠端螢幕縮成小框。無論遠端是 Mac 還是 Windows，需要哪個軟體就單獨拉哪個過來，底下 Dock 或工作列還會同步獨立圖示與未讀紅點。",
       "why.c2_h3": "真免費，不限畫質不限速",
@@ -482,7 +517,7 @@
       "mob.h3": "出門用手機控電腦，桌前也能用電腦直接控 Android 手機",
       "mob.desc": "在路上拿 iPhone、iPad 或 Android 隨時連回 Mac / Windows 處理急事；坐在電腦前，也能把 Android 手機畫面直接拉成桌面上的獨立直立視窗，免 Root 點擊滑動與回訊息。",
       "mob.p1": "<strong>Android 免 Root 被控上線：</strong>開啟無障礙與錄影後，電腦滑鼠點擊拖曳、滾輪捲動、本機輸入法打字與內錄聲音同步全部可用",
-      "mob.p2": "<strong>手機控電腦超順手：</strong>橫向自動無黑邊鋪滿，像瀏覽器分頁一樣切換多個電腦視窗，右鍵浮層選單原位可點",
+      "mob.p2": "<strong>用手機控電腦：</strong>橫向自動鋪滿無黑邊，像瀏覽器分頁一樣切換多個電腦視窗，右鍵選單原位彈出",
       "mob.p3": "<strong>應用直達與檔案互傳：</strong>電腦端可一鍵啟動手機已安裝 App，手機相簿與電腦檔案、雙向剪貼簿隨時互傳",
       "mob.pad_aria": "手機與平板橫向操控示意",
       "mob.tab1": "公司方案.docx",
@@ -495,6 +530,23 @@
       "mob.g3": "長按拖曳 = 拖檔案 / 選文字",
       "mob.g4": "三指輕點 = 呼出系統鍵盤",
 
+      "web.eyebrow": "v0.8.0 新功能 · OpenUU Web",
+      "web.h2": "不裝軟體，打開瀏覽器就能遠控",
+      "web.sub": "在任何電腦的瀏覽器裡輸入 9 位裝置代碼，連上家裡或公司已安裝 OpenUU 的電腦。",
+      "web.f1_h": "控制端免安裝",
+      "web.f1_p": "借用的電腦、公司受管理的電腦、Linux 或 ChromeOS 都能用，關閉分頁即中斷連線。",
+      "web.f2_h": "WebRTC 點對點直連",
+      "web.f2_p": "區域網路、IPv6 和大多數家用寬頻下直接點對點傳輸，不占中繼流量；無法直連時自動回退加密中繼。",
+      "web.f3_h": "獨立視窗與 PWA",
+      "web.f3_p": "每個遠端軟體都能彈出為獨立視窗，支援置頂子母畫面（Document PiP），Chrome / Edge 可安裝為桌面應用程式。",
+      "web.cta": "在瀏覽器中開啟 →",
+      "web.req": "建議使用 Chrome / Edge 116+",
+      "web.note": "控制端免安裝，被控電腦需安裝 OpenUU。",
+      "web.mock_aria": "OpenUU Web 工作台與彈出視窗示意",
+      "web.mock_host": "家裡電腦",
+      "web.mock_full": "完整桌面",
+      "web.mock_apps": "視窗",
+
       "how.h2": "怎麼用？三步就連上",
       "how.sub": "不用註冊繁瑣帳號，兩台裝置裝好軟體就能直接配對。",
       "how.s1_h3": "在被控裝置上開啟「允許控制」",
@@ -506,7 +558,7 @@
 
       "dl.h2": "免費下載 OpenUU",
       "dl.sub_prefix": "系統已自動為你標出適合目前裝置的安裝檔（最新版本 ",
-      "dl.sub_suffix": "，四端均內建 10 種語言）。",
+      "dl.sub_suffix": "，全部原生用戶端均內建 10 種語言）。",
       "dl.rec": "適合目前裝置",
       "dl.mac_title": "Mac 電腦版",
       "dl.mac_desc": "既能控制別的 Mac / Windows 電腦，也能讓別的裝置連回來。適合 M1 / M2 / M3 / M4 系列晶片蘋果電腦（macOS 14 以上）。",
@@ -515,32 +567,41 @@
       "dl.win_desc": "既能控制別的 Mac / Windows 電腦，也能讓別的裝置連回來。同時提供標準安裝版與免安裝可攜版，適合 Windows 10 / 11（64 位元）。",
       "dl.win_btn": "下載安裝版 (.exe)",
       "dl.win_zip": "免安裝可攜版 (.zip) ›",
+      "dl.win_fallback": "目前提供 {ver}，{latest} Windows 版即將上傳",
       "dl.and_title": "Android 手機 / 平板",
-      "dl.and_desc": "雙向全能：既能遠控電腦與手機，也能開啟「基礎全螢幕」或「多視窗增強模式」，在電腦上同時拉出多個獨立手機 App 與雙開分身視窗（Android 8.0+）。",
+      "dl.and_desc": "可遠控電腦與其他手機，也能作為被控端：「基礎全螢幕」模式即開即用，「多視窗增強模式」可在電腦上同時拉出多個獨立手機 App 視窗（Android 8.0+）。",
       "dl.and_btn": "下載 Android 版 (.apk)",
       "dl.ios_title": "iPhone / iPad",
-      "dl.ios_desc": "用 iPhone 或 iPad 遠端控制你的 Mac 或 Windows 電腦。暫未上架 App Store，提供安裝檔供 AltStore / SideStore 等工具側載安裝。",
+      "dl.ios_desc": "用 iPhone 或 iPad 遠端控制你的 Mac 或 Windows 電腦。暫未上架 App Store，提供未簽署安裝檔，可用 AltStore / SideStore / Sideloadly 等工具安裝。",
       "dl.ios_btn": "下載安裝檔 (.ipa)",
+      "dl.web_title": "瀏覽器 / 網頁版",
+      "dl.web_desc": "免安裝控制端，在 Chrome、Edge、Safari 26+、Firefox 中直接連線遠端電腦。Chrome / Edge 116+ 可安裝為 PWA 並彈出獨立視窗。",
+      "dl.web_btn": "在瀏覽器中開啟 →",
+      "dl.web_zip": "自架靜態套件 (.zip) ›",
       "dl.sub_q": "需要查看歷史版本、SHA-256 校驗值或自行編譯？",
       "dl.sub_rel": "GitHub Releases 全部版本 ›",
-      "dl.sub_src": "查看開源程式碼 ›",
 
+      "faq.h2": "常見問題",
       "faq.q1": "Mac / Windows 第一次開啟跳出系統安全提醒怎麼辦？",
-      "faq.a1_intro": '這是因為 OpenUU 是個人免費開源作品（<a href="https://github.com/onekb/OpenUU" target="_blank" rel="noopener noreferrer" class="inline-link">全部原始碼在 GitHub 公開可查</a>），暫時沒有每年付費購買蘋果或微軟的商業企業簽章憑證，屬於系統的正常首次提醒，軟體本身完全安全。<br /><strong>Windows 電腦：</strong>雙擊執行安裝版 <code>OpenUU-*-Setup.exe</code>（或解壓縮可攜版雙擊 <code>OpenUU.exe</code>），若跳出藍色 SmartScreen 視窗，點擊<strong>「其他資訊」→「仍要執行」</strong>即可直接開啟（無需安裝額外相依元件；如需遠控以管理員權限執行的視窗，可在設定內一鍵以管理員身分重啟）。<br /><strong>Mac 電腦（方式一）：</strong>在彈窗點「完成」，然後開啟 Mac 的<strong>「系統設定 → 隱私權與安全性」</strong>，滑到最底部點一下<strong>「強制打開」</strong>即可。<br /><strong>Mac 電腦（方式二，最快）：</strong>把 OpenUU 拖進「應用程式」資料夾後，開啟「終端機」貼上底下這行指令按 Enter，就能直接開啟：',
+      "faq.a1_intro": "這是因為 OpenUU 是個人免費開源作品（全部原始碼公開），暫時沒有每年付費購買蘋果或微軟的商業簽章憑證，屬於系統的正常首次提醒。<br /><strong>Windows 電腦：</strong>雙擊執行安裝版 <code>OpenUU-*-Setup.exe</code>（或解壓縮可攜版雙擊 <code>OpenUU.exe</code>），若跳出藍色 SmartScreen 視窗，點擊<strong>「其他資訊」→「仍要執行」</strong>即可（如需遠控以管理員權限執行的視窗，可在設定內一鍵以管理員身分重啟）。<br /><strong>Mac 電腦（方式一）：</strong>在彈窗點「完成」，然後開啟<strong>「系統設定 → 隱私權與安全性」</strong>，滑到最底部點<strong>「強制打開」</strong>。<br /><strong>Mac 電腦（方式二，最快）：</strong>把 OpenUU 拖進「應用程式」資料夾後，開啟「終端機」貼上底下這行指令按 Enter：",
       "faq.copy_cmd": "複製指令",
       "faq.copied": "已複製",
       "faq.q2": "Android 手機怎麼開啟被控？能不能把多個手機 App 和分身拉成獨立視窗？",
-      "faq.a2": "OpenUU Android 被控端支援<strong>雙模式</strong>，無需連接電腦傳輸線，也無需安裝額外輔助工具：<br /><strong>模式一 · 基礎全螢幕模式（零設定即開即用）：</strong>開啟「OpenUU 遠端觸控服務」後點擊「開啟被控」，系統會自動鎖定整塊螢幕分享，適合直接在電腦上檢視並操控整台手機畫面。<br /><strong>模式二 · 多視窗增強模式（推薦）：</strong>在首頁切換至「多視窗增強模式」，依提示透過 Android 11+ 本機「無線偵錯」在下拉通知欄填入一次 6 位配對碼即可啟用（重開機前持續有效，已 Root 裝置可一鍵啟用）。啟用後無需錄影彈窗與無障礙授權，即可在 Mac / Windows 桌面上<strong>同時把多個手機 App 拉成互不干擾的獨立視窗並發運行</strong>，並自動將主程式與分身拆分為獨立圖示直開。",
+      "faq.a2": "Android 被控端有<strong>兩種模式</strong>，都不需要傳輸線或額外輔助工具：<ul class=\"faq-list\"><li><strong>基礎全螢幕模式（即開即用）：</strong>開啟「OpenUU 遠端觸控服務」後點「開啟被控」，在電腦上檢視並操控整台手機畫面。</li><li><strong>多視窗增強模式（推薦）：</strong>在首頁切換至「多視窗增強模式」，透過 Android 11+ 的「無線偵錯」在通知欄輸入一次 6 位配對碼即可啟用（重開機前有效；已 Root 裝置可一鍵啟用）。</li><li><strong>啟用後：</strong>不再需要錄影彈窗與無障礙授權，可在 Mac / Windows 上同時把多個手機 App 拉成獨立視窗；主程式與分身會拆成兩個獨立圖示直接開啟。</li></ul>",
       "faq.q3": "真的完全免費嗎？以後會不會限速或收費？",
-      "faq.a3": '完全免費，沒有 VIP 會員分級，也不會人為限制你的畫面清晰度與幀率。只要兩台裝置網路條件允許，軟體會自動讓它們點對點直連傳輸，把家裡寬頻跑滿。而且全部原始碼都在 <a href="https://github.com/onekb/OpenUU" target="_blank" rel="noopener noreferrer" class="inline-link">GitHub 公開</a>，任何人都可以監督。',
+      "faq.a3": "完全免費，沒有會員分級，也不會人為限制畫面清晰度與幀率。網路條件允許時，兩台裝置會直接點對點傳輸。全部原始碼公開，任何人都可以審查。",
       "faq.q4": "遠端連線安全嗎？別人會不會猜中我的 9 位數字連進來？",
-      "faq.a4": "非常安全。除了 9 位數字代碼外，必須同時輸入你電腦上的存取密碼才能發起連線；若有人連續輸錯密碼，系統會自動暫時封鎖嘗試。並且所有畫面與操作都經過端對端加密，中間任何伺服器都無法窺視你的螢幕內容。",
+      "faq.a4": "連線需要同時知道 9 位裝置代碼和存取密碼；密碼以零知識證明方式驗證，不會明文傳輸，連續輸錯會自動暫時封鎖。原生用戶端之間使用 TLS 1.3 + Ed25519 通道綁定驗證加密，網頁版的 WebRTC 直連使用 DTLS 加密。經由中繼時，中繼伺服器只轉送密文，看不到你的螢幕內容。",
       "faq.q5": "進階選項：我想自己架設專屬私有伺服器，或查看開源程式碼？",
-      "faq.a5_intro": 'OpenUU 預設裝好就能直接跨網使用，一般使用者無需任何額外設定。如果你是技術愛好者、或公司內部希望 100% 私有化部署，可以查看 <a href="https://github.com/onekb/OpenUU" target="_blank" rel="noopener noreferrer" class="inline-link">GitHub 開源倉庫</a>，或直接複製下方提示詞交給 AI 助手全自動部署：',
+      "faq.a5_intro": "OpenUU 預設裝好就能跨網使用，一般使用者不需要任何設定。如果你希望 100% 私有化部署，可以參考倉庫中的 <code>deploy/</code> 目錄，或複製下方提示詞交給 AI 程式助手自動部署：",
       "faq.copy_prompt": "複製一鍵部署提示詞",
+      "faq.q6": "怎麼切換穩定版和測試版（Beta）更新通道？",
+      "faq.a6": "在 Mac、Windows、Android 或 iPhone / iPad 用戶端的「設定 → 更新通道」中選擇「穩定版（推薦）」或「測試版（Beta）」。測試版會更早收到新功能，版本號旁顯示橘色 <strong>BETA</strong> 標記；切回穩定版後，下一個正式版發布時會照常提示升級。本頁下載的都是穩定版。",
+      "faq.q7": "網頁版需要什麼瀏覽器？能不能跳過系統安全提示？",
+      "faq.a7": "網頁版（<code>/web/</code>）是免安裝的控制端，支援新版 Chrome、Edge、Safari 26+ 和 Firefox；Chrome / Edge 116+ 還支援置頂子母畫面和安裝為 PWA。如果你只想控制別的電腦，又不想處理 macOS / Windows 的首次安全提示，直接用網頁版即可。被控的那台電腦仍需安裝 OpenUU。也可以下載 <code>Web-Client.zip</code> 部署到自己的伺服器。",
 
       "oss.title": "開源不易，去 GitHub 點顆 Star 支持一下？",
-      "oss.desc": "OpenUU 完全免費開源、無廣告無套路，現已完整支援 Mac、Windows、iPhone / iPad 與 Android 全平台互控及 10 種語言。歡迎前往 GitHub 查看原始碼、點顆 Star 支持持續迭代，或在 Issues 交流回饋。",
+      "oss.desc": "OpenUU 免費開源，沒有廣告，支援 Mac、Windows、iPhone / iPad、Android 與瀏覽器網頁版。可以在 GitHub 查看原始碼、點 Star 關注更新，或在 Issues 回報問題。",
       "oss.star_btn": "前往 GitHub 點 Star",
       "oss.issue_btn": "提建議 / 回報問題",
 
@@ -548,8 +609,11 @@
       "footer.gh": "開源主頁 (GitHub)",
       "footer.releases": "歷史版本下載",
       "footer.issues": "意見回饋",
-      "footer.health": "連線服務狀態",
-      "footer.health_ok": "連線服務運作正常 ({ms}ms)",
+      "footer.health": "正在檢測服務狀態",
+      "footer.health_ok": "服務正常",
+      "footer.health_ok_title": "連線服務在線 · 回應 {ms} ms",
+      "footer.health_down": "服務狀態未知",
+      "footer.health_down_title": "暫時無法存取連線服務（/health）",
 
       "self_host_prompt": `請幫我部署一套私有的 OpenUU 跨網尋址（Coord）與打洞中繼（Relay）伺服器。
 開源倉庫網址：https://github.com/onekb/OpenUU （請先拉取或閱讀倉庫下的 deploy/ 目錄與 README.md）。
@@ -564,9 +628,9 @@
     "en": {
       "html.lang": "en",
       "page.title": "OpenUU — Pull any app from another computer straight to your screen",
-      "page.desc": "OpenUU is a free, open-source remote control tool. Beyond full remote desktop, pull individual app windows from your home or office Mac/PC side by side on your screen, or control Android phones root-free across macOS, Windows, Android, and iOS.",
+      "page.desc": "OpenUU is a free, open-source remote control tool. Beyond full remote desktop, pull individual app windows from your home or office Mac/PC side by side on your screen, or control Android phones without root. Available for macOS, Windows, Android, iOS/iPadOS, and as a zero-install web client in your browser.",
       "og.title": "OpenUU — Pull apps from another computer or phone straight to your desk",
-      "og.desc": "Free, open-source remote control: stream individual app windows from remote Macs & PCs seamlessly onto your desktop, or mirror and control Android devices root-free across macOS, Windows, Android, and iOS.",
+      "og.desc": "Free, open-source remote control: bring individual app windows from remote Macs & PCs onto your desktop, or control Android devices without root. Runs on macOS, Windows, Android, iOS/iPadOS, and in the browser.",
 
       "nav.aria": "Navigation",
       "nav.why": "Features",
@@ -575,20 +639,26 @@
       "nav.faq": "FAQ",
       "nav.gh_aria": "View OpenUU on GitHub",
       "nav.download_btn": "Download",
+      "nav.web": "Web",
+      "nav.web_title": "Open the OpenUU web client in your browser",
       "lang.aria": "Switch language",
       "lang.label": "English",
       "lang.short": "EN",
 
-      "hero.oss_pill": "100% Free & Open Source · View on GitHub ›",
+      "hero.announce": "v0.8.0 · Zero-install remote control in your browser ›",
       "hero.h1": "Pull any app from another computer<br />straight onto your screen.",
-      "hero.sub": "Free, effortless remote control. Go beyond shrinking a full desktop — pull just the <strong>single app window</strong> you need (chat, Finder, browser) from home or office side by side, or open your <strong>Android phone</strong> as crisp standalone windows right on your desktop.",
+      "hero.sub": "Free, open-source remote control. Pull a <strong>single app window</strong> from another computer next to your local apps, or control your <strong>Android phone</strong> from your desktop.",
       "hero.dl.macos": "Download for Mac",
       "hero.dl.windows": "Download for Windows",
       "hero.dl.android": "Download for Android",
       "hero.dl.ios": "Download for iOS / iPadOS",
+      "hero.dl.web": "Open OpenUU in your browser",
+      "hero.web_btn": "Open in browser →",
+      "hero.caption": "The web client needs no install; the computer you control needs OpenUU.",
       "hero.more.desktop": "All platforms & mobile apps ›",
       "hero.more.mobile": "View Mac & Windows desktop apps ›",
-      "hero.r1": "Mac · Windows · iOS · Android",
+      "hero.more.web": "Download native apps ›",
+      "hero.r1": "Mac · Windows · iOS · Android · Web",
       "hero.r2": "Free, no speed caps",
       "hero.r3": "10 Languages Built-In",
       "hero.ver_prefix": "Latest ",
@@ -605,6 +675,8 @@
       "stage.l0": "1. 4K screen squeezed to 52%, blurry text",
       "stage.l1": "2. Double overlapping Docks, easy misclicks",
       "stage.l2": "3. Huge black frame covers local apps",
+      "stage.static_alt": "OpenUU single-window mode: a remote app window shown next to local windows",
+      "stage.static_caption": "Single-window mode: remote and local apps side by side",
 
       "mac.menu_file": "File",
       "mac.menu_edit": "Edit",
@@ -615,9 +687,6 @@
       "mac.connected_2": "OpenUU · 2 hosts",
       "mac.clock": "Sat Nov 21  14:30",
 
-      "notif.group": "Family Chat (5)",
-      "notif.from": "From Home Mac · now",
-      "notif.text": "Mom: Can you send the original beach family photo?",
       "drag.file": "Beach_Family_Original.jpg",
 
       "pill.local": "This Mac",
@@ -708,9 +777,7 @@
       "legacy.notes_title": "Notes (Covered by Viewer)",
       "legacy.notes_desc": "Want to check your local notes while controlling a remote Mac? Traditional remote tools swallow your whole screen and force constant Alt-Tabbing.",
       "legacy.viewer_bar": "Legacy Viewer — Home Mac (3840×2160 scaled to 52%)",
-      "legacy.viewer_limit": "● Free Tier SD Capped",
       "legacy.strip_fit": "Fit Window (52%)",
-      "legacy.strip_qual": "Quality: Low (Capped)",
       "legacy.strip_nested": "Desktop-in-Desktop",
       "legacy.menubar": " WhatsApp File Edit Window (Nested remote menu bar)",
       "legacy.tiny1_bar": "Family Group (5) — Tiny & blurry",
@@ -729,18 +796,18 @@
       "dock.files": "From Office Mac: Finder",
 
       "why.h2": "Feels just like working on your own machine",
-      "why.sub": "Zero networking setup. Install, enter a 9-digit code, and every detail works out of the box.",
+      "why.sub": "No networking setup. Install, enter a 9-digit code, and connect.",
       "why.c1_h3": "Pull only the window you need",
       "why.c1_p": "No need to sign into personal chats on a work machine or shrink an entire remote monitor. Pull single windows from Mac or Windows hosts — each appears with its own Dock/Taskbar icon and unread badge.",
       "why.c2_h3": "Truly free. No paywalls or caps.",
-      "why.c2_p": "No VIP tiers locking crisp resolution or frame rate, and zero ads. Whether on local Wi-Fi or across cities, OpenUU automatically picks the fastest direct P2P or encrypted relay path.",
+      "why.c2_p": "No VIP tiers locking resolution or frame rate, and no ads. Whether on local Wi-Fi or across cities, OpenUU automatically picks the fastest direct P2P or encrypted relay path.",
       "why.c3_h3": "Audio, clipboard & privacy built in",
-      "why.c3_p": "Copy text, screenshots, or drag files seamlessly across Mac and Windows with smart Ctrl ↔ ⌘ shortcut mapping, synced remote audio with host auto-mute, end-to-end encryption, and brute-force PIN lockout.",
+      "why.c3_p": "Copy text, screenshots, or drag files between Mac and Windows with smart Ctrl ↔ ⌘ shortcut mapping, synced remote audio with host auto-mute, end-to-end encryption, and brute-force PIN lockout.",
 
       "mob.h3": "Control PCs from your phone — or run Android apps right on your desktop",
-      "mob.desc": "Jump back into your Mac or Windows PC from iPhone, iPad, or Android anywhere. At your desk, pull Android apps onto your computer as crisp standalone portrait windows — no root required.",
+      "mob.desc": "Jump back into your Mac or Windows PC from iPhone, iPad, or Android anywhere. At your desk, pull Android apps onto your computer as standalone portrait windows — no root required.",
       "mob.p1": "<strong>Root-free Android Host:</strong> Stream full screen or concurrent multi-app windows with mouse click/drag, scroll wheel, local IME typing, and internal audio.",
-      "mob.p2": "<strong>Effortless mobile control:</strong> Edge-to-edge landscape view, browser-like window tabs, native right-click menus, and adjustable quality presets.",
+      "mob.p2": "<strong>Control computers from your phone:</strong> Edge-to-edge landscape view, browser-like window tabs, native right-click menus, and adjustable quality presets.",
       "mob.p3": "<strong>Direct app launch & file transfer:</strong> Launch installed phone apps straight from your desktop and share files or clipboard both ways.",
       "mob.pad_aria": "Mobile & tablet landscape control preview",
       "mob.tab1": "Q4_Plan.docx",
@@ -749,9 +816,26 @@
       "mob.gest_title": "Touch gestures built for real work",
       "mob.gest_desc": "Tap directly on the screen or switch to a laptop-style Virtual Trackpad for pixel-accurate cursor control.",
       "mob.g1": "2-finger tap = Right-click",
-      "mob.g2": "Pinch = Zoom crisp text",
+      "mob.g2": "Pinch = Zoom in on small text",
       "mob.g3": "Hold & drag = Select / Drag file",
       "mob.g4": "3-finger tap = System keyboard",
+
+      "web.eyebrow": "New in v0.8.0 · OpenUU Web",
+      "web.h2": "Remote control from any browser, nothing to install",
+      "web.sub": "Enter a 9-digit device code in any browser to reach a home or office computer running OpenUU.",
+      "web.f1_h": "Zero-install controller",
+      "web.f1_p": "Works on borrowed laptops, locked-down work machines, Linux, and ChromeOS. Close the tab to disconnect.",
+      "web.f2_h": "Direct WebRTC P2P",
+      "web.f2_p": "On LAN, IPv6, and most home connections, traffic goes peer-to-peer with no relay bandwidth. If a direct path fails, it falls back to the encrypted relay.",
+      "web.f3_h": "Pop-out windows & PWA",
+      "web.f3_p": "Pop any remote app into its own window, keep it on top with Document Picture-in-Picture, or install it as an app in Chrome / Edge.",
+      "web.cta": "Open in browser →",
+      "web.req": "Best in Chrome / Edge 116+",
+      "web.note": "The controller needs no install; the computer you control needs OpenUU.",
+      "web.mock_aria": "Preview of the OpenUU Web workbench and a popped-out window",
+      "web.mock_host": "Home Mac",
+      "web.mock_full": "Full Desktop",
+      "web.mock_apps": "Windows",
 
       "how.h2": "Connect in three simple steps",
       "how.sub": "No account registration required. Install on both devices and pair directly.",
@@ -764,7 +848,7 @@
 
       "dl.h2": "Download OpenUU Free",
       "dl.sub_prefix": "Recommended installer for your device is highlighted below (latest ",
-      "dl.sub_suffix": " — 10 languages built into all 4 clients).",
+      "dl.sub_suffix": " — every native app includes 10 languages).",
       "dl.rec": "Recommended",
       "dl.mac_title": "macOS",
       "dl.mac_desc": "Both controller and host. Built for Apple Silicon Macs (M1 / M2 / M3 / M4, macOS 14+).",
@@ -773,32 +857,41 @@
       "dl.win_desc": "Both controller and host. Available as a standard installer or portable zip for Windows 10 / 11 (64-bit).",
       "dl.win_btn": "Download Installer (.exe)",
       "dl.win_zip": "Portable version (.zip) ›",
+      "dl.win_fallback": "Currently serving {ver}; the {latest} Windows build is coming soon",
       "dl.and_title": "Android Phone / Tablet",
-      "dl.and_desc": "Two-way powerhouse: control desktops or host in Basic Full-Screen or Enhanced Multi-Window mode with standalone app & dual-app windows (Android 8.0+).",
+      "dl.and_desc": "Control computers and other phones, or act as a host: Basic Full-Screen works right away, and Enhanced Multi-Window puts several phone apps on your desktop as separate windows (Android 8.0+).",
       "dl.and_btn": "Download Android (.apk)",
       "dl.ios_title": "iPhone / iPad",
-      "dl.ios_desc": "Control your Mac or Windows PC from iPhone or iPad. Provided as an unsigned .ipa for AltStore / SideStore / Sideloadly.",
+      "dl.ios_desc": "Control your Mac or Windows PC from iPhone or iPad. Not on the App Store yet; provided as an unsigned .ipa you can install with AltStore, SideStore, or Sideloadly.",
       "dl.ios_btn": "Download Package (.ipa)",
+      "dl.web_title": "Browser / Web",
+      "dl.web_desc": "Zero-install controller that connects to remote computers from Chrome, Edge, Safari 26+, or Firefox. In Chrome / Edge 116+ you can install it as a PWA and pop windows out.",
+      "dl.web_btn": "Open in browser →",
+      "dl.web_zip": "Self-host bundle (.zip) ›",
       "dl.sub_q": "Looking for older releases, SHA-256 checksums, or building from source?",
       "dl.sub_rel": "All GitHub Releases ›",
-      "dl.sub_src": "Browse Source Code ›",
 
+      "faq.h2": "FAQ",
       "faq.q1": "Why does macOS or Windows show a security prompt on first launch?",
-      "faq.a1_intro": 'OpenUU is an independent free open-source project (<a href="https://github.com/onekb/OpenUU" target="_blank" rel="noopener noreferrer" class="inline-link">full source code on GitHub</a>) without paid Apple/Microsoft commercial code-signing certificates yet. This first-run OS warning is completely normal.<br /><strong>Windows:</strong> Run <code>OpenUU-*-Setup.exe</code> (or extract and run <code>OpenUU.exe</code>). If Windows SmartScreen appears, click <strong>"More info" → "Run anyway"</strong>. (To control elevated admin windows, click "Restart as Admin" inside Settings.)<br /><strong>macOS (Option 1):</strong> Click "Done" on the prompt, then open <strong>System Settings → Privacy &amp; Security</strong> and click <strong>"Open Anyway"</strong> at the bottom.<br /><strong>macOS (Option 2, fastest):</strong> Drag OpenUU into Applications, open Terminal, and run:',
+      "faq.a1_intro": 'OpenUU is an independent free open-source project (all source code is public) without paid Apple/Microsoft code-signing certificates yet, so this first-run warning is expected.<br /><strong>Windows:</strong> Run <code>OpenUU-*-Setup.exe</code> (or extract and run <code>OpenUU.exe</code>). If Windows SmartScreen appears, click <strong>"More info" → "Run anyway"</strong>. (To control elevated admin windows, click "Restart as Admin" inside Settings.)<br /><strong>macOS (Option 1):</strong> Click "Done" on the prompt, then open <strong>System Settings → Privacy &amp; Security</strong> and click <strong>"Open Anyway"</strong> at the bottom.<br /><strong>macOS (Option 2, fastest):</strong> Drag OpenUU into Applications, open Terminal, and run:',
       "faq.copy_cmd": "Copy Command",
       "faq.copied": "Copied",
       "faq.q2": "How does Android Host work? Can I pull multiple phone apps as separate desktop windows?",
-      "faq.a2": "OpenUU Android Host offers <strong>two modes</strong> with no USB cable or external helper app needed:<br /><strong>Mode 1 · Basic Full-Screen (Zero Setup):</strong> Enable OpenUU Accessibility Service and tap Start Host to view and control your entire phone screen directly from your Mac or PC.<br /><strong>Mode 2 · Enhanced Multi-Window (Recommended):</strong> Switch to Enhanced Multi-Window on the Host tab and pair once via Android 11+ Wireless Debugging (persists until reboot; 1-tap on rooted devices). Once active, launch <strong>multiple Android apps simultaneously as independent desktop windows</strong> — including dual-app clones separated cleanly as their own icons.",
+      "faq.a2": "Android Host has <strong>two modes</strong>, and neither needs a USB cable or helper app:<ul class=\"faq-list\"><li><strong>Basic Full-Screen (no setup):</strong> Enable the OpenUU Accessibility Service and tap Start Host to view and control the whole phone screen from your Mac or PC.</li><li><strong>Enhanced Multi-Window (recommended):</strong> Switch to Enhanced Multi-Window on the Host tab and pair once via Android 11+ Wireless Debugging by entering a 6-digit code in the notification shade (lasts until reboot; one tap on rooted devices).</li><li><strong>Once active:</strong> No screen-recording prompt or accessibility grant is needed, and you can open several Android apps as separate desktop windows at once. Dual-app clones get their own icons.</li></ul>",
       "faq.q3": "Is OpenUU really 100% free? Will there be paywalls or speed limits?",
-      "faq.a3": 'Yes — completely free, no VIP tiers, and zero artificial caps on resolution or FPS. Whenever network conditions allow, devices connect peer-to-peer at full line speed, and the entire codebase is <a href="https://github.com/onekb/OpenUU" target="_blank" rel="noopener noreferrer" class="inline-link">open source on GitHub</a>.',
+      "faq.a3": "Yes. It is free, with no VIP tiers and no artificial caps on resolution or FPS. When the network allows, devices connect peer-to-peer at full line speed. All source code is public for anyone to review.",
       "faq.q4": "Is remote access secure? Could someone guess my 9-digit code?",
-      "faq.a4": "Yes. Connecting requires both the 9-digit device code and your access PIN verified via zero-knowledge proof; repeated wrong attempts trigger automatic lockout. All video, audio, clipboard, and input traffic is end-to-end encrypted via QUIC/TLS — relay servers never see your screen.",
+      "faq.a4": "Connecting requires both the 9-digit device code and your access PIN. The PIN is checked with a zero-knowledge proof, so it is never sent in plain text, and repeated wrong attempts trigger a temporary lockout. Native apps encrypt sessions with TLS 1.3 and Ed25519 channel-bound authentication; the web client's direct WebRTC connection is encrypted with DTLS. When traffic goes through a relay, the relay only forwards ciphertext and cannot see your screen.",
       "faq.q5": "Advanced: Can I self-host my own signaling & relay servers?",
-      "faq.a5_intro": 'OpenUU works out of the box over the internet with zero setup. If you want 100% private infrastructure for your team or homelab, check the <a href="https://github.com/onekb/OpenUU" target="_blank" rel="noopener noreferrer" class="inline-link">GitHub repository</a> or paste the prompt below into your AI coding assistant for automated deployment:',
+      "faq.a5_intro": "OpenUU works over the internet with no setup. If you want fully private infrastructure for your team or homelab, see the <code>deploy/</code> directory in the repository, or paste the prompt below into your AI coding assistant:",
       "faq.copy_prompt": "Copy AI Deploy Prompt",
+      "faq.q6": "How do I switch between the Stable and Beta update channels?",
+      "faq.a6": "In the Mac, Windows, Android, or iPhone / iPad app, go to <strong>Settings → Update Channel</strong> and pick <strong>Stable (Recommended)</strong> or <strong>Beta (Experimental)</strong>. Beta builds get new features earlier and show an orange <strong>BETA</strong> badge next to the version. If you switch back to Stable, you will be offered the next stable release as usual. Downloads on this page are always Stable.",
+      "faq.q7": "Which browsers does the web client support? Can it help me skip OS security prompts?",
+      "faq.a7": "The web client (<code>/web/</code>) is a zero-install controller for current Chrome, Edge, Safari 26+, and Firefox. Chrome / Edge 116+ also support always-on-top Picture-in-Picture and PWA install. If you only need to control another computer and would rather not deal with first-run macOS / Windows security prompts, use the web client. The computer you control still needs OpenUU installed. You can also download <code>Web-Client.zip</code> and host it on your own server.",
 
       "oss.title": "Enjoying OpenUU? Give us a Star on GitHub!",
-      "oss.desc": "OpenUU is 100% free, open source, and ad-free — supporting Mac, Windows, iPhone / iPad, and Android with 10 languages built in. Star the repo to follow updates or share feedback in Issues.",
+      "oss.desc": "OpenUU is free, open source, and ad-free, with apps for Mac, Windows, iPhone / iPad, Android, and the browser. Star the repo to follow updates or report problems in Issues.",
       "oss.star_btn": "Star on GitHub",
       "oss.issue_btn": "Feedback / Issues",
 
@@ -806,8 +899,11 @@
       "footer.gh": "GitHub Repository",
       "footer.releases": "All Releases",
       "footer.issues": "Feedback",
-      "footer.health": "Service Status",
-      "footer.health_ok": "Signaling Online ({ms}ms)",
+      "footer.health": "Checking service status",
+      "footer.health_ok": "Service online",
+      "footer.health_ok_title": "Signaling service online · {ms} ms response",
+      "footer.health_down": "Status unknown",
+      "footer.health_down_title": "Signaling service (/health) is unreachable right now",
 
       "self_host_prompt": `Please help me deploy a private OpenUU WAN Signaling (Coord) and Traversal Relay server.
 Repository: https://github.com/onekb/OpenUU (please review the deploy/ directory and README.md first).
@@ -820,7 +916,7 @@ Requirements:
     }
   };
 
-  const I18N_ASSET_VER = "20261205-1";
+  const I18N_ASSET_VER = "20261205-2";
   let currentLang = detectInitialLang();
   const pendingLoads = {};
 
@@ -891,6 +987,10 @@ Requirements:
       const k = el.getAttribute("data-i18n-label");
       if (k) el.setAttribute("data-label", t(k));
     });
+    document.querySelectorAll("[data-i18n-alt]").forEach((el) => {
+      const k = el.getAttribute("data-i18n-alt");
+      if (k) el.setAttribute("alt", t(k));
+    });
 
     const curFull = document.getElementById("lang-current-label");
     if (curFull) curFull.textContent = t("lang.label");
@@ -931,32 +1031,74 @@ Requirements:
     const menu = document.getElementById("lang-menu");
     if (!wrap || !toggle || !menu) return;
 
-    function closeMenu() {
+    const opts = Array.from(menu.querySelectorAll("[data-lang-opt]"));
+
+    function focusOpt(idx) {
+      if (!opts.length) return;
+      opts[(idx + opts.length) % opts.length].focus();
+    }
+
+    function openMenu(focusActive) {
+      menu.hidden = false;
+      toggle.setAttribute("aria-expanded", "true");
+      if (focusActive) {
+        const activeIdx = opts.findIndex((o) => o.classList.contains("active"));
+        focusOpt(activeIdx >= 0 ? activeIdx : 0);
+      }
+    }
+
+    function closeMenu(restoreFocus) {
       menu.hidden = true;
       toggle.setAttribute("aria-expanded", "false");
+      if (restoreFocus) toggle.focus();
     }
 
     toggle.addEventListener("click", (e) => {
       e.stopPropagation();
-      const willOpen = menu.hidden;
-      menu.hidden = !willOpen;
-      toggle.setAttribute("aria-expanded", willOpen ? "true" : "false");
+      if (menu.hidden) openMenu(e.detail === 0);
+      else closeMenu(false);
     });
 
-    menu.querySelectorAll("[data-lang-opt]").forEach((btn) => {
+    toggle.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        openMenu(true);
+      }
+    });
+
+    opts.forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
         const code = btn.getAttribute("data-lang-opt");
         if (code) setLang(code, true);
-        closeMenu();
+        closeMenu(true);
       });
     });
 
+    menu.addEventListener("keydown", (e) => {
+      const idx = opts.indexOf(document.activeElement);
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        focusOpt(idx + 1);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        focusOpt(idx - 1);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        focusOpt(0);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        focusOpt(opts.length - 1);
+      } else if (e.key === "Tab") {
+        closeMenu(false);
+      }
+    });
+
     document.addEventListener("click", (e) => {
-      if (!menu.hidden && !wrap.contains(e.target)) closeMenu();
+      if (!menu.hidden && !wrap.contains(e.target)) closeMenu(false);
     });
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && !menu.hidden) closeMenu();
+      if (e.key === "Escape" && !menu.hidden) closeMenu(true);
     });
   }
 
