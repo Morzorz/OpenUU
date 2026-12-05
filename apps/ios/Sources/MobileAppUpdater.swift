@@ -5,6 +5,9 @@ import UIKit
 
 enum MobileAppVersion {
     static let fallback = "0.8.0"
+    /// Non-empty prerelease identifier marks a Beta build and renders the BETA badge.
+    /// Set to `""` on stable releases.
+    static let prereleaseTag = "exp.1"
 
     static var current: String {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
@@ -12,6 +15,17 @@ enum MobileAppVersion {
             return v.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return fallback
+    }
+
+    static var isBeta: Bool {
+        !prereleaseTag.isEmpty || current.contains("-")
+    }
+
+    static var fullSemVer: String {
+        if current.contains("-") || prereleaseTag.isEmpty {
+            return current
+        }
+        return "\(current)-\(prereleaseTag)"
     }
 
     static var display: String {
@@ -337,7 +351,7 @@ final class MobileAppUpdater: ObservableObject {
                     continue
                 }
 
-                let curVer = MobileAppVersion.current
+                let curVer = MobileAppVersion.fullSemVer
                 let latestClean = rawTag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
                 let newer = MobileAppVersion.isNewer(current: curVer, latest: rawTag)
                 let isPre = (dto.prerelease == true) || rawTag.contains("-")
@@ -429,6 +443,25 @@ final class MobileAppUpdater: ObservableObject {
     }
 }
 
+struct MobileBetaVersionTag: View {
+    var compact: Bool = false
+
+    var body: some View {
+        Text("BETA")
+            .font(.system(size: compact ? 8.5 : 9.5, weight: .heavy, design: .monospaced))
+            .tracking(0.5)
+            .foregroundStyle(OpenUUTheme.warning)
+            .padding(.horizontal, compact ? 5 : 6)
+            .padding(.vertical, compact ? 1.5 : 2)
+            .background(OpenUUTheme.warning.opacity(0.16), in: Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(OpenUUTheme.warning.opacity(0.45), lineWidth: 0.75)
+            )
+            .fixedSize()
+    }
+}
+
 struct MobileUpdateSheet: View {
     @ObservedObject var updater: MobileAppUpdater
     @ObservedObject private var lang = AppLanguageManager.shared
@@ -456,9 +489,14 @@ struct MobileUpdateSheet: View {
                     }
 
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(hasUpdate ? L10n.f("upd.sheet.found", info?.tagName ?? "") : L10n.t("upd.sheet.latest"))
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundStyle(OpenUUTheme.textPrimary)
+                        HStack(spacing: 6) {
+                            Text(hasUpdate ? L10n.f("upd.sheet.found", info?.tagName ?? "") : L10n.t("upd.sheet.latest"))
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundStyle(OpenUUTheme.textPrimary)
+                            if MobileAppVersion.isBeta {
+                                MobileBetaVersionTag(compact: true)
+                            }
+                        }
 
                         let meta = [
                             L10n.f("upd.status.current", MobileAppVersion.display),

@@ -59,6 +59,9 @@ public partial class MainWindow : Window
         RebuildLocalizedCombos();
         SidebarVersionText.Text = AppVersion.Display;
         SettingsCurrentVerText.Text = L10n.F("upd.current_ver_full", AppVersion.Display);
+        var betaVis = AppVersion.IsBeta ? Visibility.Visible : Visibility.Collapsed;
+        SidebarBetaTag.Visibility = betaVis;
+        SettingsBetaTag.Visibility = betaVis;
 
         _state.Updater.OnShowUpdateDialogRequested = _ =>
         {

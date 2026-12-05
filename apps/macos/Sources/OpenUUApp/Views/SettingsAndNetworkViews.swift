@@ -167,9 +167,12 @@ struct SecurityAndQualityView: View {
                 // 5. Software Version & Auto-Update
                 GroupBox(L10n.t("settings.update_group")) {
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack {
+                        HStack(spacing: 6) {
                             Text(L10n.f("settings.current_version", AppVersion.display))
                                 .font(.system(size: 12.5, weight: .semibold))
+                            if AppVersion.isBeta {
+                                BetaVersionTag()
+                            }
                             Text("·  \(state.updater.statusSummary)")
                                 .font(.system(size: 12))
                                 .foregroundStyle(state.updater.hasAvailableUpdate ? .orange : .secondary)

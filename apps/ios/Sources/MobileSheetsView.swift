@@ -358,7 +358,16 @@ struct SettingsLogsSheet: View {
                 }
 
                 Section(L10n.t("settings.section_update")) {
-                    LabeledContent(L10n.t("settings.current_ver"), value: MobileAppVersion.display)
+                    LabeledContent(L10n.t("settings.current_ver")) {
+                        HStack(spacing: 6) {
+                            Text(MobileAppVersion.display)
+                                .font(.system(.subheadline, design: .monospaced))
+                                .foregroundStyle(OpenUUTheme.textSecondary)
+                            if MobileAppVersion.isBeta {
+                                MobileBetaVersionTag()
+                            }
+                        }
+                    }
                     LabeledContent(L10n.t("settings.update_status"), value: viewModel.updater.statusSummary)
                     Picker(L10n.t("settings.update_policy"), selection: $viewModel.updater.policy) {
                         ForEach(MobileUpdatePolicy.allCases) { p in

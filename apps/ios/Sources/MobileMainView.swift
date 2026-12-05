@@ -426,6 +426,9 @@ struct HostsHomeView: View {
                         Text(MobileAppVersion.display)
                             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(OpenUUTheme.textMuted)
+                        if MobileAppVersion.isBeta {
+                            MobileBetaVersionTag(compact: true)
+                        }
                     }
                     if viewModel.updater.hasAvailableUpdate, let rel = viewModel.updater.releaseInfo {
                         Button {

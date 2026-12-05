@@ -107,8 +107,21 @@ class AppUpdater(
         private const val KEY_LAST_CHECK = "last_check_sec"
         private const val KEY_SKIPPED_VER = "skipped_ver"
 
+        /** Non-empty prerelease identifier marks a Beta build and renders the BETA badge. Leave empty on stable builds. */
+        const val PRERELEASE_TAG = "exp.1"
+
         val currentVersion: String
             get() = BuildConfig.VERSION_NAME.ifBlank { "0.8.0" }
+
+        val isBeta: Boolean
+            get() = PRERELEASE_TAG.isNotEmpty() || currentVersion.contains('-')
+
+        val fullSemVer: String
+            get() = if (currentVersion.contains('-') || PRERELEASE_TAG.isEmpty()) {
+                currentVersion
+            } else {
+                "$currentVersion-$PRERELEASE_TAG"
+            }
 
         val displayVersion: String
             get() = if (currentVersion.startsWith("v")) currentVersion else "v$currentVersion"
@@ -405,7 +418,7 @@ class AppUpdater(
         val rawTag = obj.optString("tag_name", "").trim()
         if (rawTag.isEmpty()) return null
 
-        val curVer = currentVersion
+        val curVer = fullSemVer
         val latestClean = rawTag.trimStart('v', 'V')
         val newer = isNewer(curVer, rawTag)
         val isPre = obj.optBoolean("prerelease", false) || rawTag.contains('-')

@@ -5,6 +5,9 @@ import SwiftUI
 
 enum AppVersion {
     static let fallback = "0.8.0"
+    /// Non-empty prerelease identifier (e.g. `"exp.1"`, `"beta.1"`) marks a Beta build and shows the BETA tag.
+    /// Leave empty (`""`) on stable releases.
+    static let prereleaseTag = "exp.1"
 
     static var current: String {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
@@ -12,6 +15,17 @@ enum AppVersion {
             return v.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return fallback
+    }
+
+    static var isBeta: Bool {
+        !prereleaseTag.isEmpty || current.contains("-")
+    }
+
+    static var fullSemVer: String {
+        if current.contains("-") || prereleaseTag.isEmpty {
+            return current
+        }
+        return "\(current)-\(prereleaseTag)"
     }
 
     static var display: String {
@@ -361,7 +375,7 @@ final class AppUpdater: NSObject, ObservableObject {
                     continue
                 }
 
-                let curVer = AppVersion.current
+                let curVer = AppVersion.fullSemVer
                 let latestClean = rawTag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
                 let newer = AppVersion.isNewer(current: curVer, latest: rawTag)
                 let isPre = (dto.prerelease == true) || rawTag.contains("-")
@@ -740,6 +754,25 @@ extension AppUpdater: URLSessionDownloadDelegate {
 // Software Update & Release Notes Sheet (macOS)
 // ============================================================================
 
+struct BetaVersionTag: View {
+    var compact: Bool = false
+
+    var body: some View {
+        Text("BETA")
+            .font(.system(size: compact ? 8.5 : 9.5, weight: .heavy, design: .monospaced))
+            .tracking(0.5)
+            .foregroundStyle(.orange)
+            .padding(.horizontal, compact ? 5 : 6)
+            .padding(.vertical, compact ? 1.5 : 2)
+            .background(Color.orange.opacity(0.16), in: Capsule())
+            .overlay(
+                Capsule()
+                    .stroke(Color.orange.opacity(0.45), lineWidth: 0.75)
+            )
+            .fixedSize()
+    }
+}
+
 struct SoftwareUpdateSheet: View {
     @ObservedObject var updater: AppUpdater
     @ObservedObject private var lang = AppLanguageManager.shared
@@ -769,12 +802,17 @@ struct SoftwareUpdateSheet: View {
                                 .background(Color.orange.opacity(0.16))
                                 .clipShape(Capsule())
                         }
-                        Text(L10n.f("upd.sheet.current_badge", AppVersion.display))
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Color.secondary.opacity(0.14))
-                            .clipShape(Capsule())
+                        HStack(spacing: 4) {
+                            Text(L10n.f("upd.sheet.current_badge", AppVersion.display))
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color.secondary.opacity(0.14))
+                                .clipShape(Capsule())
+                            if AppVersion.isBeta {
+                                BetaVersionTag(compact: true)
+                            }
+                        }
                     }
 
                     if let info {

@@ -162,6 +162,9 @@ private struct WorkspaceBodyView: View {
                         Text(AppVersion.display)
                             .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(.secondary)
+                        if AppVersion.isBeta {
+                            BetaVersionTag(compact: true)
+                        }
                     }
                     if state.updater.hasAvailableUpdate, let rel = state.updater.releaseInfo {
                         Button {

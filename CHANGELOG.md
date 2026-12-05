@@ -29,6 +29,11 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 - **WASM QUIC Crypto & LAN P2P Reliability Fixes**:
   - Implemented pure-Rust RFC 9001 QUIC packet & header protection (`crates/openuu-web/src/quic_crypto.rs`) on top of `rustls-rustcrypto` so browser `iroh` WASM endpoints bind and complete TLS 1.3 + Ed25519 handshakes cleanly.
   - Prevented premature soft-fallback teardown of Host WebRTC bridges in `transport.js`, added clear P2P diagnostics on the link pill, parallelized Host STUN DNS lookups, and added direct OS interface enumeration (`if-addrs`) to `local_private_ipv4s()` / `local_global_ipv6s()` so Clash/Surge TUN proxies never hide real LAN IPs.
+- **Web Client Pop-Out, PiP Resize, Sidebar Navigation & Native `BETA` Badge Polish**:
+  - Fixed pop-out independent windows (`popup.html`) freezing video frames while forwarding clicks: switched same-origin pop-out rendering to zero-copy synchronous `VideoFrame` drawing (`popup.win.__openuuDrawFrame`), removed `desynchronized: true` (preventing macOS Chrome IOSurface stalls), added a 250ms ack-watchdog on the `ImageBitmap` fallback, instant 0ms snapshot painting on open, `object-fit: contain` exact click coordinate mapping, and guarded Full Desktop against spurious `resize_window` overrides.
+  - Added live throttled + debounced `ResizeObserver` / `resize` syncing to Always-on-Top Document PiP windows so resizing a PiP app window resizes the remote Host window, along with keyboard/focus forwarding and `object-fit: contain` click accuracy.
+  - Fixed left sidebar app clicks opening a tab without switching to it: added `bundle_id ↔ window_id` tracking and `pendingSelect` resolution across `start_session_resp`, `window_topology`, and first video frame arrivals so both newly opened and already-open apps immediately become active and highlighted.
+  - Added a dedicated orange **`BETA`** capsule badge alongside the version number across macOS, Windows, Android, iOS, and Web (sidebar/header, Settings version row, and Update dialog) and switched updater SemVer checks to compare full prerelease versions (`0.8.0-exp.1`).
 - **Verification**:
   - Added `chunk_and_reassemble_small_and_large_frames`, `loopback_str0m_webrtc_datachannel_control_and_chunked_video`, and `peer_session_transparent_webrtc_upgrade_and_fallback` tests (all 29 Rust workspace tests passing), verified real `openuu_web_bg.wasm` execution and live browser rendering.
 
@@ -55,6 +60,11 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 - **WASM QUIC 加密与局域网 P2P 可靠性修复**：
   - 在 `crates/openuu-web/src/quic_crypto.rs` 补齐纯 Rust RFC 9001 QUIC 数据包与头保护实现，解决浏览器 `iroh` WASM 端点 `Error constructing TLS configuration` 绑定失败问题；
   - 修复网页端 2.2s 软回退误杀主机 WebRTC 桥接的竞态、补充顶部胶囊 P2P 诊断提示（明确区分「被控端版本低于 v0.8.0」与「ICE 超时」），并为主机端内网地址发现增加 `if-addrs` 物理网卡枚举与 3 路并发 STUN DNS 解析（兼容 Clash/Surge TUN 代理环境）。
+- **网页端独立弹窗、置顶小窗缩放、侧边栏自动切 Tab 与全平台 `BETA` 版本标签**：
+  - 修复拆出独立窗口（`popup.html`）点击能传过去但画面不刷新的问题：同源弹窗改为同步零拷贝直绘 `VideoFrame`（`popup.win.__openuuDrawFrame`），移除易导致 macOS Chrome IOSurface 卡帧的 `desynchronized: true`，为 `ImageBitmap` 回退链路增加 250ms 确认超时看门狗，开窗 0ms 立即同步当前画面，并修复 `object-fit: contain` 黑边点击偏移及整屏桌面误发 `resize_window` 覆盖坐标的问题；
+  - 为置顶小窗（Document PiP）补齐 `ResizeObserver` + `resize` 实时节流与防抖缩放同步（拖动小窗大小时同步调整被控端对应应用窗口，整屏桌面自动跳过），并支持 PiP 窗口内键盘/焦点转发与精准坐标换算；
+  - 修复点击左侧应用列表只打开 Tab 但不自动切过去的问题：建立 `bundle_id ↔ window_id` 映射与 `pendingSelect` 机制，无论是新开应用还是点击已打开应用，都会立即自动切换至对应 Tab 并在左侧高亮；
+  - 在 macOS、Windows、Android、iOS 和 Web 客户端所有版本号展示处（侧边栏/顶栏、设置页当前版本行及更新弹窗）新增醒目的橙色胶囊 **`BETA`** 标签，并将检查更新升级为带 prerelease 后缀的完整 SemVer（`0.8.0-exp.1`）比对。
 - **自动化测试与验证**：
   - 新增 `chunk_and_reassemble_small_and_large_frames`、`loopback_str0m_webrtc_datachannel_control_and_chunked_video` 与 `peer_session_transparent_webrtc_upgrade_and_fallback` 集成测试（Rust 工作区全部 29 项测试通过），实测 WASM 加解密/Protobuf 编解码与浏览器渲染通过。
 

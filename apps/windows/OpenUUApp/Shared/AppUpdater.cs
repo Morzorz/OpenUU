@@ -13,6 +13,9 @@ namespace OpenUU.Shared;
 public static class AppVersion
 {
     public const string Fallback = "0.8.0";
+    /// Non-empty prerelease suffix (e.g. "exp.1") marks a Beta build and shows the BETA tag.
+    /// Leave empty ("") on stable releases.
+    public const string PrereleaseTag = "exp.1";
 
     public static string Current
     {
@@ -24,6 +27,11 @@ public static class AppVersion
             return Fallback;
         }
     }
+
+    public static bool IsBeta => !string.IsNullOrEmpty(PrereleaseTag) || Current.Contains('-');
+
+    public static string FullSemVer =>
+        (Current.Contains('-') || string.IsNullOrEmpty(PrereleaseTag)) ? Current : $"{Current}-{PrereleaseTag}";
 
     public static string Display => $"v{Current}";
 
@@ -459,7 +467,7 @@ public sealed class AppUpdater : ObservableBase
                         continue;
 
                     string rawTag = dto.TagName.Trim();
-                    string curVer = AppVersion.Current;
+                    string curVer = AppVersion.FullSemVer;
                     string latestClean = rawTag.TrimStart('v', 'V');
                     bool newer = AppVersion.IsNewer(curVer, rawTag);
                     bool isPre = dto.Prerelease || rawTag.Contains('-');

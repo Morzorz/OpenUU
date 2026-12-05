@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>OpenUU Window</title>
   <link id="dyn-favicon" rel="icon" type="image/png" href="/favicon.png" />
-  <link rel="stylesheet" href="./styles.css?v=0.8.0-exp3" />
+  <link rel="stylesheet" href="./styles.css?v=0.8.0-exp4" />
 </head>
 <body class="popup-mode">
   <header class="popup-bar">
@@ -35,15 +35,19 @@
   <textarea id="popup-ime" class="ime-proxy" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
 
   <script type="module">
-    import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp3";
+    import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp4";
 
+    const FULL_DESKTOP_WINDOW_ID = 0x7fffff00;
     const params = new URLSearchParams(window.location.search);
     const windowId = Number(params.get("win") || "0");
+    const isFullDesktop = windowId === FULL_DESKTOP_WINDOW_ID;
     const remoteOs = params.get("os") || "macos";
     const origin = window.location.origin;
 
     const canvas = document.getElementById("popup-canvas");
-    const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
+    // Avoid `desynchronized: true` on macOS/Chromium pop-out windows where low-latency
+    // single-buffered IOSurface presentation can stall on transferred/direct video frames.
+    const ctx = canvas.getContext("2d", { alpha: false });
     const stage = document.getElementById("popup-stage");
     const sublayer = document.getElementById("popup-sublayer");
     const dropOverlay = document.getElementById("popup-drop");
@@ -61,8 +65,63 @@
     let isComposing = false;
     let subCanvases = new Map();
     let resizeTimer = null;
+    let lastResizeSentAt = 0;
+    let lastObservedWidth = 0;
+    let lastObservedHeight = 0;
     let rawIconB64 = "";
     let badgeText = "";
+
+    function getContainedRect(targetCanvas) {
+      const rect = targetCanvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        return { left: rect.left, top: rect.top, width: 0, height: 0, offsetX: 0, offsetY: 0 };
+      }
+      const cw = targetCanvas.width;
+      const ch = targetCanvas.height;
+      if (!cw || !ch) {
+        return { left: rect.left, top: rect.top, width: rect.width, height: rect.height, offsetX: 0, offsetY: 0 };
+      }
+      const scale = Math.min(rect.width / cw, rect.height / ch);
+      const drawW = cw * scale;
+      const drawH = ch * scale;
+      const offsetX = (rect.width - drawW) / 2;
+      const offsetY = (rect.height - drawH) / 2;
+      return {
+        left: rect.left + offsetX,
+        top: rect.top + offsetY,
+        width: drawW,
+        height: drawH,
+        offsetX,
+        offsetY,
+      };
+    }
+
+    // Zero-copy same-origin direct frame drawing called synchronously by the master tab's WebCodecs decoder.
+    // Bypasses cross-window createImageBitmap + postMessage transfer stalls and ack deadlocks.
+    window.__openuuDrawFrame = (targetWindowId, frameSource) => {
+      if (!frameSource) return false;
+      const fw = frameSource.displayWidth || frameSource.codedWidth || frameSource.width || 0;
+      const fh = frameSource.displayHeight || frameSource.codedHeight || frameSource.height || 0;
+      if (fw <= 0 || fh <= 0) return false;
+      if (targetWindowId === windowId) {
+        if (canvas.width !== fw || canvas.height !== fh) {
+          canvas.width = fw;
+          canvas.height = fh;
+        }
+        ctx.drawImage(frameSource, 0, 0);
+        return true;
+      }
+      const sub = subCanvases.get(targetWindowId);
+      if (sub) {
+        if (sub.canvas.width !== fw || sub.canvas.height !== fh) {
+          sub.canvas.width = fw;
+          sub.canvas.height = fh;
+        }
+        sub.ctx.drawImage(frameSource, 0, 0);
+        return true;
+      }
+      return false;
+    };
 
     function postToMaster(msg, transfer = []) {
       if (window.opener && !window.opener.closed) {
@@ -104,10 +163,10 @@
     }
 
     function canvasCoords(ev, targetCanvas = canvas, w = logicalWidth, h = logicalHeight) {
-      const rect = targetCanvas.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
-      const rx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
-      const ry = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+      const box = getContainedRect(targetCanvas);
+      if (box.width <= 0 || box.height <= 0) return { x: 0, y: 0 };
+      const rx = Math.max(0, Math.min(1, (ev.clientX - box.left) / box.width));
+      const ry = Math.max(0, Math.min(1, (ev.clientY - box.top) / box.height));
       return { x: rx * w, y: ry * h };
     }
 
@@ -288,23 +347,47 @@
       window.close();
     });
 
-    // Debounced resize sync -> Host ResizeWindowRequest
+    // Live + debounced resize sync -> Host ResizeWindowRequest (app windows only; never resize Full Desktop)
+    function sendResizeToHost(width, height) {
+      if (isFullDesktop || width < 120 || height < 80) return;
+      logicalWidth = width;
+      logicalHeight = height;
+      lastResizeSentAt = performance.now();
+      postToMaster({
+        type: "popup_control",
+        cmd: {
+          type: "resize_window",
+          window_id: windowId,
+          width,
+          height,
+        },
+      });
+    }
+
     const ro = new ResizeObserver((entries) => {
       const rect = entries[0]?.contentRect;
       if (!rect || rect.width < 120 || rect.height < 80) return;
+      const w = Math.round(rect.width);
+      const h = Math.round(rect.height);
+      if (lastObservedWidth === 0 && lastObservedHeight === 0) {
+        // Skip the initial mount measurement so popping out doesn't unexpectedly resize a larger remote window
+        lastObservedWidth = w;
+        lastObservedHeight = h;
+        return;
+      }
+      if (Math.abs(w - lastObservedWidth) < 3 && Math.abs(h - lastObservedHeight) < 3) return;
+      lastObservedWidth = w;
+      lastObservedHeight = h;
+      if (isFullDesktop) return;
+
+      const now = performance.now();
+      if (now - lastResizeSentAt >= 120) {
+        sendResizeToHost(w, h);
+      }
       if (resizeTimer) clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
-        logicalWidth = Math.round(rect.width);
-        logicalHeight = Math.round(rect.height);
-        postToMaster({
-          type: "popup_control",
-          cmd: {
-            type: "resize_window",
-            window_id: windowId,
-            width: logicalWidth,
-            height: logicalHeight,
-          },
-        });
+        resizeTimer = null;
+        sendResizeToHost(w, h);
       }, 180);
     });
     ro.observe(stage);
@@ -391,9 +474,9 @@
         canvas.style.cursor = msg.cssCursor || "default";
       } else if (msg.type === "subwindows") {
         const activeIds = new Set();
-        const rect = canvas.getBoundingClientRect();
-        const scaleX = logicalWidth > 0 ? rect.width / logicalWidth : 1;
-        const scaleY = logicalHeight > 0 ? rect.height / logicalHeight : 1;
+        const box = getContainedRect(canvas);
+        const scaleX = logicalWidth > 0 ? box.width / logicalWidth : 1;
+        const scaleY = logicalHeight > 0 ? box.height / logicalHeight : 1;
 
         for (const sw of msg.windows || []) {
           activeIds.add(sw.window_id);
@@ -416,8 +499,8 @@
           const swW = Math.round(entry.w * scaleX);
           const swH = Math.round(entry.h * scaleY);
           // Clamp floating menus inside the browser popup viewport bounds
-          const left = Math.max(0, Math.min(stage.clientWidth - swW, Math.round(sw.rel_x * scaleX)));
-          const top = Math.max(0, Math.min(stage.clientHeight - swH, Math.round(sw.rel_y * scaleY)));
+          const left = Math.max(0, Math.min(stage.clientWidth - swW, Math.round(box.offsetX + sw.rel_x * scaleX)));
+          const top = Math.max(0, Math.min(stage.clientHeight - swH, Math.round(box.offsetY + sw.rel_y * scaleY)));
           entry.canvas.style.left = `${left}px`;
           entry.canvas.style.top = `${top}px`;
           entry.canvas.style.width = `${swW}px`;
@@ -436,6 +519,7 @@
     });
 
     postToMaster({ type: "popup_ready" });
+    window.addEventListener("load", () => postToMaster({ type: "popup_ready" }), { once: true });
   </script>
 </body>
 </html>

@@ -375,6 +375,9 @@ private fun HostsHomeScreen(
                                 fontSize = 10.5.sp,
                                 color = TextMuted
                             )
+                            if (AppUpdater.isBeta) {
+                                BetaVersionTag(compact = true)
+                            }
                         }
                         if (releaseInfo?.hasUpdate == true) {
                             Text(
@@ -1675,8 +1678,16 @@ private fun SettingsAndLogsSheet(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(tr("settings.section_update"), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(tr("settings.section_update"), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                if (AppUpdater.isBeta) {
+                                    BetaVersionTag(compact = true)
+                                }
+                            }
                             Text(
                                 text = "${AppUpdater.displayVersion} · $updSummary",
                                 fontSize = 12.5.sp,
@@ -2003,11 +2014,19 @@ private fun SoftwareUpdateDialog(
         containerColor = SurfaceCard,
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = if (hasUpdate) tr("upd.dlg.found", info?.tagName.orEmpty()) else tr("upd.dlg.latest"),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = TextPrimary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = if (hasUpdate) tr("upd.dlg.found", info?.tagName.orEmpty()) else tr("upd.dlg.latest"),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
+                    )
+                    if (AppUpdater.isBeta) {
+                        BetaVersionTag(compact = true)
+                    }
+                }
                 val meta = listOfNotNull(
                     tr("upd.status.current", AppUpdater.displayVersion),
                     if (info?.isPrerelease == true) "[${tr("upd.sheet.beta_badge")}]" else null,
@@ -2554,4 +2573,26 @@ private fun parseMdListLine(rawLine: String): MdBlock.ListItem? {
         return MdBlock.ListItem(level, "$digits.", trimmed.drop(digits.length + 2))
     }
     return null
+}
+
+@Composable
+private fun BetaVersionTag(compact: Boolean = false) {
+    Surface(
+        color = Color(0x28FF9F0A),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(0.75.dp, Color(0x78FF9F0A))
+    ) {
+        Text(
+            text = "BETA",
+            fontFamily = FontFamily.Monospace,
+            fontSize = if (compact) 8.5.sp else 9.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 0.5.sp,
+            color = Color(0xFFFF9F0A),
+            modifier = Modifier.padding(
+                horizontal = if (compact) 5.dp else 6.dp,
+                vertical = if (compact) 1.dp else 2.dp
+            )
+        )
+    }
 }
