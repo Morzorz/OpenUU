@@ -26,10 +26,12 @@ if ! [[ "$NEW_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 fi
 
 IFS='.' read -r V_MAJOR V_MINOR V_PATCH <<< "$NEW_VER"
-DEFAULT_BUILD=$(( V_MAJOR * 10000 + V_MINOR * 100 + V_PATCH ))
-if [ "$V_MAJOR" -eq 0 ] && [ "$V_PATCH" -eq 0 ]; then
-  DEFAULT_BUILD="$V_MINOR"
+if [ "$V_PATCH" -gt 0 ] && [ $(( V_PATCH % 2 )) -eq 0 ]; then
+  NEXT_ODD=$(( V_PATCH + 1 ))
+  echo "ERROR: Patch version '$NEW_VER' must be 0 (initial MINOR/MAJOR release) or an odd number (e.g. ${V_MAJOR}.${V_MINOR}.${NEXT_ODD}). Non-zero even patch versions are disallowed by OpenUU release policy (see AGENTS.md)." >&2
+  exit 1
 fi
+DEFAULT_BUILD=$(( V_MAJOR * 10000 + V_MINOR * 100 + V_PATCH ))
 BUILD_NUM="${2:-$DEFAULT_BUILD}"
 
 echo "==> Syncing OpenUU version -> v${NEW_VER} (build ${BUILD_NUM})"

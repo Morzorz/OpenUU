@@ -1,5 +1,14 @@
 # Repository Guidelines for OpenUU
 
+## Semantic Versioning & Release Policy (Required)
+
+1. **Follow Semantic Versioning (`MAJOR.MINOR.PATCH`) with odd-only patch revisions**:
+   - **New features (`MINOR`)**: Increment `MINOR` normally, starting at `PATCH = 0` (e.g., `v0.7.x` → `v0.8.0`).
+   - **Bug fixes / maintenance (`PATCH`)**: Only use **odd** patch numbers (`1, 3, 5, 7, 9, ...`) — never publish a positive even patch version (`.2`, `.4`, `.6`, `.18`, `.20`, etc.) because patch revisions are iterative development builds rather than frozen even-numbered stable builds.
+     - Examples: `v0.7.17` → `v0.7.19` → `v0.7.21`; after a feature release `v0.8.0` → `v0.8.1` → `v0.8.3` → `v0.8.5`.
+   - **Breaking / milestone changes (`MAJOR`)**: Increment `MAJOR` normally starting at `X.0.0`, followed by odd patch revisions (`X.0.1` → `X.0.3` → ...).
+   - Always sync versions via `./scripts/bump-version.sh <X.Y.Z>` (which enforces the `PATCH == 0 || PATCH % 2 == 1` rule and generates strictly monotonic build numbers `MAJOR*10000 + MINOR*100 + PATCH`).
+
 ## Bilingual Documentation & Release Notes (Required)
 
 1. **README files must always be maintained in both English and Simplified Chinese**:
