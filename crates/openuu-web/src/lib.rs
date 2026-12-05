@@ -31,6 +31,8 @@ pub mod pb {
     include!(concat!(env!("OUT_DIR"), "/openuu.v1.rs"));
 }
 
+mod quic_crypto;
+
 const ALPN_OPENUU: &[u8] = b"openuu/1";
 const PROTOCOL_VERSION: u32 = 1;
 const TICKET_PREFIX: &str = "openuu://";
@@ -866,13 +868,13 @@ impl OpenUUIrohSession {
         emit_status(&on_status, "connecting_relay", "正在通过加密中继敲门连接远端主机...");
 
         let endpoint = builder
-            .crypto_provider(Arc::new(rustls_rustcrypto::provider()))
+            .crypto_provider(Arc::new(quic_crypto::provider()))
             .secret_key(secret.clone())
             .alpns(vec![ALPN_OPENUU.to_vec()])
             .transport_config(quic_cfg)
             .bind()
             .await
-            .map_err(|e| js_err(format!("iroh WASM endpoint bind failed: {e}")))?;
+            .map_err(|e| js_err(format!("iroh WASM endpoint bind failed: {e:#}")))?;
 
         let addrs: Vec<TransportAddr> = parsed_relays
             .into_iter()
@@ -883,7 +885,7 @@ impl OpenUUIrohSession {
         let conn = endpoint
             .connect(target_addr, ALPN_OPENUU)
             .await
-            .map_err(|e| js_err(format!("iroh connect to host failed: {e}")))?;
+            .map_err(|e| js_err(format!("iroh connect to host failed: {e:#}")))?;
 
         emit_status(&on_status, "authenticating", "隧道已就绪，正在校验访问密码与 Ed25519 身份...");
 
@@ -1160,5 +1162,128 @@ impl OpenUUIrohSession {
                 ep.close().await;
             });
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod interop_tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// Verifies that an `iroh` client configured with our pure-Rust `quic_crypto::provider()`
+    /// completes a full TLS 1.3 + Raw Public Key QUIC handshake with a production `ring`-backed
+    /// `iroh` server, derives identical channel-bound `export_keying_material`, and exchanges
+    /// framed `ControlEnvelope` and unidirectional video streams.
+    #[tokio::test]
+    async fn iroh_pure_rust_quic_client_interop_with_ring_server() {
+        #[allow(deprecated)]
+        let ring_provider = rustls::crypto::ring::default_provider();
+        let server = Endpoint::builder(presets::Empty)
+            .clear_address_lookup()
+            .relay_mode(RelayMode::Disabled)
+            .crypto_provider(Arc::new(ring_provider))
+            .alpns(vec![ALPN_OPENUU.to_vec()])
+            .bind()
+            .await
+            .expect("bind ring server endpoint");
+
+        let client = Endpoint::builder(presets::Empty)
+            .clear_address_lookup()
+            .relay_mode(RelayMode::Disabled)
+            .crypto_provider(Arc::new(quic_crypto::provider()))
+            .alpns(vec![ALPN_OPENUU.to_vec()])
+            .bind()
+            .await
+            .expect("bind pure-rust client endpoint");
+
+        let server_addr = server.addr();
+        let server_task = tokio::spawn(async move {
+            let incoming = server.accept().await.expect("incoming conn");
+            let conn = incoming.await.expect("accept QUIC handshake");
+            let mut server_ekm = [0u8; 32];
+            conn.export_keying_material(&mut server_ekm, b"openuu-auth-v1", b"")
+                .expect("server ekm");
+
+            let (mut send, mut recv) = conn.accept_bi().await.expect("accept bi");
+            let env = read_framed_control(&mut recv).await.expect("read Hello");
+            assert!(matches!(
+                env.payload,
+                Some(pb::control_envelope::Payload::Hello(_))
+            ));
+
+            let ack = pb::ControlEnvelope {
+                seq: 1,
+                payload: Some(pb::control_envelope::Payload::HelloAck(pb::HelloAck {
+                    accepted: true,
+                    reason: String::new(),
+                    device_id: "host-1".into(),
+                    device_name: "Test Mac".into(),
+                    os: "macos".into(),
+                    public_key: String::new(),
+                })),
+            };
+            let ack_bytes = encode_framed_control(&ack).unwrap();
+            send.write_all(&ack_bytes).await.expect("write HelloAck");
+
+            let mut uni = conn.open_uni().await.expect("open uni");
+            uni.write_all(&[STREAM_VIDEO, 1, 2, 3, 4])
+                .await
+                .expect("write uni");
+            uni.finish().expect("finish uni");
+            let _ = send.finish();
+            // Keep connection alive until client finishes reading
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            server.close().await;
+            server_ekm
+        });
+
+        let conn = tokio::time::timeout(
+            Duration::from_secs(10),
+            client.connect(server_addr, ALPN_OPENUU),
+        )
+        .await
+        .expect("connect timed out")
+        .expect("pure-rust client connect to ring server");
+
+        let mut client_ekm = [0u8; 32];
+        conn.export_keying_material(&mut client_ekm, b"openuu-auth-v1", b"")
+            .expect("client ekm");
+
+        let (mut ctrl_send, mut ctrl_recv) = conn.open_bi().await.expect("open bi");
+        let hello = pb::ControlEnvelope {
+            seq: 1,
+            payload: Some(pb::control_envelope::Payload::Hello(pb::Hello {
+                protocol_version: PROTOCOL_VERSION,
+                device_id: "web-test".into(),
+                device_name: "OpenUU Web".into(),
+                os: "web".into(),
+                pairing_pin: "123456".into(),
+                public_key: String::new(),
+            })),
+        };
+        ctrl_send
+            .write_all(&encode_framed_control(&hello).unwrap())
+            .await
+            .expect("send Hello");
+
+        let ack = read_framed_control(&mut ctrl_recv)
+            .await
+            .expect("read HelloAck");
+        assert!(matches!(
+            ack.payload,
+            Some(pb::control_envelope::Payload::HelloAck(pb::HelloAck {
+                accepted: true,
+                ..
+            }))
+        ));
+
+        let mut uni_recv = conn.accept_uni().await.expect("accept uni");
+        let mut buf = [0u8; 5];
+        uni_recv.read_exact(&mut buf).await.expect("read uni bytes");
+        assert_eq!(buf, [STREAM_VIDEO, 1, 2, 3, 4]);
+
+        let server_ekm = server_task.await.expect("server task");
+        assert_eq!(client_ekm, server_ekm);
+        client.close().await;
     }
 }

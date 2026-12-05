@@ -1,7 +1,7 @@
 // OpenUU Experimental Web Client Service Worker
 // Caches static UI assets & the lazy-loaded WASM core for instant reopen + desktop PWA installability.
 
-const CACHE_NAME = "openuu-web-v0.8.0-exp1";
+const CACHE_NAME = "openuu-web-v0.8.0-exp2";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
@@ -48,7 +48,25 @@ self.addEventListener("fetch", (event) => {
   // Never intercept coord API requests
   if (url.pathname.startsWith("/v1/") || url.pathname === "/health") return;
 
-  // Cache-first for immutable WASM binary once loaded; stale-while-revalidate for JS/CSS/HTML
+  // Network-first for HTML navigations so updated ?v= asset manifests apply on first reload
+  if (req.mode === "navigate" || url.pathname === "/web/" || url.pathname.endsWith(".html")) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        try {
+          const fresh = await fetch(req);
+          if (fresh && fresh.ok) {
+            cache.put(req, fresh.clone());
+          }
+          return fresh;
+        } catch {
+          return (await cache.match(req)) || Response.error();
+        }
+      })
+    );
+    return;
+  }
+
+  // Cache-first for versioned WASM binary; stale-while-revalidate for other versioned JS/CSS assets
   if (url.pathname.endsWith(".wasm")) {
     event.respondWith(
       caches.open(CACHE_NAME).then(async (cache) => {
