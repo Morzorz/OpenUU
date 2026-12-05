@@ -1264,7 +1264,6 @@ public sealed class AppState : ObservableBase, IDisposable
         }).ToList();
 
         if (queries.Count == 0) return;
-        ProbeBridge.SetWanConfig(CurrentWanConfigModel());
         ProbeBridge.ProbeDevicesOnline(queries);
     }
 

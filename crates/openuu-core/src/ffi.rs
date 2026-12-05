@@ -5,7 +5,7 @@ use std::os::raw::{c_char, c_void};
 use std::path::PathBuf;
 use std::slice;
 use std::str::FromStr;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -15,7 +15,7 @@ use bytes::Bytes;
 use iroh::{EndpointAddr, PublicKey, TransportAddr, Watcher};
 use serde::{Deserialize, Serialize};
 use tokio::runtime::Runtime;
-use tokio::sync::Notify;
+use tokio::sync::watch;
 
 use crate::discovery::DiscoveryService;
 use crate::identity::{
@@ -28,10 +28,10 @@ use crate::transport::{
     connect_via_iroh_with_progress, resolve_host_socket_addr, IncomingChannels, PeerSession,
 };
 use crate::wan::{
-    bind_iroh_endpoint, bind_iroh_endpoint_with_port, compute_pin_proof_hex,
-    coord_register_heartbeat, coord_resolve_batch, coord_resolve_code, coord_resolve_endpoint,
-    is_lan_or_private_ip, local_private_ipv4s, parse_custom_relay_urls, probe_public_ipv4_ephemeral,
-    shares_ipv4_lan_subnet, BatchProbeQueryItem, OpenUUTicket, PinRateLimiter,
+    bind_iroh_endpoint_with_port, compute_pin_proof_hex, coord_register_heartbeat,
+    coord_resolve_batch, coord_resolve_code, coord_resolve_endpoint, is_lan_or_private_ip,
+    local_private_ipv4s, parse_custom_relay_urls, probe_public_ipv4_ephemeral,
+    shares_ipv4_lan_subnet, BatchProbeQueryItem, OpenUUTicket, PinRateLimiter, StunProbeOutcome,
     DEFAULT_IROH_HOST_PORT, RATE_LIMIT_ERR, TICKET_PREFIX, UNIFIED_AUTH_OR_CODE_ERR,
 };
 
@@ -79,6 +79,112 @@ static SHARED_IDENTITIES: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<DeviceIdenti
     OnceLock::new();
 static SHARED_DISCOVERIES: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<Option<DiscoveryService>>>>>> =
     OnceLock::new();
+static SHARED_IROH_STATES: OnceLock<Mutex<HashMap<PathBuf, Arc<SharedIrohState>>>> =
+    OnceLock::new();
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RelayBindKey {
+    relay_url: String,
+    relay_auth_token: String,
+    enable_public_fallback: bool,
+    allow_insecure_tls: bool,
+}
+
+impl RelayBindKey {
+    fn from_wan(cfg: &WanConfig) -> Self {
+        Self {
+            relay_url: cfg.relay_url.trim().to_string(),
+            relay_auth_token: cfg.relay_auth_token.trim().to_string(),
+            enable_public_fallback: cfg.enable_public_fallback,
+            allow_insecure_tls: cfg.allow_insecure_tls,
+        }
+    }
+}
+
+struct SharedIrohEntry {
+    endpoint: iroh::Endpoint,
+    stun: StunProbeOutcome,
+    relay_key: RelayBindKey,
+    preferred_port: u16,
+}
+
+/// Process-wide shared `iroh::Endpoint` coordinator keyed by `identity.config_path`.
+///
+/// `iroh-relay` only keeps ONE active connection per `EndpointId`: whenever a second `iroh::Endpoint`
+/// connects using the same `identity.iroh_secret`, the relay deactivates the older connection
+/// (`SameEndpointIdConnected`) and routes all incoming relay traffic exclusively to the newest one.
+/// Sharing a single bidirectional `iroh::Endpoint` across Host accept, multi-host client sessions,
+/// and prewarm guarantees the Host can never be evicted from the relay by its own process.
+struct SharedIrohState {
+    entry: Mutex<Option<SharedIrohEntry>>,
+    init_lock: tokio::sync::Mutex<()>,
+    host_leases: AtomicUsize,
+    client_leases: AtomicUsize,
+    runtime_refs: AtomicUsize,
+    last_network_change_ms: AtomicU64,
+}
+
+impl SharedIrohState {
+    fn new() -> Self {
+        Self {
+            entry: Mutex::new(None),
+            init_lock: tokio::sync::Mutex::new(()),
+            host_leases: AtomicUsize::new(0),
+            client_leases: AtomicUsize::new(0),
+            runtime_refs: AtomicUsize::new(0),
+            last_network_change_ms: AtomicU64::new(0),
+        }
+    }
+
+    fn is_in_use(&self) -> bool {
+        self.host_leases.load(Ordering::SeqCst) > 0 || self.client_leases.load(Ordering::SeqCst) > 0
+    }
+
+    fn has_live_endpoint(&self) -> bool {
+        self.entry
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|e| !e.endpoint.is_closed()))
+            .unwrap_or(false)
+    }
+
+    fn current_live_endpoint(&self) -> Option<iroh::Endpoint> {
+        self.entry
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().filter(|e| !e.endpoint.is_closed()).map(|e| e.endpoint.clone()))
+    }
+}
+
+struct SharedIrohHostLease(Arc<SharedIrohState>);
+
+impl SharedIrohHostLease {
+    fn new(shared: Arc<SharedIrohState>) -> Self {
+        shared.host_leases.fetch_add(1, Ordering::SeqCst);
+        Self(shared)
+    }
+}
+
+impl Drop for SharedIrohHostLease {
+    fn drop(&mut self) {
+        self.0.host_leases.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+struct SharedIrohClientLease(Arc<SharedIrohState>);
+
+impl SharedIrohClientLease {
+    fn new(shared: Arc<SharedIrohState>) -> Self {
+        shared.client_leases.fetch_add(1, Ordering::SeqCst);
+        Self(shared)
+    }
+}
+
+impl Drop for SharedIrohClientLease {
+    fn drop(&mut self) {
+        self.0.client_leases.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 fn shared_tokio_runtime() -> Option<&'static Runtime> {
     if let Some(rt) = SHARED_TOKIO_RT.get() {
@@ -95,6 +201,7 @@ fn shared_identity_and_discovery(
 ) -> Option<(
     Arc<Mutex<DeviceIdentity>>,
     Arc<Mutex<Option<DiscoveryService>>>,
+    Arc<SharedIrohState>,
 )> {
     let loaded = DeviceIdentity::load_or_create(config_dir, device_name).ok()?;
     let key_path = loaded.config_path.clone();
@@ -112,12 +219,22 @@ fn shared_identity_and_discovery(
     let disc_arc = {
         let mut guard = disc_map.lock().ok()?;
         guard
-            .entry(key_path)
+            .entry(key_path.clone())
             .or_insert_with(|| Arc::new(Mutex::new(None)))
             .clone()
     };
 
-    Some((id_arc, disc_arc))
+    let iroh_map = SHARED_IROH_STATES.get_or_init(|| Mutex::new(HashMap::new()));
+    let iroh_arc = {
+        let mut guard = iroh_map.lock().ok()?;
+        guard
+            .entry(key_path)
+            .or_insert_with(|| Arc::new(SharedIrohState::new()))
+            .clone()
+    };
+    iroh_arc.runtime_refs.fetch_add(1, Ordering::SeqCst);
+
+    Some((id_arc, disc_arc, iroh_arc))
 }
 
 pub struct OpenUURuntime {
@@ -125,9 +242,9 @@ pub struct OpenUURuntime {
     identity: Arc<Mutex<DeviceIdentity>>,
     discovery: Arc<Mutex<Option<DiscoveryService>>>,
     host_endpoint: Mutex<Option<quinn::Endpoint>>,
-    iroh_host_endpoint: Arc<Mutex<Option<iroh::Endpoint>>>,
-    iroh_client_endpoint: Arc<Mutex<Option<iroh::Endpoint>>>,
-    iroh_client_init_lock: Arc<tokio::sync::Mutex<()>>,
+    shared_iroh: Arc<SharedIrohState>,
+    host_iroh_lease: Mutex<Option<SharedIrohHostLease>>,
+    host_stop_tx: Mutex<Option<watch::Sender<bool>>>,
     active_session: Arc<Mutex<Option<Arc<PeerSession>>>>,
     connect_attempt_seq: Arc<AtomicU64>,
     pending_connect_abort: Mutex<Option<tokio::task::AbortHandle>>,
@@ -137,46 +254,183 @@ pub struct OpenUURuntime {
     host_ticket: Arc<Mutex<String>>,
     coord_status: Arc<Mutex<String>>,
     host_running: Arc<AtomicBool>,
-    host_stop_notify: Arc<Notify>,
     pin_limiter: PinRateLimiter,
     seq: AtomicU64,
 }
 
-async fn ensure_client_iroh_endpoint(
+async fn acquire_shared_iroh_for_host(
+    shared: &Arc<SharedIrohState>,
     identity_arc: &Arc<Mutex<DeviceIdentity>>,
-    slot: &Arc<Mutex<Option<iroh::Endpoint>>>,
-    init_lock: &Arc<tokio::sync::Mutex<()>>,
-) -> crate::error::Result<iroh::Endpoint> {
-    if let Some(ep) = slot.lock().ok().and_then(|g| g.clone()) {
-        if !ep.is_closed() {
-            return Ok(ep);
+    preferred_port: u16,
+) -> crate::error::Result<(iroh::Endpoint, StunProbeOutcome)> {
+    let _guard = shared.init_lock.lock().await;
+    let cur_id = identity_arc.lock().unwrap().clone();
+    let want_key = RelayBindKey::from_wan(&cur_id.wan_config);
+
+    let mut old_to_close: Option<iroh::Endpoint> = None;
+    if let Ok(mut entry_guard) = shared.entry.lock() {
+        if let Some(existing) = entry_guard.as_ref() {
+            if !existing.endpoint.is_closed() {
+                let key_matches = existing.relay_key == want_key;
+                let port_matches = preferred_port == 0 || existing.preferred_port == preferred_port;
+                let client_in_use = shared.client_leases.load(Ordering::SeqCst) > 0;
+                let other_host_in_use = shared.host_leases.load(Ordering::SeqCst) > 1;
+                if (key_matches && port_matches) || client_in_use || other_host_in_use {
+                    return Ok((existing.endpoint.clone(), existing.stun.clone()));
+                }
+                if let Some(taken) = entry_guard.take() {
+                    old_to_close = Some(taken.endpoint);
+                }
+            } else {
+                entry_guard.take();
+            }
         }
     }
-    let _guard = init_lock.lock().await;
-    if let Some(ep) = slot.lock().ok().and_then(|g| g.clone()) {
-        if !ep.is_closed() {
-            return Ok(ep);
+    if let Some(old_ep) = old_to_close {
+        old_ep.close().await;
+    }
+
+    let (ep, stun) = bind_iroh_endpoint_with_port(&cur_id, false, true, preferred_port).await?;
+    if let Ok(mut entry_guard) = shared.entry.lock() {
+        *entry_guard = Some(SharedIrohEntry {
+            endpoint: ep.clone(),
+            stun: stun.clone(),
+            relay_key: want_key,
+            preferred_port,
+        });
+    }
+    Ok((ep, stun))
+}
+
+async fn acquire_shared_iroh_for_client(
+    shared: &Arc<SharedIrohState>,
+    identity_arc: &Arc<Mutex<DeviceIdentity>>,
+) -> crate::error::Result<(iroh::Endpoint, SharedIrohClientLease)> {
+    let cur_id = identity_arc.lock().unwrap().clone();
+    let want_key = RelayBindKey::from_wan(&cur_id.wan_config);
+
+    // Fast path: acquire lease atomically while holding `entry` lock so no concurrent
+    // idle-closer can close the endpoint after we borrow it.
+    if let Ok(entry_guard) = shared.entry.lock() {
+        if let Some(existing) = entry_guard.as_ref() {
+            if !existing.endpoint.is_closed() && (existing.relay_key == want_key || shared.is_in_use())
+            {
+                let lease = SharedIrohClientLease::new(Arc::clone(shared));
+                return Ok((existing.endpoint.clone(), lease));
+            }
         }
+    }
+
+    let _guard = shared.init_lock.lock().await;
+    let cur_id = identity_arc.lock().unwrap().clone();
+    let want_key = RelayBindKey::from_wan(&cur_id.wan_config);
+
+    let mut old_to_close: Option<iroh::Endpoint> = None;
+    if let Ok(mut entry_guard) = shared.entry.lock() {
+        if let Some(existing) = entry_guard.as_ref() {
+            if !existing.endpoint.is_closed() {
+                if existing.relay_key == want_key || shared.is_in_use() {
+                    let lease = SharedIrohClientLease::new(Arc::clone(shared));
+                    return Ok((existing.endpoint.clone(), lease));
+                }
+                if let Some(taken) = entry_guard.take() {
+                    old_to_close = Some(taken.endpoint);
+                }
+            } else {
+                entry_guard.take();
+            }
+        }
+    }
+    if let Some(old_ep) = old_to_close {
+        old_ep.close().await;
+    }
+
+    let (ep, stun) = bind_iroh_endpoint_with_port(&cur_id, false, false, 0).await?;
+    let lease = SharedIrohClientLease::new(Arc::clone(shared));
+    if let Ok(mut entry_guard) = shared.entry.lock() {
+        *entry_guard = Some(SharedIrohEntry {
+            endpoint: ep.clone(),
+            stun,
+            relay_key: want_key,
+            preferred_port: 0,
+        });
+    }
+    Ok((ep, lease))
+}
+
+async fn prewarm_shared_iroh_endpoint(
+    shared: &Arc<SharedIrohState>,
+    identity_arc: &Arc<Mutex<DeviceIdentity>>,
+) -> crate::error::Result<iroh::Endpoint> {
+    if let Some(ep) = shared.current_live_endpoint() {
+        return Ok(ep);
+    }
+    let _guard = shared.init_lock.lock().await;
+    if let Some(ep) = shared.current_live_endpoint() {
+        return Ok(ep);
+    }
+    // If host is starting/running, let host bind its deterministic port instead of racing it.
+    if shared.host_leases.load(Ordering::SeqCst) > 0 {
+        return Err(crate::error::OpenUUError::Wan(
+            "host iroh endpoint bind in progress".into(),
+        ));
     }
     let cur_id = identity_arc.lock().unwrap().clone();
-    let ep = bind_iroh_endpoint(&cur_id, false).await?;
-    if let Ok(mut guard) = slot.lock() {
-        *guard = Some(ep.clone());
+    let want_key = RelayBindKey::from_wan(&cur_id.wan_config);
+    let (ep, stun) = bind_iroh_endpoint_with_port(&cur_id, false, false, 0).await?;
+    if let Ok(mut entry_guard) = shared.entry.lock() {
+        *entry_guard = Some(SharedIrohEntry {
+            endpoint: ep.clone(),
+            stun,
+            relay_key: want_key,
+            preferred_port: 0,
+        });
     }
     Ok(ep)
 }
 
-fn spawn_client_iroh_prewarm(rt: &OpenUURuntime) {
-    if let Some(ep) = rt.iroh_client_endpoint.lock().ok().and_then(|g| g.clone()) {
-        if !ep.is_closed() {
-            return;
+async fn close_shared_iroh_if_idle(shared: &Arc<SharedIrohState>) {
+    let _guard = shared.init_lock.lock().await;
+    let old = shared.entry.lock().ok().and_then(|mut entry_guard| {
+        if shared.is_in_use() {
+            return None;
+        }
+        entry_guard.take().map(|e| e.endpoint)
+    });
+    if let Some(ep) = old {
+        ep.close().await;
+    }
+}
+
+async fn refresh_or_reset_shared_iroh_after_error(shared: &Arc<SharedIrohState>) {
+    let _guard = shared.init_lock.lock().await;
+    let action = shared.entry.lock().ok().and_then(|mut entry_guard| {
+        if shared.is_in_use() {
+            entry_guard
+                .as_ref()
+                .filter(|e| !e.endpoint.is_closed())
+                .map(|e| (true, e.endpoint.clone()))
+        } else {
+            entry_guard.take().map(|e| (false, e.endpoint))
+        }
+    });
+    if let Some((keep_open, ep)) = action {
+        if keep_open {
+            ep.network_change().await;
+        } else {
+            ep.close().await;
         }
     }
+}
+
+fn spawn_shared_iroh_prewarm(rt: &OpenUURuntime) {
+    if rt.shared_iroh.has_live_endpoint() || rt.shared_iroh.host_leases.load(Ordering::SeqCst) > 0 {
+        return;
+    }
     let id_arc = Arc::clone(&rt.identity);
-    let slot = Arc::clone(&rt.iroh_client_endpoint);
-    let init_lock = Arc::clone(&rt.iroh_client_init_lock);
+    let shared = Arc::clone(&rt.shared_iroh);
     rt.tokio_rt.spawn(async move {
-        if let Ok(ep) = ensure_client_iroh_endpoint(&id_arc, &slot, &init_lock).await {
+        if let Ok(ep) = prewarm_shared_iroh_endpoint(&shared, &id_arc).await {
             // Warm up Home Relay WebSocket + QAD/UPnP in background so first Connect has zero cold-start lag
             let _ = tokio::time::timeout(Duration::from_millis(2500), ep.online()).await;
         }
@@ -190,6 +444,17 @@ impl OpenUURuntime {
 
     fn snapshot_identity(&self) -> DeviceIdentity {
         self.identity.lock().unwrap().clone()
+    }
+
+    fn stop_host_wan_signal_and_release_lease(&self) {
+        if let Ok(mut tx_guard) = self.host_stop_tx.lock() {
+            if let Some(tx) = tx_guard.take() {
+                let _ = tx.send(true);
+            }
+        }
+        if let Ok(mut lease_guard) = self.host_iroh_lease.lock() {
+            lease_guard.take();
+        }
     }
 
     fn begin_connect_attempt(&self) -> (u64, Arc<AtomicU64>) {
@@ -584,6 +849,7 @@ fn attach_session_callbacks(
     ctx: SendPtr,
     connected_msg: &str,
     disconnect_msg: &'static str,
+    iroh_client_lease: Option<SharedIrohClientLease>,
 ) {
     if let Ok(mut guard) = active_session.lock() {
         if let Some(prev) = guard.replace(Arc::clone(&session)) {
@@ -610,6 +876,7 @@ fn attach_session_callbacks(
     let session_alive = Arc::new(AtomicBool::new(true));
     let alive_ctrl = Arc::clone(&session_alive);
     tokio::spawn(async move {
+        let _iroh_client_lease = iroh_client_lease;
         while let Some(env) = channels.control_rx.recv().await {
             if let Some(cb) = on_control {
                 let json = envelope_to_json(&env);
@@ -766,7 +1033,8 @@ pub unsafe extern "C" fn openuu_runtime_create(device_name: *const c_char) -> *m
         let Some(tokio_rt) = shared_tokio_runtime() else {
             return std::ptr::null_mut();
         };
-        let Some((identity, discovery)) = shared_identity_and_discovery(None, name) else {
+        let Some((identity, discovery, shared_iroh)) = shared_identity_and_discovery(None, name)
+        else {
             return std::ptr::null_mut();
         };
         let rt = Box::new(OpenUURuntime {
@@ -774,9 +1042,9 @@ pub unsafe extern "C" fn openuu_runtime_create(device_name: *const c_char) -> *m
             identity,
             discovery,
             host_endpoint: Mutex::new(None),
-            iroh_host_endpoint: Arc::new(Mutex::new(None)),
-            iroh_client_endpoint: Arc::new(Mutex::new(None)),
-            iroh_client_init_lock: Arc::new(tokio::sync::Mutex::new(())),
+            shared_iroh,
+            host_iroh_lease: Mutex::new(None),
+            host_stop_tx: Mutex::new(None),
             active_session: Arc::new(Mutex::new(None)),
             connect_attempt_seq: Arc::new(AtomicU64::new(0)),
             pending_connect_abort: Mutex::new(None),
@@ -786,7 +1054,6 @@ pub unsafe extern "C" fn openuu_runtime_create(device_name: *const c_char) -> *m
             host_ticket: Arc::new(Mutex::new(String::new())),
             coord_status: Arc::new(Mutex::new("未启动".to_string())),
             host_running: Arc::new(AtomicBool::new(false)),
-            host_stop_notify: Arc::new(Notify::new()),
             pin_limiter: PinRateLimiter::default(),
             seq: AtomicU64::new(10),
         });
@@ -823,7 +1090,7 @@ pub unsafe extern "C" fn openuu_runtime_create_with_dir(
         let Some(tokio_rt) = shared_tokio_runtime() else {
             return std::ptr::null_mut();
         };
-        let Some((identity, discovery)) =
+        let Some((identity, discovery, shared_iroh)) =
             shared_identity_and_discovery(dir_path.as_deref(), name)
         else {
             return std::ptr::null_mut();
@@ -833,9 +1100,9 @@ pub unsafe extern "C" fn openuu_runtime_create_with_dir(
             identity,
             discovery,
             host_endpoint: Mutex::new(None),
-            iroh_host_endpoint: Arc::new(Mutex::new(None)),
-            iroh_client_endpoint: Arc::new(Mutex::new(None)),
-            iroh_client_init_lock: Arc::new(tokio::sync::Mutex::new(())),
+            shared_iroh,
+            host_iroh_lease: Mutex::new(None),
+            host_stop_tx: Mutex::new(None),
             active_session: Arc::new(Mutex::new(None)),
             connect_attempt_seq: Arc::new(AtomicU64::new(0)),
             pending_connect_abort: Mutex::new(None),
@@ -845,7 +1112,6 @@ pub unsafe extern "C" fn openuu_runtime_create_with_dir(
             host_ticket: Arc::new(Mutex::new(String::new())),
             coord_status: Arc::new(Mutex::new("未启动".to_string())),
             host_running: Arc::new(AtomicBool::new(false)),
-            host_stop_notify: Arc::new(Notify::new()),
             pin_limiter: PinRateLimiter::default(),
             seq: AtomicU64::new(10),
         });
@@ -859,12 +1125,14 @@ pub unsafe extern "C" fn openuu_runtime_destroy(rt: *mut OpenUURuntime) {
     if !rt.is_null() {
         let boxed = Box::from_raw(rt);
         boxed.cancel_in_flight_connect();
-        if let Ok(mut ep_guard) = boxed.iroh_client_endpoint.lock() {
-            if let Some(ep) = ep_guard.take() {
-                boxed.tokio_rt.spawn(async move {
-                    ep.close().await;
-                });
-            }
+        boxed.host_running.store(false, Ordering::SeqCst);
+        boxed.stop_host_wan_signal_and_release_lease();
+        let prev_refs = boxed.shared_iroh.runtime_refs.fetch_sub(1, Ordering::SeqCst);
+        if prev_refs <= 1 {
+            let shared = Arc::clone(&boxed.shared_iroh);
+            boxed.tokio_rt.spawn(async move {
+                close_shared_iroh_if_idle(&shared).await;
+            });
         }
         drop(boxed);
     }
@@ -929,20 +1197,26 @@ pub unsafe extern "C" fn openuu_set_wan_config_json(
     {
         cfg.relay_auth_token = crate::identity::default_relay_auth_token();
     }
-    if let Ok(mut guard) = rt.identity.lock() {
+    let relay_changed = if let Ok(mut guard) = rt.identity.lock() {
+        if guard.wan_config == cfg {
+            return 0;
+        }
+        let changed = RelayBindKey::from_wan(&guard.wan_config) != RelayBindKey::from_wan(&cfg);
         if guard.set_wan_config(cfg).is_err() {
             return -4;
         }
+        changed
+    } else {
+        return -4;
+    };
+    // Only reset the shared iroh endpoint when relay settings actually changed AND no host or
+    // active client session is currently using it (avoids evicting our own host from the relay).
+    if relay_changed {
+        let shared = Arc::clone(&rt.shared_iroh);
+        rt.tokio_rt.spawn(async move {
+            close_shared_iroh_if_idle(&shared).await;
+        });
     }
-    // Reset cached client iroh endpoint and immediately pre-warm a fresh one in background
-    if let Ok(mut ep_guard) = rt.iroh_client_endpoint.lock() {
-        if let Some(ep) = ep_guard.take() {
-            rt.tokio_rt.spawn(async move {
-                ep.close().await;
-            });
-        }
-    }
-    spawn_client_iroh_prewarm(rt);
     0
 }
 
@@ -1017,7 +1291,6 @@ unsafe fn openuu_probe_devices_online_inner(
     let Ok(queries) = serde_json::from_str::<Vec<DeviceProbeQuery>>(json_str) else {
         return -3;
     };
-    spawn_client_iroh_prewarm(rt_ref);
     let cur_id = rt_ref.snapshot_identity();
     let lan_peers = rt_ref
         .discovery
@@ -1272,6 +1545,7 @@ pub unsafe extern "C" fn openuu_start_host(
                         ctx,
                         &conn_msg,
                         "client disconnected",
+                        None,
                     );
                 }
                 Err(e) => {
@@ -1286,15 +1560,23 @@ pub unsafe extern "C" fn openuu_start_host(
     });
 
     // 2. Spawn WAN Iroh P2P/Relay Endpoint + HK Coordinator Heartbeat loop (only when bind_port > 0, i.e. real app/CLI host)
+    rt.stop_host_wan_signal_and_release_lease();
     if bind_port > 0 {
+        let (stop_tx, mut stop_rx) = watch::channel(false);
+        if let Ok(mut tx_guard) = rt.host_stop_tx.lock() {
+            *tx_guard = Some(stop_tx);
+        }
+        if let Ok(mut lease_guard) = rt.host_iroh_lease.lock() {
+            *lease_guard = Some(SharedIrohHostLease::new(Arc::clone(&rt.shared_iroh)));
+        }
+
         let identity_arc_wan = Arc::clone(&rt.identity);
-        let iroh_slot = Arc::clone(&rt.iroh_host_endpoint);
+        let shared_iroh_wan = Arc::clone(&rt.shared_iroh);
         let ticket_slot = Arc::clone(&rt.host_ticket);
         let coord_status_slot = Arc::clone(&rt.coord_status);
         let active_session_wan = Arc::clone(&rt.active_session);
         let audio_cb_wan = Arc::clone(&rt.audio_cb);
         let host_running = Arc::clone(&rt.host_running);
-        let stop_notify = Arc::clone(&rt.host_stop_notify);
         let limiter_wan = rt.pin_limiter.clone();
         let pin_wan = pin;
 
@@ -1309,23 +1591,24 @@ pub unsafe extern "C" fn openuu_start_host(
             if let Ok(mut st) = coord_status_slot.lock() {
                 *st = "正在连接跨网打洞/中继网络...".to_string();
             }
-            let (iroh_ep, stun_init) =
-                match bind_iroh_endpoint_with_port(&init_id, false, true, preferred_iroh_port).await
-                {
-                    Ok(res) => res,
-                    Err(e) => {
-                        if let Ok(mut st) = coord_status_slot.lock() {
-                            *st = format!("跨网组件启动失败: {e}");
-                        }
-                        return;
+            let (iroh_ep, stun_init) = match acquire_shared_iroh_for_host(
+                &shared_iroh_wan,
+                &identity_arc_wan,
+                preferred_iroh_port,
+            )
+            .await
+            {
+                Ok(res) => res,
+                Err(e) => {
+                    if let Ok(mut st) = coord_status_slot.lock() {
+                        *st = format!("跨网组件启动失败: {e}");
                     }
-                };
-            if !host_running.load(Ordering::SeqCst) {
-                iroh_ep.close().await;
+                    return;
+                }
+            };
+            if *stop_rx.borrow() || !host_running.load(Ordering::SeqCst) {
+                close_shared_iroh_if_idle(&shared_iroh_wan).await;
                 return;
-            }
-            if let Ok(mut slot) = iroh_slot.lock() {
-                *slot = Some(iroh_ep.clone());
             }
 
             // Publish initial ticket immediately (already includes STUN external IPv4 + LAN/IPv6 direct addrs!),
@@ -1342,7 +1625,7 @@ pub unsafe extern "C" fn openuu_start_host(
             let ticket_hb = Arc::clone(&ticket_slot);
             let status_hb = Arc::clone(&coord_status_slot);
             let running_hb = Arc::clone(&host_running);
-            let notify_hb = Arc::clone(&stop_notify);
+            let mut stop_rx_hb = stop_rx.clone();
             let pin_hb = pin_wan.clone();
             tokio::spawn(async move {
                 let mut addr_watcher = ep_hb.watch_addr();
@@ -1361,7 +1644,7 @@ pub unsafe extern "C" fn openuu_start_host(
                 let mut last_registered_at: Option<Instant> = None;
 
                 loop {
-                    if !running_hb.load(Ordering::SeqCst) {
+                    if *stop_rx_hb.borrow() || !running_hb.load(Ordering::SeqCst) {
                         break;
                     }
 
@@ -1462,6 +1745,12 @@ pub unsafe extern "C" fn openuu_start_host(
 
                     // Event-driven wakeup via `ep.watch_addr()` so Wi-Fi/IPv6/UPnP/Relay changes sync in <300ms!
                     tokio::select! {
+                        biased;
+                        _ = stop_rx_hb.changed() => {
+                            if *stop_rx_hb.borrow() {
+                                break;
+                            }
+                        }
                         res = addr_watcher.updated() => {
                             if res.is_ok() {
                                 // Coalesce rapid interface / QAD / UPnP burst updates into a single HTTP register
@@ -1471,18 +1760,29 @@ pub unsafe extern "C" fn openuu_start_host(
                             }
                         }
                         _ = tokio::time::sleep(Duration::from_secs(60)) => {}
-                        _ = notify_hb.notified() => break,
                     }
                 }
             });
 
-            // Accept incoming WAN Iroh P2P / Relay connections
+            // Accept incoming WAN Iroh P2P / Relay connections on the shared endpoint.
+            // Uses level-triggered `stop_rx` so stopping Host exits cleanly without closing
+            // the shared endpoint when outbound client sessions are still active.
             loop {
-                if !host_running.load(Ordering::SeqCst) {
+                if *stop_rx.borrow() || !host_running.load(Ordering::SeqCst) {
                     break;
                 }
                 let cur_id = identity_arc_wan.lock().unwrap().clone();
-                match accept_iroh_session(&iroh_ep, &cur_id, Some(&pin_wan), &limiter_wan).await {
+                let accept_res = tokio::select! {
+                    biased;
+                    changed = stop_rx.changed() => {
+                        if changed.is_err() || *stop_rx.borrow() {
+                            break;
+                        }
+                        continue;
+                    }
+                    res = accept_iroh_session(&iroh_ep, &cur_id, Some(&pin_wan), &limiter_wan) => res,
+                };
+                match accept_res {
                     Ok((session, channels, hello, verified_pk)) => {
                         if let Some(pk) = verified_pk {
                             if let Ok(mut guard) = identity_arc_wan.lock() {
@@ -1516,6 +1816,7 @@ pub unsafe extern "C" fn openuu_start_host(
                             ctx,
                             &conn_msg,
                             "client disconnected",
+                            None,
                         );
                     }
                     Err(e) => {
@@ -1540,7 +1841,7 @@ pub unsafe extern "C" fn openuu_start_discovery(rt: *mut OpenUURuntime) -> i32 {
             return -1;
         }
         let rt = &*rt;
-        spawn_client_iroh_prewarm(rt);
+        spawn_shared_iroh_prewarm(rt);
         let self_id = rt.snapshot_identity().device_id;
         let Ok(mut guard) = rt.discovery.lock() else {
             return -1;
@@ -1692,6 +1993,7 @@ unsafe fn openuu_connect_client_inner(
                     ctx,
                     &conn_msg,
                     "disconnected from host",
+                    None,
                 );
             }
             Err(e) => {
@@ -1763,8 +2065,7 @@ unsafe fn openuu_connect_smart_inner(
 
     let identity_arc = Arc::clone(&rt_ref.identity);
     let discovery_arc = Arc::clone(&rt_ref.discovery);
-    let iroh_client_slot = Arc::clone(&rt_ref.iroh_client_endpoint);
-    let iroh_client_init_lock = Arc::clone(&rt_ref.iroh_client_init_lock);
+    let shared_iroh = Arc::clone(&rt_ref.shared_iroh);
     let active_session = Arc::clone(&rt_ref.active_session);
     let audio_cb = Arc::clone(&rt_ref.audio_cb);
     let ctx = SendPtr::new(user_ctx);
@@ -1860,6 +2161,7 @@ unsafe fn openuu_connect_smart_inner(
                         ctx,
                         &conn_msg,
                         "disconnected from host",
+                        None,
                     );
                     return;
                 }
@@ -1873,20 +2175,15 @@ unsafe fn openuu_connect_smart_inner(
         // - 9-Digit Code via Self-hosted HK `openuu-coord`
         // - Cached `TrustedPeer` + Custom HK Relay + Public `n0` Pkarr Fallback
         // - Direct `host:port` / IPv6 / DDNS fallback
-        // Concurrently pre-warm the client `iroh::Endpoint` while Coord HTTP is in flight
+        // Concurrently pre-warm the shared `iroh::Endpoint` while Coord HTTP is in flight
         // so cold-start STUN + socket binding overlaps with signaling (~0.5–1.5s faster).
         // ====================================================================
-        let has_warm_ep = iroh_client_slot
-            .lock()
-            .ok()
-            .and_then(|g| g.as_ref().map(|ep| !ep.is_closed()))
-            .unwrap_or(false);
-        if !has_warm_ep {
+        let has_warm_ep = shared_iroh.has_live_endpoint();
+        if !has_warm_ep && shared_iroh.host_leases.load(Ordering::SeqCst) == 0 {
             let id_prewarm = Arc::clone(&identity_arc);
-            let slot_prewarm = Arc::clone(&iroh_client_slot);
-            let lock_prewarm = Arc::clone(&iroh_client_init_lock);
+            let shared_prewarm = Arc::clone(&shared_iroh);
             tokio::spawn(async move {
-                let _ = ensure_client_iroh_endpoint(&id_prewarm, &slot_prewarm, &lock_prewarm).await;
+                let _ = prewarm_shared_iroh_endpoint(&shared_prewarm, &id_prewarm).await;
             });
         }
         let extra_relays = parse_custom_relay_urls(&cur_id.wan_config.relay_url);
@@ -2096,6 +2393,7 @@ unsafe fn openuu_connect_smart_inner(
                                 ctx,
                                 &conn_msg,
                                 "disconnected from host",
+                                None,
                             );
                             return;
                         }
@@ -2152,6 +2450,7 @@ unsafe fn openuu_connect_smart_inner(
                                 ctx,
                                 &conn_msg,
                                 "disconnected from host",
+                                None,
                             );
                             return;
                         }
@@ -2254,6 +2553,7 @@ unsafe fn openuu_connect_smart_inner(
                     IncomingChannels,
                     pb::HelloAck,
                     String,
+                    SharedIrohClientLease,
                 )>,
             ),
             DirectFailed(crate::error::OpenUUError),
@@ -2332,8 +2632,7 @@ unsafe fn openuu_connect_smart_inner(
         {
             let has_lan_headstart = same_subnet_lan_sa.is_some();
             let id_arc_iroh = Arc::clone(&identity_arc);
-            let slot_iroh = Arc::clone(&iroh_client_slot);
-            let lock_iroh = Arc::clone(&iroh_client_init_lock);
+            let shared_iroh_dial = Arc::clone(&shared_iroh);
             let cur_id_iroh = cur_id.clone();
             let ep_addr_iroh = ep_addr.clone();
             let pin_iroh = pin_owned.clone();
@@ -2349,19 +2648,12 @@ unsafe fn openuu_connect_smart_inner(
                         emit_status(on_status, ctx, msg);
                     }
                 };
-                if !has_warm_ep {
-                    let still_cold = slot_iroh
-                        .lock()
-                        .ok()
-                        .and_then(|g| g.as_ref().map(|ep| !ep.is_closed()))
-                        .unwrap_or(false);
-                    if !still_cold {
-                        emit_iroh("正在初始化本机打洞组件并探测本地 NAT 公网映射...");
-                    }
+                if !has_warm_ep && !shared_iroh_dial.has_live_endpoint() {
+                    emit_iroh("正在初始化本机打洞组件并探测本地 NAT 公网映射...");
                 }
-                let client_ep =
-                    match ensure_client_iroh_endpoint(&id_arc_iroh, &slot_iroh, &lock_iroh).await {
-                        Ok(ep) => ep,
+                let (client_ep, client_lease) =
+                    match acquire_shared_iroh_for_client(&shared_iroh_dial, &id_arc_iroh).await {
+                        Ok(pair) => pair,
                         Err(e) => return RaceOutcome::IrohDone(Err(e)),
                     };
                 let res = match tokio::time::timeout(
@@ -2376,7 +2668,10 @@ unsafe fn openuu_connect_smart_inner(
                 )
                 .await
                 {
-                    Ok(r) => r,
+                    Ok(Ok((session, channels, ack, verified_pk))) => {
+                        Ok((session, channels, ack, verified_pk, client_lease))
+                    }
+                    Ok(Err(e)) => Err(e),
                     Err(_) => Err(crate::error::OpenUUError::Wan(
                         "连接超时：双方中继或直连 UDP 不可达".into(),
                     )),
@@ -2391,6 +2686,7 @@ unsafe fn openuu_connect_smart_inner(
                 IncomingChannels,
                 pb::HelloAck,
                 String,
+                SharedIrohClientLease,
             )>,
         > = None;
 
@@ -2451,6 +2747,7 @@ unsafe fn openuu_connect_smart_inner(
                         ctx,
                         &conn_msg,
                         "disconnected from host",
+                        None,
                     );
                     return;
                 }
@@ -2483,19 +2780,13 @@ unsafe fn openuu_connect_smart_inner(
             ))
         });
 
-        // On non-auth WAN errors: invalidate cached client endpoint (handles Wi-Fi/5G/VPN changes
-        // and mobile Doze/background socket suspension), optionally refresh a stale `openuu://` ticket,
-        // and retry once on a freshly bound `iroh::Endpoint` when the first attempt used a warm endpoint
-        // or a fresher ticket was discovered.
+        // On non-auth WAN errors: refresh (or reset when idle) the shared `iroh::Endpoint`
+        // (handles Wi-Fi/5G/VPN changes and mobile Doze/background socket suspension without
+        // breaking an active Host or sibling remote sessions), optionally refresh a stale
+        // `openuu://` ticket, and retry once.
         if let Err(ref first_err) = connect_res {
             if !matches!(first_err, crate::error::OpenUUError::PairingRejected(_)) {
-                if let Ok(mut slot) = iroh_client_slot.lock() {
-                    if let Some(stale) = slot.take() {
-                        tokio::spawn(async move {
-                            stale.close().await;
-                        });
-                    }
-                }
+                refresh_or_reset_shared_iroh_after_error(&shared_iroh).await;
 
                 if !is_current() {
                     return;
@@ -2541,12 +2832,8 @@ unsafe fn openuu_connect_smart_inner(
                     } else {
                         emit_step("检测到本机网络通道可能已失效，正在重建打洞组件并自动重试...");
                     }
-                    if let Ok(fresh_ep) = ensure_client_iroh_endpoint(
-                        &identity_arc,
-                        &iroh_client_slot,
-                        &iroh_client_init_lock,
-                    )
-                    .await
+                    if let Ok((fresh_ep, retry_lease)) =
+                        acquire_shared_iroh_for_client(&shared_iroh, &identity_arc).await
                     {
                         connect_res = match tokio::time::timeout(
                             dial_timeout,
@@ -2560,7 +2847,10 @@ unsafe fn openuu_connect_smart_inner(
                         )
                         .await
                         {
-                            Ok(res) => res,
+                            Ok(Ok((session, channels, ack, verified_pk))) => {
+                                Ok((session, channels, ack, verified_pk, retry_lease))
+                            }
+                            Ok(Err(e)) => Err(e),
                             Err(_) => Err(crate::error::OpenUUError::Wan(
                                 "重试连接超时（22s）：请检查双方网络/代理或自建中继连通性".into(),
                             )),
@@ -2571,7 +2861,7 @@ unsafe fn openuu_connect_smart_inner(
         }
 
         match connect_res {
-            Ok((session, channels, ack, verified_host_pk)) => {
+            Ok((session, channels, ack, verified_host_pk, client_lease)) => {
                 if !is_current() {
                     session.close();
                     return;
@@ -2623,6 +2913,7 @@ unsafe fn openuu_connect_smart_inner(
                     ctx,
                     &conn_msg,
                     "disconnected from host",
+                    Some(client_lease),
                 );
             }
             Err(e) => {
@@ -2694,53 +2985,38 @@ pub unsafe extern "C" fn openuu_disconnect(rt: *mut OpenUURuntime) {
 }
 
 /// Notify the runtime that the OS default network interface changed (e.g. Wi-Fi <-> 5G or VPN toggle).
-/// - Idle cached client `iroh::Endpoint` is invalidated and closed so the next connect binds fresh sockets.
-/// - Active client/host `iroh::Endpoint`s are notified via `network_change()` to re-probe interfaces & relays.
+/// - When the shared `iroh::Endpoint` is in use (Host running or active WAN client session), calls
+///   `network_change()` (debounced across sibling bridges) to re-probe interfaces & relays without closing it.
+/// - When idle, closes the cached shared `iroh::Endpoint` so the next connect binds fresh sockets.
 #[no_mangle]
 pub unsafe extern "C" fn openuu_notify_network_change(rt: *mut OpenUURuntime) {
     if rt.is_null() {
         return;
     }
     let rt = &*rt;
-    let has_active_session = rt
-        .active_session
-        .lock()
-        .ok()
-        .map(|g| g.is_some())
-        .unwrap_or(false);
-
-    if has_active_session {
-        if let Some(ep) = rt
-            .iroh_client_endpoint
-            .lock()
-            .ok()
-            .and_then(|g| g.clone())
-        {
-            if !ep.is_closed() {
-                rt.tokio_rt.spawn(async move {
-                    ep.network_change().await;
-                });
-            }
-        }
-    } else if let Ok(mut slot) = rt.iroh_client_endpoint.lock() {
-        if let Some(stale) = slot.take() {
-            rt.tokio_rt.spawn(async move {
-                stale.close().await;
-            });
-        }
+    let now_ms = now_epoch_ms();
+    let prev_ms = rt
+        .shared_iroh
+        .last_network_change_ms
+        .load(Ordering::Relaxed);
+    if now_ms.saturating_sub(prev_ms) < 400 {
+        return;
     }
+    rt.shared_iroh
+        .last_network_change_ms
+        .store(now_ms, Ordering::Relaxed);
 
-    if let Some(host_ep) = rt
-        .iroh_host_endpoint
-        .lock()
-        .ok()
-        .and_then(|g| g.clone())
-    {
-        if !host_ep.is_closed() {
+    if rt.shared_iroh.is_in_use() {
+        if let Some(ep) = rt.shared_iroh.current_live_endpoint() {
             rt.tokio_rt.spawn(async move {
-                host_ep.network_change().await;
+                ep.network_change().await;
             });
         }
+    } else {
+        let shared = Arc::clone(&rt.shared_iroh);
+        rt.tokio_rt.spawn(async move {
+            close_shared_iroh_if_idle(&shared).await;
+        });
     }
 }
 
@@ -2751,7 +3027,7 @@ pub unsafe extern "C" fn openuu_stop_host(rt: *mut OpenUURuntime) {
     }
     let rt = &*rt;
     rt.host_running.store(false, Ordering::SeqCst);
-    rt.host_stop_notify.notify_waiters();
+    rt.stop_host_wan_signal_and_release_lease();
 
     if let Ok(mut guard) = rt.active_session.lock() {
         if let Some(session) = guard.take() {
@@ -2763,13 +3039,10 @@ pub unsafe extern "C" fn openuu_stop_host(rt: *mut OpenUURuntime) {
             ep.close(0u32.into(), b"host stopped");
         }
     }
-    if let Ok(mut iroh_guard) = rt.iroh_host_endpoint.lock() {
-        if let Some(ep) = iroh_guard.take() {
-            rt.tokio_rt.spawn(async move {
-                ep.close().await;
-            });
-        }
-    }
+    let shared = Arc::clone(&rt.shared_iroh);
+    rt.tokio_rt.spawn(async move {
+        close_shared_iroh_if_idle(&shared).await;
+    });
     if let Ok(mut t_guard) = rt.host_ticket.lock() {
         t_guard.clear();
     }
@@ -4192,6 +4465,282 @@ mod tests {
             openuu_disconnect(client_rt);
             openuu_stop_host(host_rt);
             openuu_runtime_destroy(client_rt);
+            openuu_runtime_destroy(host_rt);
+            let _ = std::fs::remove_dir_all(&tmp_h);
+            let _ = std::fs::remove_dir_all(&tmp_c);
+        }
+    }
+
+    #[test]
+    fn ffi_shared_iroh_endpoint_across_host_probe_and_client_runtimes() {
+        let _guard = FFI_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let suffix = now_epoch_ms();
+        let tmp_dir = std::env::temp_dir().join(format!("openuu-shared-iroh-{suffix}"));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+
+        unsafe {
+            let dir_c = CString::new(tmp_dir.to_string_lossy().as_ref()).unwrap();
+            let host_name = CString::new("Host-Bridge").unwrap();
+            let probe_name = CString::new("Probe-Bridge").unwrap();
+            let sess_name = CString::new("Session-Bridge").unwrap();
+
+            let host_rt = openuu_runtime_create_with_dir(host_name.as_ptr(), dir_c.as_ptr());
+            let probe_rt = openuu_runtime_create_with_dir(probe_name.as_ptr(), dir_c.as_ptr());
+            let sess_rt = openuu_runtime_create_with_dir(sess_name.as_ptr(), dir_c.as_ptr());
+            assert!(!host_rt.is_null() && !probe_rt.is_null() && !sess_rt.is_null());
+
+            // All sibling runtimes for the same config_dir must share one SharedIrohState
+            let host_shared = Arc::clone(&(*host_rt).shared_iroh);
+            assert!(Arc::ptr_eq(&host_shared, &(*probe_rt).shared_iroh));
+            assert!(Arc::ptr_eq(&host_shared, &(*sess_rt).shared_iroh));
+            assert_eq!(host_shared.runtime_refs.load(Ordering::SeqCst), 3);
+
+            // Configure offline custom relay so the test never hits external servers
+            let wan_json_1 = CString::new(
+                r#"{"coord_url":"","relay_url":"https://127.0.0.1:1","relay_auth_token":"tok1","enable_public_fallback":false,"allow_insecure_tls":false}"#,
+            )
+            .unwrap();
+            assert_eq!(openuu_set_wan_config_json(host_rt, wan_json_1.as_ptr()), 0);
+
+            // Simulate Host holding its shared iroh endpoint
+            let host_lease = SharedIrohHostLease::new(Arc::clone(&(*host_rt).shared_iroh));
+            if let Ok(mut guard) = (*host_rt).host_iroh_lease.lock() {
+                *guard = Some(host_lease);
+            }
+            let (host_ep, _) = (*host_rt)
+                .tokio_rt
+                .block_on(acquire_shared_iroh_for_host(
+                    &(*host_rt).shared_iroh,
+                    &(*host_rt).identity,
+                    0,
+                ))
+                .expect("host shared iroh endpoint should bind");
+            let host_sockets = host_ep.bound_sockets();
+            assert!(!host_ep.is_closed());
+
+            // Sibling probeBridge operations (unchanged setWanConfig, discovery prewarm, online probe)
+            // must NEVER replace or close the active host endpoint
+            assert_eq!(openuu_set_wan_config_json(probe_rt, wan_json_1.as_ptr()), 0);
+            assert_eq!(openuu_start_discovery(probe_rt), 0);
+            let empty_queries = CString::new("[]").unwrap();
+            assert_eq!(
+                openuu_probe_devices_online(probe_rt, empty_queries.as_ptr(), None, std::ptr::null_mut()),
+                0
+            );
+            std::thread::sleep(Duration::from_millis(80));
+            assert!(!host_ep.is_closed(), "probe operations must not close host endpoint");
+
+            // Even changing relay_url while host is active must not kill the live host endpoint
+            let wan_json_2 = CString::new(
+                r#"{"coord_url":"","relay_url":"https://127.0.0.1:2","relay_auth_token":"tok2","enable_public_fallback":false,"allow_insecure_tls":false}"#,
+            )
+            .unwrap();
+            assert_eq!(openuu_set_wan_config_json(probe_rt, wan_json_2.as_ptr()), 0);
+            std::thread::sleep(Duration::from_millis(80));
+            assert!(!host_ep.is_closed(), "setWanConfig while host is active must not close host endpoint");
+
+            // Outbound client runtime must reuse the EXACT same underlying iroh::Endpoint
+            let (client_ep, client_lease) = (*sess_rt)
+                .tokio_rt
+                .block_on(acquire_shared_iroh_for_client(
+                    &(*sess_rt).shared_iroh,
+                    &(*sess_rt).identity,
+                ))
+                .expect("client must reuse shared iroh endpoint");
+            assert_eq!(
+                client_ep.bound_sockets(),
+                host_sockets,
+                "client and host must share one underlying iroh::Endpoint to prevent relay eviction"
+            );
+            assert_eq!(host_shared.client_leases.load(Ordering::SeqCst), 1);
+
+            // A failed client dial refreshing after error must NOT close the shared endpoint while active
+            (*sess_rt)
+                .tokio_rt
+                .block_on(refresh_or_reset_shared_iroh_after_error(&(*sess_rt).shared_iroh));
+            assert!(!host_ep.is_closed());
+
+            // Destroying sibling sess_rt while host_rt is alive must NOT close the shared endpoint
+            openuu_runtime_destroy(sess_rt);
+            std::thread::sleep(Duration::from_millis(80));
+            assert!(!host_ep.is_closed());
+
+            // Stopping host while client_lease is still held must keep the shared endpoint alive
+            openuu_stop_host(host_rt);
+            std::thread::sleep(Duration::from_millis(80));
+            assert_eq!(host_shared.host_leases.load(Ordering::SeqCst), 0);
+            assert!(
+                !host_ep.is_closed(),
+                "stopping host while an outbound client session holds a lease must not drop it"
+            );
+
+            // Once all leases drop and idle cleanup runs, the shared endpoint closes cleanly
+            drop(client_lease);
+            (*host_rt)
+                .tokio_rt
+                .block_on(close_shared_iroh_if_idle(&(*host_rt).shared_iroh));
+            assert!(host_ep.is_closed());
+
+            openuu_runtime_destroy(probe_rt);
+            openuu_runtime_destroy(host_rt);
+            let _ = std::fs::remove_dir_all(&tmp_dir);
+        }
+    }
+
+    #[test]
+    fn ffi_shared_iroh_host_accepts_wan_after_sibling_probe_and_client_activity() {
+        let _guard = FFI_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let suffix = now_epoch_ms();
+        let tmp_h = std::env::temp_dir().join(format!("openuu-shared-e2e-host-{suffix}"));
+        let tmp_c = std::env::temp_dir().join(format!("openuu-shared-e2e-phone-{suffix}"));
+        let _ = std::fs::remove_dir_all(&tmp_h);
+        let _ = std::fs::remove_dir_all(&tmp_c);
+
+        // Pick a free non-zero UDP port so openuu_start_host initializes its WAN iroh accept loop
+        let free_port = {
+            let sock = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+            let p = sock.local_addr().unwrap().port();
+            if p < u16::MAX - 2 { p } else { 41234 }
+        };
+
+        unsafe {
+            let h_dir = CString::new(tmp_h.to_string_lossy().as_ref()).unwrap();
+            let c_dir = CString::new(tmp_c.to_string_lossy().as_ref()).unwrap();
+            let h_name = CString::new("Mac-Host").unwrap();
+            let p_name = CString::new("Mac-Probe").unwrap();
+            let c_name = CString::new("Phone-Client").unwrap();
+
+            let host_rt = openuu_runtime_create_with_dir(h_name.as_ptr(), h_dir.as_ptr());
+            let probe_rt = openuu_runtime_create_with_dir(p_name.as_ptr(), h_dir.as_ptr());
+            let phone_rt = openuu_runtime_create_with_dir(c_name.as_ptr(), c_dir.as_ptr());
+            assert!(!host_rt.is_null() && !probe_rt.is_null() && !phone_rt.is_null());
+
+            let offline_wan = CString::new(
+                r#"{"coord_url":"","relay_url":"https://127.0.0.1:1","relay_auth_token":"test","enable_public_fallback":false,"allow_insecure_tls":false}"#,
+            )
+            .unwrap();
+            assert_eq!(openuu_set_wan_config_json(host_rt, offline_wan.as_ptr()), 0);
+            assert_eq!(openuu_set_wan_config_json(phone_rt, offline_wan.as_ptr()), 0);
+
+            let (ctrl_tx, ctrl_rx) = std_mpsc::channel::<String>();
+            let mut pin_buf = [0 as c_char; 16];
+            let bound_port = openuu_start_host(
+                host_rt,
+                free_port,
+                pin_buf.as_mut_ptr(),
+                pin_buf.len(),
+                Some(test_ctrl_cb),
+                None,
+                None,
+                (&ctrl_tx as *const _) as *mut c_void,
+            );
+            assert!(bound_port > 0);
+            let pin = CStr::from_ptr(pin_buf.as_ptr()).to_str().unwrap().to_string();
+
+            // Wait for Host's shared iroh endpoint to finish binding
+            let mut host_ep = None;
+            for _ in 0..80 {
+                if let Some(ep) = (*host_rt).shared_iroh.current_live_endpoint() {
+                    host_ep = Some(ep);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let host_ep = host_ep.expect("host shared iroh endpoint should come online");
+            let host_sockets = host_ep.bound_sockets();
+
+            // Hammer sibling probe_rt (mirroring macOS 120s timer + discovery + client borrow)
+            assert_eq!(openuu_start_discovery(probe_rt), 0);
+            assert_eq!(openuu_set_wan_config_json(probe_rt, offline_wan.as_ptr()), 0);
+            let empty_queries = CString::new("[]").unwrap();
+            assert_eq!(
+                openuu_probe_devices_online(probe_rt, empty_queries.as_ptr(), None, std::ptr::null_mut()),
+                0
+            );
+            let (borrowed_ep, borrowed_lease) = (*probe_rt)
+                .tokio_rt
+                .block_on(acquire_shared_iroh_for_client(
+                    &(*probe_rt).shared_iroh,
+                    &(*probe_rt).identity,
+                ))
+                .expect("sibling runtime should borrow host's shared endpoint");
+            assert_eq!(borrowed_ep.bound_sockets(), host_sockets);
+
+            // Build an iroh-only ticket (lan_quic_port = 0 so phone MUST connect via iroh!)
+            let host_id = (&*host_rt).snapshot_identity();
+            let direct_addrs: Vec<SocketAddr> = host_sockets
+                .iter()
+                .map(|sa| {
+                    if sa.ip().is_unspecified() {
+                        match sa {
+                            SocketAddr::V4(v4) => {
+                                SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), v4.port())
+                            }
+                            SocketAddr::V6(v6) => {
+                                SocketAddr::new(std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST), v6.port())
+                            }
+                        }
+                    } else {
+                        *sa
+                    }
+                })
+                .collect();
+            let iroh_only_ticket = OpenUUTicket {
+                v: 1,
+                endpoint_id: host_id.endpoint_id_str(),
+                device_id: host_id.device_id.clone(),
+                device_name: host_id.device_name.clone(),
+                device_code: host_id.device_code.clone(),
+                relay_urls: Vec::new(),
+                direct_addrs,
+                lan_quic_port: 0,
+                cert_fingerprint: host_id.cert_fingerprint.clone(),
+            };
+            let ticket_c = CString::new(iroh_only_ticket.encode().unwrap()).unwrap();
+            let pin_c = CString::new(pin).unwrap();
+
+            assert_eq!(
+                openuu_connect_smart(
+                    phone_rt,
+                    ticket_c.as_ptr(),
+                    0,
+                    pin_c.as_ptr(),
+                    None,
+                    None,
+                    None,
+                    std::ptr::null_mut(),
+                ),
+                0
+            );
+
+            // Wait for iroh handshake & verify control roundtrip into Host's accept_iroh_session loop
+            let msg_c = CString::new("shared-iroh-ok").unwrap();
+            let mut sent_ok = false;
+            for _ in 0..40 {
+                if openuu_send_text_commit(phone_rt, 88, msg_c.as_ptr()) == 0 {
+                    sent_ok = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            assert!(sent_ok, "phone must connect to host over iroh while sibling probe/client are active");
+
+            let mut received = false;
+            for _ in 0..8 {
+                if let Ok(ev) = ctrl_rx.recv_timeout(Duration::from_secs(2)) {
+                    if ev.contains("shared-iroh-ok") {
+                        received = true;
+                        break;
+                    }
+                }
+            }
+            assert!(received, "host accept_iroh_session must receive message from remote phone");
+
+            drop(borrowed_lease);
+            openuu_disconnect(phone_rt);
+            openuu_stop_host(host_rt);
+            openuu_runtime_destroy(phone_rt);
+            openuu_runtime_destroy(probe_rt);
             openuu_runtime_destroy(host_rt);
             let _ = std::fs::remove_dir_all(&tmp_h);
             let _ = std::fs::remove_dir_all(&tmp_c);

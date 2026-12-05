@@ -988,7 +988,6 @@ final class AppState: ObservableObject {
             )
         }
         guard !queries.isEmpty else { return }
-        probeBridge.setWanConfig(currentWanConfigModel())
         probeBridge.probeDevicesOnline(queries)
     }
 

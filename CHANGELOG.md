@@ -4,6 +4,36 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.7.17] - 2026-12-04
+
+### English
+
+#### 📡 Fix WAN / Relay Inbound Timeout Caused by Duplicate `EndpointId` Self-Eviction
+- **Process-wide shared bidirectional `iroh::Endpoint` (`openuu-core`)**:
+  - Previously, each `OpenUURuntime` created separate Host and Client `iroh::Endpoint` instances sharing the same `identity.iroh_secret` (`EndpointId`). On desktop clients (`hostBridge`, `probeBridge`, and multi-host `RemotePeerSession` bridges), connecting multiple endpoints with the same `EndpointId` to `iroh-relay` caused the relay server to mark the Host's older connection as `inactive` (`SameEndpointIdConnected`) and route all incoming relay handshake packets to a client-only endpoint that never calls `accept()`, resulting in 22s WAN/Relay connect timeouts from mobile and remote clients.
+  - Introduced a process-wide `SharedIrohState` keyed by `identity.config_path` so Host `accept()` and all outbound multi-host client sessions share **one** bidirectional `iroh::Endpoint` and maintain a single active relay connection per device.
+  - Added RAII host/client leases and level-triggered `watch` cancellation so stopping Host mode, retrying failed outbound dials, destroying an individual `RemotePeerSession`, or handling `openuu_notify_network_change` (debounced across sibling bridges) never drops an active Host listener or sibling remote sessions.
+- **Eliminate periodic `probeBridge` WAN config churn & redundant prewarms**:
+  - Made `openuu_set_wan_config_json` a no-op when `WanConfig` is unchanged, and only reset the shared endpoint when relay settings actually change while idle.
+  - Removed unnecessary `iroh` endpoint prewarming from `openuu_probe_devices_online` (pure mDNS + HTTP `/v1/resolve-batch`) and removed redundant `setWanConfig` calls inside periodic online probes on macOS (`OpenUUApp.swift`) and Windows (`AppState.cs`).
+- **Regression tests**:
+  - Added `ffi_shared_iroh_endpoint_across_host_probe_and_client_runtimes` and `ffi_shared_iroh_host_accepts_wan_after_sibling_probe_and_client_activity` to verify single-endpoint sharing and inbound WAN acceptance under sibling probe/client activity.
+
+### 简体中文
+
+#### 📡 修复跨网/中继连接超时：根治同进程多 `iroh::Endpoint` 同 ID 顶号问题
+- **进程级共享单个双向 `iroh::Endpoint`（`openuu-core`）**：
+  - 此前每个 `OpenUURuntime` 都会各自创建独立的 Host 与 Client `iroh::Endpoint`，且共用同一份 `identity.iroh_secret`（同一个 `EndpointId`）。在桌面端同时运行 `hostBridge`（被控端）、`probeBridge`（在线探测）和多主机 `RemotePeerSession` 时，多个连接使用同一 `EndpointId` 连向 `iroh-relay`，会导致中继服务端将更早建立的被控端连接降级为 `inactive`（`SameEndpointIdConnected`），后续手机/远端发来的跨网握手包全部被转发到不调用 `accept()` 的客户端连接并静默丢弃，表现为 22 秒中继连接超时；
+  - 新增按 `identity.config_path` 索引的进程级 `SharedIrohState`，让同一设备进程内的被控端监听、多主机控制端会话与预热复用**同一个**双向 `iroh::Endpoint`，确保每台设备对中继只保持唯一一条活跃连接；
+  - 引入 Host/Client RAII 租约与 level-triggered `watch` 停止信号：停止被控端、单个远控会话断开/销毁、出站拨号失败重试或触发 `openuu_notify_network_change`（带 400ms 跨 bridge 去抖）时，均不会误关仍在使用的被控监听或其他在线控制会话。
+- **消除定时在线探测反复重置 WAN 配置与无效预热**：
+  - `WanConfig` 新增等值比较，`openuu_set_wan_config_json` 在配置未实际变化时直接 no-op 返回，仅在空闲且中继配置变更时才重建共享 endpoint；
+  - 移除 `openuu_probe_devices_online`（纯 mDNS + HTTP `/v1/resolve-batch` 查询）中不必要的 `iroh` 预热，并清理 macOS（`OpenUUApp.swift`）和 Windows（`AppState.cs`）每 120 秒定时在线探测里的冗余 `setWanConfig` 调用。
+- **回归测试**：
+  - 新增 `ffi_shared_iroh_endpoint_across_host_probe_and_client_runtimes` 与 `ffi_shared_iroh_host_accepts_wan_after_sibling_probe_and_client_activity`，覆盖多 Runtime 共享单 endpoint 与并发探测/客户端活动后的被控端入站握手。
+
+---
+
 ## [v0.7.16] - 2026-12-04
 
 ### English

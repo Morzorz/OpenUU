@@ -44,7 +44,7 @@ where
 }
 
 /// Multi-layer WAN & Relay configuration (supports CF Tunnel zero-IP relay, HK private server + public n0 fallback).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WanConfig {
     /// Default cloud coordination server URL ("https://openuu.1kb.ren"), overridable in Settings.
     #[serde(default = "default_coord_url")]
