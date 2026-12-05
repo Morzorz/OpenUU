@@ -1,0 +1,81 @@
+// OpenUU Experimental Web Client Service Worker
+// Caches static UI assets & the lazy-loaded WASM core for instant reopen + desktop PWA installability.
+
+const CACHE_NAME = "openuu-web-v0.8.0-exp1";
+const PRECACHE_URLS = [
+  "./",
+  "./index.html",
+  "./popup.html",
+  "./styles.css",
+  "./i18n.js",
+  "./keymap.js",
+  "./media.js",
+  "./transport.js",
+  "./app.js",
+  "./manifest.webmanifest",
+];
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.addAll(PRECACHE_URLS).catch(() => {}))
+      .then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((k) => k.startsWith("openuu-web-") && k !== CACHE_NAME)
+            .map((k) => caches.delete(k))
+        )
+      )
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener("fetch", (event) => {
+  const req = event.request;
+  if (req.method !== "GET") return;
+
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  // Never intercept coord API requests
+  if (url.pathname.startsWith("/v1/") || url.pathname === "/health") return;
+
+  // Cache-first for immutable WASM binary once loaded; stale-while-revalidate for JS/CSS/HTML
+  if (url.pathname.endsWith(".wasm")) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(req);
+        if (cached) return cached;
+        const fresh = await fetch(req);
+        if (fresh.ok) cache.put(req, fresh.clone());
+        return fresh;
+      })
+    );
+    return;
+  }
+
+  if (url.pathname.startsWith("/web/")) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cached = await cache.match(req);
+        const fetchPromise = fetch(req)
+          .then((resp) => {
+            if (resp && resp.ok) {
+              cache.put(req, resp.clone());
+            }
+            return resp;
+          })
+          .catch(() => cached);
+        return cached || fetchPromise;
+      })
+    );
+  }
+});

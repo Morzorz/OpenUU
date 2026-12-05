@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenUU Window</title>
+  <link id="dyn-favicon" rel="icon" type="image/png" href="/favicon.png" />
+  <link rel="stylesheet" href="./styles.css?v=0.8.0-exp1" />
+</head>
+<body class="popup-mode">
+  <header class="popup-bar">
+    <div class="popup-title-wrap">
+      <img id="win-icon" src="/assets/logo-192.png" alt="" />
+      <span id="win-title" class="popup-title-text">OpenUU Window</span>
+      <span id="popup-link-pill" class="link-pill p2p">
+        <span class="link-dot"></span>
+        <span id="popup-link-text">P2P</span>
+      </span>
+    </div>
+    <div class="shortcut-group">
+      <button type="button" class="btn btn-xs" data-shortcut="cmd_w" title="Send Cmd/Ctrl+W to remote app">⌘W</button>
+      <button type="button" class="btn btn-xs" data-shortcut="cmd_c" title="Copy">⌘C</button>
+      <button type="button" class="btn btn-xs" data-shortcut="cmd_v" title="Paste">⌘V</button>
+      <button type="button" class="btn btn-xs" data-shortcut="esc" title="Escape">Esc</button>
+      <button type="button" id="btn-dock-back" class="btn btn-xs">↙</button>
+    </div>
+  </header>
+
+  <main id="popup-stage" class="popup-stage">
+    <canvas id="popup-canvas" class="remote-canvas" tabindex="0"></canvas>
+    <div id="popup-sublayer" class="subwindow-layer"></div>
+    <div id="popup-drop" class="drop-overlay" hidden>松手将文件直接传到远端窗口</div>
+  </main>
+
+  <textarea id="popup-ime" class="ime-proxy" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+
+  <script type="module">
+    import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp1";
+
+    const params = new URLSearchParams(window.location.search);
+    const windowId = Number(params.get("win") || "0");
+    const remoteOs = params.get("os") || "macos";
+    const origin = window.location.origin;
+
+    const canvas = document.getElementById("popup-canvas");
+    const ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
+    const stage = document.getElementById("popup-stage");
+    const sublayer = document.getElementById("popup-sublayer");
+    const dropOverlay = document.getElementById("popup-drop");
+    const imeInput = document.getElementById("popup-ime");
+    const titleEl = document.getElementById("win-title");
+    const iconEl = document.getElementById("win-icon");
+    const favLink = document.getElementById("dyn-favicon");
+    const linkPill = document.getElementById("popup-link-pill");
+    const linkText = document.getElementById("popup-link-text");
+
+    let logicalWidth = 1280;
+    let logicalHeight = 800;
+    let isDragging = false;
+    let dragButton = 0;
+    let isComposing = false;
+    let subCanvases = new Map();
+    let resizeTimer = null;
+    let rawIconB64 = "";
+    let badgeText = "";
+
+    function postToMaster(msg, transfer = []) {
+      if (window.opener && !window.opener.closed) {
+        window.opener.postMessage({ ...msg, windowId }, origin, transfer);
+      }
+    }
+
+    function updateFaviconWithBadge() {
+      const c = document.createElement("canvas");
+      c.width = 64;
+      c.height = 64;
+      const g = c.getContext("2d");
+      const drawBadge = () => {
+        if (badgeText) {
+          g.fillStyle = "#ef4444";
+          g.beginPath();
+          g.arc(50, 14, 13, 0, Math.PI * 2);
+          g.fill();
+          g.fillStyle = "#ffffff";
+          g.font = "bold 16px -apple-system, sans-serif";
+          g.textAlign = "center";
+          g.textBaseline = "middle";
+          g.fillText(badgeText.slice(0, 2), 50, 15);
+        }
+        favLink.href = c.toDataURL("image/png");
+      };
+      if (rawIconB64) {
+        const img = new Image();
+        img.onload = () => {
+          g.drawImage(img, 0, 0, 64, 64);
+          drawBadge();
+        };
+        img.src = `data:image/png;base64,${rawIconB64}`;
+      } else {
+        g.fillStyle = "#0ea5e9";
+        g.fillRect(0, 0, 64, 64);
+        drawBadge();
+      }
+    }
+
+    function canvasCoords(ev, targetCanvas = canvas, w = logicalWidth, h = logicalHeight) {
+      const rect = targetCanvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
+      const rx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+      const ry = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+      return { x: rx * w, y: ry * h };
+    }
+
+    function bindSurfaceInput(el, getWinId, getSize) {
+      el.addEventListener("contextmenu", (e) => e.preventDefault());
+      el.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        el.setPointerCapture?.(e.pointerId);
+        imeInput.focus({ preventScroll: true });
+        const { w, h } = getSize();
+        const pt = canvasCoords(e, el, w, h);
+        const btn = e.button === 2 ? 1 : e.button === 1 ? 2 : 0;
+        isDragging = true;
+        dragButton = btn;
+        postToMaster({
+          type: "popup_control",
+          cmd: {
+            type: "mouse",
+            window_id: getWinId(),
+            x: pt.x,
+            y: pt.y,
+            event_type: 1, // DOWN
+            button: btn,
+            click_count: e.detail || 1,
+            modifiers: buildModifierMask(e, remoteOs),
+          },
+        });
+      });
+
+      el.addEventListener("pointermove", (e) => {
+        const { w, h } = getSize();
+        const pt = canvasCoords(e, el, w, h);
+        postToMaster({
+          type: "popup_control",
+          cmd: {
+            type: "mouse",
+            window_id: getWinId(),
+            x: pt.x,
+            y: pt.y,
+            event_type: isDragging ? 3 : 0, // DRAG : MOVE
+            button: isDragging ? dragButton : 0,
+            click_count: 0,
+            modifiers: buildModifierMask(e, remoteOs),
+          },
+        });
+      });
+
+      const endDrag = (e) => {
+        if (!isDragging) return;
+        isDragging = false;
+        const { w, h } = getSize();
+        const pt = canvasCoords(e, el, w, h);
+        const btn = e.button === 2 ? 1 : e.button === 1 ? 2 : dragButton;
+        postToMaster({
+          type: "popup_control",
+          cmd: {
+            type: "mouse",
+            window_id: getWinId(),
+            x: pt.x,
+            y: pt.y,
+            event_type: 2, // UP
+            button: btn,
+            click_count: 1,
+            modifiers: buildModifierMask(e, remoteOs),
+          },
+        });
+      };
+      el.addEventListener("pointerup", endDrag);
+      el.addEventListener("pointercancel", endDrag);
+
+      el.addEventListener(
+        "wheel",
+        (e) => {
+          e.preventDefault();
+          const { w, h } = getSize();
+          const pt = canvasCoords(e, el, w, h);
+          postToMaster({
+            type: "popup_control",
+            cmd: {
+              type: "scroll",
+              window_id: getWinId(),
+              x: pt.x,
+              y: pt.y,
+              delta_x: -e.deltaX,
+              delta_y: -e.deltaY,
+              is_continuous: e.deltaMode === 0,
+              modifiers: buildModifierMask(e, remoteOs),
+            },
+          });
+        },
+        { passive: false }
+      );
+    }
+
+    bindSurfaceInput(
+      canvas,
+      () => windowId,
+      () => ({ w: logicalWidth, h: logicalHeight })
+    );
+
+    // Keyboard + IME support
+    imeInput.addEventListener("compositionstart", () => {
+      isComposing = true;
+    });
+    imeInput.addEventListener("compositionend", (e) => {
+      isComposing = false;
+      const text = e.data || imeInput.value;
+      imeInput.value = "";
+      if (text) {
+        postToMaster({
+          type: "popup_control",
+          cmd: { type: "text_commit", window_id: windowId, text },
+        });
+      }
+    });
+    imeInput.addEventListener("input", () => {
+      if (isComposing) return;
+      const val = imeInput.value;
+      imeInput.value = "";
+      // Non-ASCII direct input (e.g. voice / emoji picker)
+      if (val && /[^\x00-\x7f]/.test(val)) {
+        postToMaster({
+          type: "popup_control",
+          cmd: { type: "text_commit", window_id: windowId, text: val },
+        });
+      }
+    });
+
+    window.addEventListener("keydown", (e) => {
+      if (isComposing || e.isComposing || e.keyCode === 229) return;
+      const kc = mapKeyCode(e);
+      if (kc === null) return;
+      const mods = buildModifierMask(e, remoteOs);
+      // Let browser paste fire for clipboard sync if needed, otherwise forward key
+      if (!isModifierOnlyCode(e.code)) {
+        e.preventDefault();
+      }
+      postToMaster({
+        type: "popup_control",
+        cmd: {
+          type: "key",
+          window_id: windowId,
+          key_code: kc,
+          is_down: true,
+          is_repeat: e.repeat,
+          modifiers: mods,
+        },
+      });
+    });
+
+    window.addEventListener("keyup", (e) => {
+      if (isComposing || e.isComposing || e.keyCode === 229) return;
+      const kc = mapKeyCode(e);
+      if (kc === null) return;
+      postToMaster({
+        type: "popup_control",
+        cmd: {
+          type: "key",
+          window_id: windowId,
+          key_code: kc,
+          is_down: false,
+          is_repeat: false,
+          modifiers: buildModifierMask(e, remoteOs),
+        },
+      });
+    });
+
+    // Quick shortcut buttons (for Cmd+W / Cmd+C / Cmd+V / Esc without triggering browser close)
+    document.querySelectorAll("[data-shortcut]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        postToMaster({ type: "popup_shortcut", shortcut: btn.dataset.shortcut });
+        imeInput.focus({ preventScroll: true });
+      });
+    });
+
+    document.getElementById("btn-dock-back").addEventListener("click", () => {
+      postToMaster({ type: "popup_dock_back" });
+      window.close();
+    });
+
+    // Debounced resize sync -> Host ResizeWindowRequest
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (!rect || rect.width < 120 || rect.height < 80) return;
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        logicalWidth = Math.round(rect.width);
+        logicalHeight = Math.round(rect.height);
+        postToMaster({
+          type: "popup_control",
+          cmd: {
+            type: "resize_window",
+            window_id: windowId,
+            width: logicalWidth,
+            height: logicalHeight,
+          },
+        });
+      }, 180);
+    });
+    ro.observe(stage);
+
+    // Drag & Drop files into independent window
+    stage.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropOverlay.hidden = false;
+    });
+    stage.addEventListener("dragleave", (e) => {
+      if (e.target === stage || e.target === dropOverlay) dropOverlay.hidden = true;
+    });
+    stage.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      dropOverlay.hidden = true;
+      const pt = canvasCoords(e);
+      const files = Array.from(e.dataTransfer?.files || []);
+      for (const f of files) {
+        const buf = await f.arrayBuffer();
+        postToMaster(
+          { type: "popup_file_drop", x: pt.x, y: pt.y, filename: f.name, buffer: buf },
+          [buf]
+        );
+      }
+    });
+
+    window.addEventListener("focus", () => {
+      postToMaster({ type: "popup_control", cmd: { type: "focus_window", window_id: windowId } });
+    });
+
+    window.addEventListener("beforeunload", () => {
+      postToMaster({ type: "popup_closed" });
+    });
+
+    // Receive live VideoFrame bitmaps & metadata from master OpenUU page
+    window.addEventListener("message", (ev) => {
+      if (ev.origin !== origin) return;
+      const msg = ev.data;
+      if (!msg || typeof msg !== "object") return;
+
+      if (msg.type === "frame" && msg.bitmap) {
+        const bmp = msg.bitmap;
+        try {
+          if (msg.targetWindowId === windowId) {
+            if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+              canvas.width = bmp.width;
+              canvas.height = bmp.height;
+            }
+            ctx.drawImage(bmp, 0, 0);
+            postToMaster({ type: "popup_frame_ack", targetWindowId: windowId });
+          } else {
+            const sub = subCanvases.get(msg.targetWindowId);
+            if (sub) {
+              if (sub.canvas.width !== bmp.width || sub.canvas.height !== bmp.height) {
+                sub.canvas.width = bmp.width;
+                sub.canvas.height = bmp.height;
+              }
+              sub.ctx.drawImage(bmp, 0, 0);
+            }
+          }
+        } finally {
+          bmp.close();
+        }
+      } else if (msg.type === "meta") {
+        if (msg.title) {
+          titleEl.textContent = msg.title;
+          document.title = `${msg.title} — OpenUU`;
+        }
+        if (msg.logicalWidth > 0) logicalWidth = msg.logicalWidth;
+        if (msg.logicalHeight > 0) logicalHeight = msg.logicalHeight;
+        if (msg.iconB64 && msg.iconB64 !== rawIconB64) {
+          rawIconB64 = msg.iconB64;
+          iconEl.src = `data:image/png;base64,${rawIconB64}`;
+          updateFaviconWithBadge();
+        }
+        if (typeof msg.badgeText === "string" && msg.badgeText !== badgeText) {
+          badgeText = msg.badgeText;
+          updateFaviconWithBadge();
+        }
+      } else if (msg.type === "telemetry") {
+        linkPill.className = `link-pill ${msg.p2pActive ? "p2p" : "relay"}`;
+        linkText.textContent = msg.label || (msg.p2pActive ? "P2P" : "Relay");
+      } else if (msg.type === "cursor") {
+        canvas.style.cursor = msg.cssCursor || "default";
+      } else if (msg.type === "subwindows") {
+        const activeIds = new Set();
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = logicalWidth > 0 ? rect.width / logicalWidth : 1;
+        const scaleY = logicalHeight > 0 ? rect.height / logicalHeight : 1;
+
+        for (const sw of msg.windows || []) {
+          activeIds.add(sw.window_id);
+          let entry = subCanvases.get(sw.window_id);
+          if (!entry) {
+            const sc = document.createElement("canvas");
+            sc.className = "subwindow-canvas";
+            sublayer.appendChild(sc);
+            const sctx = sc.getContext("2d");
+            entry = { canvas: sc, ctx: sctx, w: sw.width || 200, h: sw.height || 200 };
+            subCanvases.set(sw.window_id, entry);
+            bindSurfaceInput(
+              sc,
+              () => sw.window_id,
+              () => ({ w: entry.w, h: entry.h })
+            );
+          }
+          entry.w = sw.width || entry.w;
+          entry.h = sw.height || entry.h;
+          const swW = Math.round(entry.w * scaleX);
+          const swH = Math.round(entry.h * scaleY);
+          // Clamp floating menus inside the browser popup viewport bounds
+          const left = Math.max(0, Math.min(stage.clientWidth - swW, Math.round(sw.rel_x * scaleX)));
+          const top = Math.max(0, Math.min(stage.clientHeight - swH, Math.round(sw.rel_y * scaleY)));
+          entry.canvas.style.left = `${left}px`;
+          entry.canvas.style.top = `${top}px`;
+          entry.canvas.style.width = `${swW}px`;
+          entry.canvas.style.height = `${swH}px`;
+          entry.canvas.style.zIndex = String(10 + (sw.z_order || 1));
+        }
+        for (const [id, entry] of subCanvases.entries()) {
+          if (!activeIds.has(id)) {
+            entry.canvas.remove();
+            subCanvases.delete(id);
+          }
+        }
+      } else if (msg.type === "close_window") {
+        window.close();
+      }
+    });
+
+    postToMaster({ type: "popup_ready" });
+  </script>
+</body>
+</html>

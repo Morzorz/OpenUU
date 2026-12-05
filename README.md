@@ -95,6 +95,7 @@ With traditional remote desktop tools, even checking a chat message, editing a f
 | **Windows** | ✅ Supported | ✅ Supported | Available (Windows 10 / 11, Single-App Window + Full Desktop) |
 | **iOS / iPadOS** | ✅ Supported | — | Available (Native hardware decoding on iPhone & iPad) |
 | **Android** | ✅ Supported | ✅ Supported | Available (Dual-mode host: Basic Full-Screen + Multi-Window App Streaming) |
+| **Web Browser (Experimental)** | 🧪 Experimental (`exp/web-client`) | — | Zero-install browser client (`/web/`): `iroh` WASM signaling/fallback + WebRTC P2P direct upgrade + WebCodecs + Pop-Out Windows & optional Chrome/Edge PWA |
 
 > If you find OpenUU useful, please give the repo a **Star ⭐**. Feel free to open an [Issue](https://github.com/onekb/OpenUU/issues) for additional platform requests (such as Linux) or technical proposals.
 
@@ -211,8 +212,16 @@ chmod +x scripts/build-ios.sh
 # Output: ./build/OpenUUMobile-iOS.app (device) and ./build/OpenUUMobile-Sim.app (simulator)
 ```
 
+### Experimental Web Client (WASM + Static Assets)
+```bash
+chmod +x scripts/build-web.sh
+./scripts/build-web.sh
+# Output: ./deploy/cloudflare-worker/public/web/ (serve statically, e.g. python3 -m http.server 8080 -d deploy/cloudflare-worker/public)
+```
+
 ### Repository Structure
-- `crates/openuu-core`: Cross-platform Rust core (multi-path racing transport, TLS 1.3 + Ed25519 channel-bound auth)
+- `crates/openuu-core`: Cross-platform Rust core (multi-path racing transport, TLS 1.3 + Ed25519 channel-bound auth, pure-Rust `str0m` WebRTC P2P Host upgrade)
+- `crates/openuu-web`: Experimental WebAssembly (`wasm32-unknown-unknown`) client core (`iroh` + `rustls-rustcrypto` + Protobuf codec)
 - `crates/openuu-coord`: Lightweight 9-digit device-code signaling server
 - `crates/openuu-cli`: CLI connectivity testing and debugging tool
 - `proto/openuu.proto`: Cross-platform Protobuf v3 control protocol (H.264 / HEVC)

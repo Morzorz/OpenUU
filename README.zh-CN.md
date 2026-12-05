@@ -97,6 +97,7 @@
 | **Windows** | ✅ 支持 | ✅ 支持 | 已可用（Windows 10 / 11，支持单应用窗口 + 整屏桌面） |
 | **iOS / iPadOS** | ✅ 支持 | — | 已可用（iPhone & iPad 原生硬解） |
 | **Android** | ✅ 支持 | ✅ 支持 | 已可用（双模式被控：基础整屏 + 多应用多独立窗口 / 分身直开） |
+| **Web 浏览器（实验版）** | 🧪 实验支持（`exp/web-client`） | — | 免安装网页端（`/web/`）：复用现有节点 `iroh` WASM 敲门兜底 + WebRTC P2P 直连升级 + WebCodecs 硬解 + 独立弹出窗口与可选 Chrome/Edge 桌面应用（PWA） |
 
 > 欢迎点击右上角 **Star ⭐** 支持项目持续迭代，更多平台需求（如 Linux 端）或技术方案欢迎提交 [Issue](https://github.com/onekb/OpenUU/issues) 讨论。
 
@@ -213,8 +214,16 @@ chmod +x scripts/build-ios.sh
 # 产物位置：./build/OpenUUMobile-iOS.app（真机）与 ./build/OpenUUMobile-Sim.app（模拟器）
 ```
 
+### 实验性网页客户端（WASM + 静态资源）
+```bash
+chmod +x scripts/build-web.sh
+./scripts/build-web.sh
+# 产物位置：./deploy/cloudflare-worker/public/web/（任意静态 HTTP 服务即可预览，如 python3 -m http.server 8080 -d deploy/cloudflare-worker/public）
+```
+
 ### 目录说明
-- `crates/openuu-core`：Rust 跨平台核心（五层自动兜底传输、TLS 1.3 + Ed25519 信道绑定鉴权）
+- `crates/openuu-core`：Rust 跨平台核心（五层自动兜底传输、TLS 1.3 + Ed25519 信道绑定鉴权、纯 Rust `str0m` WebRTC P2P 被控端直连升级）
+- `crates/openuu-web`：实验性 WebAssembly（`wasm32-unknown-unknown`）网页端内核（`iroh` + `rustls-rustcrypto` + Protobuf 编解码）
 - `crates/openuu-coord`：轻量级 9 位设备码寻址服务
 - `crates/openuu-cli`：命令行连通性测试与调试工具
 - `proto/openuu.proto`：跨平台 Protobuf v3 控制协议（H.264 / HEVC 双编码支持）

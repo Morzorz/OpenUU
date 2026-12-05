@@ -5,9 +5,12 @@ members = [
     "crates/openuu-cli",
     "crates/openuu-coord",
 ]
+exclude = [
+    "crates/openuu-web",
+]
 
 [workspace.package]
-version = "0.7.21"
+version = "0.8.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/onekb/OpenUU"

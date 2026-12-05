@@ -55,6 +55,38 @@ if [ -f "$ROOT_DIR/build/OpenUU-Windows-x64.zip" ]; then
   cp "$ROOT_DIR/build/OpenUU-Windows-x64.zip" "$REL_DIR/OpenUU-v${VERSION}-Windows-x64.zip"
 fi
 
+if [ -f "$ROOT_DIR/deploy/cloudflare-worker/public/web/pkg/openuu_web_bg.wasm" ]; then
+  echo "==> Packaging OpenUU-v${VERSION}-Web-Client.zip (Experimental Static Web Client)..."
+  WEB_STAGE="$(mktemp -d "/tmp/openuu-web-stage.XXXXXX")"
+  mkdir -p "$WEB_STAGE/web" "$WEB_STAGE/assets"
+  ditto "$ROOT_DIR/deploy/cloudflare-worker/public/web" "$WEB_STAGE/web"
+  ditto "$ROOT_DIR/deploy/cloudflare-worker/public/assets" "$WEB_STAGE/assets"
+  cp "$ROOT_DIR/deploy/cloudflare-worker/public/favicon.png" "$WEB_STAGE/favicon.png"
+  cat > "$WEB_STAGE/README.txt" << 'WEBEOF'
+OpenUU Experimental Web Client (Static Bundle)
+=============================================
+
+Quick local preview (no npm/build tools required):
+  python3 -m http.server 8080 --bind 127.0.0.1
+Then open:
+  http://127.0.0.1:8080/web/
+
+Deploy on any static host (Cloudflare Workers/Pages, GitHub Pages, Nginx, Caddy):
+  Serve this folder as the web root and visit /web/ over HTTPS.
+  In Chrome / Edge, click "Install Desktop App" in the top bar for clean
+  address-bar-free pop-out independent windows (PWA standalone mode).
+
+Note:
+  For zero-relay WebRTC P2P direct upgrade, upgrade the remote OpenUU Host to
+  v0.8.0-exp.1 (branch `exp/web-client`). Older Hosts still work over iroh-relay.
+WEBEOF
+  (
+    cd "$WEB_STAGE"
+    zip -rq "$REL_DIR/OpenUU-v${VERSION}-Web-Client.zip" .
+  )
+  rm -rf "$WEB_STAGE"
+fi
+
 echo "==> 4/4 Generating SHA256SUMS.txt ..."
 (
   cd "$REL_DIR"

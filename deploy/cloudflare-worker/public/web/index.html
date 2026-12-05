@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenUU Web (实验版) — 浏览器直连远控与独立窗口</title>
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="description" content="OpenUU Experimental Web Client — zero-install browser remote control with WebRTC P2P direct upgrade, WebCodecs hardware decoding, and independent pop-out windows." />
+  <link rel="manifest" href="./manifest.webmanifest?v=0.8.0-exp1" />
+  <link rel="icon" type="image/png" href="/favicon.png" />
+  <link rel="apple-touch-icon" href="/assets/logo-192.png" />
+  <link rel="stylesheet" href="./styles.css?v=0.8.0-exp1" />
+</head>
+<body>
+  <!-- ======================================================================
+       TOPBAR (PWA Window Controls Overlay Aware)
+       ====================================================================== -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <a href="/web/" class="brand-link">
+        <img src="/assets/logo-192.png" alt="OpenUU" />
+        <span>OpenUU Web</span>
+      </a>
+      <span class="exp-pill" data-i18n="expBadge">实验性功能 v0.8.0-exp</span>
+    </div>
+
+    <div class="topbar-center" id="session-telemetry-bar" hidden>
+      <span id="host-name-badge" class="hud-pill">Host</span>
+      <span id="link-mode-pill" class="link-pill">
+        <span class="link-dot"></span>
+        <span id="link-mode-text">正在竞速 P2P...</span>
+      </span>
+      <span id="video-hud-pill" class="hud-pill">-- FPS · --</span>
+    </div>
+
+    <div class="topbar-right">
+      <button type="button" id="btn-install-pwa" class="btn btn-pwa" hidden>
+        <span>⬇</span>
+        <span data-i18n="installPwa">安装为桌面应用（无地址栏独立窗）</span>
+      </button>
+
+      <div id="session-top-actions" class="topbar-right" hidden>
+        <select id="sel-quality" class="select-pill" aria-label="Stream Quality">
+          <option value="0" data-i18n="qualityAuto">画质：自动</option>
+          <option value="1" data-i18n="qualityHigh">画质：高清</option>
+          <option value="2" data-i18n="qualityBalanced">画质：均衡</option>
+          <option value="3" data-i18n="qualitySmooth">画质：流畅</option>
+          <option value="4" data-i18n="qualityLow">画质：省流</option>
+        </select>
+        <button type="button" id="btn-audio-toggle" class="btn">
+          <span id="audio-toggle-label" data-i18n="audioOff">声音：关</span>
+        </button>
+        <button type="button" id="btn-mute-host" class="btn" hidden>
+          <span id="mute-host-label" data-i18n="muteHostOff">被控端外放中</span>
+        </button>
+        <button type="button" id="btn-clipboard-sync" class="btn" data-i18n="clipboardSync">同步剪贴板</button>
+        <button type="button" id="btn-fullscreen" class="btn" data-i18n="fullscreen">沉浸全屏 (锁键)</button>
+        <button type="button" id="btn-disconnect" class="btn btn-danger" data-i18n="disconnect">断开连接</button>
+      </div>
+
+      <button type="button" id="btn-lang-switch" class="btn">EN / 中文</button>
+      <a href="/" class="btn" id="btn-back-home" data-i18n="backHome">返回官网</a>
+    </div>
+  </header>
+
+  <!-- ======================================================================
+       VIEW 1: CONNECT HUB
+       ====================================================================== -->
+  <section id="connect-screen" class="connect-screen">
+    <div class="connect-shell">
+      <div id="pwa-tip-bar" class="pwa-tip-bar" hidden>
+        <span data-i18n="pwaBannerTip">推荐：将 OpenUU Web 安装为 Chrome/Edge 应用，拆出的独立窗口将彻底隐藏地址栏！</span>
+        <button type="button" id="btn-install-pwa-banner" class="btn btn-pwa btn-xs" data-i18n="installNow">一键安装</button>
+      </div>
+
+      <div class="hero-head">
+        <h1 data-i18n="heroTitle">在浏览器里直连你的远端电脑</h1>
+        <p data-i18n="heroSub">零新增服务器 · 复用现有节点敲门 · 局域网 / IPv6 / 普通宽带自动升级 WebRTC P2P 直连，双对称 NAT 自动回退加密中继。</p>
+      </div>
+
+      <div class="connect-grid">
+        <div class="card">
+          <div class="tabs" role="tablist">
+            <button type="button" class="tab-btn active" id="tab-code" role="tab" aria-selected="true" data-i18n="tabCode">9 位设备码连接</button>
+            <button type="button" class="tab-btn" id="tab-ticket" role="tab" aria-selected="false" data-i18n="tabTicket">粘贴 openuu:// 连接串</button>
+          </div>
+
+          <form id="connect-form">
+            <div id="panel-code">
+              <div class="field">
+                <label for="input-code" data-i18n="codeLabel">远端 9 位设备码</label>
+                <input
+                  id="input-code"
+                  class="code-input"
+                  type="text"
+                  inputmode="numeric"
+                  maxlength="13"
+                  autocomplete="off"
+                  data-i18n-placeholder="codePlaceholder"
+                  placeholder="例如 123 456 789"
+                />
+              </div>
+              <div class="field">
+                <label for="input-pin" data-i18n="pinLabel">访问密码</label>
+                <input
+                  id="input-pin"
+                  type="password"
+                  autocomplete="off"
+                  data-i18n-placeholder="pinPlaceholder"
+                  placeholder="输入远端主机显示的访问密码"
+                />
+              </div>
+            </div>
+
+            <div id="panel-ticket" hidden>
+              <div class="field">
+                <label for="input-ticket" data-i18n="ticketLabel">openuu:// 连接串</label>
+                <textarea
+                  id="input-ticket"
+                  rows="3"
+                  data-i18n-placeholder="ticketPlaceholder"
+                  placeholder="粘贴被控端复制的 openuu://... 直连票据"
+                ></textarea>
+              </div>
+              <div class="field">
+                <label for="input-ticket-pin" data-i18n="pinLabel">访问密码</label>
+                <input
+                  id="input-ticket-pin"
+                  type="password"
+                  autocomplete="off"
+                  data-i18n-placeholder="pinPlaceholder"
+                  placeholder="输入远端主机显示的访问密码"
+                />
+                <span class="field-hint" data-i18n="ticketPinHint">首次连接需填写访问密码；被控端信任本浏览器后下次可留空免密直连</span>
+              </div>
+            </div>
+
+            <button type="submit" id="btn-connect" class="btn btn-primary connect-submit" data-i18n="connectBtn">立即连接</button>
+
+            <div id="connect-status" class="status-banner" hidden></div>
+
+            <details class="advanced-box">
+              <summary data-i18n="advancedToggle">高级网络配置（自建节点 / 自定义 TURN）</summary>
+              <div class="advanced-grid">
+                <div class="field full">
+                  <label for="input-coord-url" data-i18n="coordUrlLabel">寻址服务 (Coord URL)</label>
+                  <input id="input-coord-url" type="url" value="https://openuu.1kb.ren" />
+                </div>
+                <div class="field">
+                  <label for="input-relay-url" data-i18n="relayUrlLabel">中继节点 (Relay URL)</label>
+                  <input id="input-relay-url" type="url" value="https://openuu-relay.1kb.ren" />
+                </div>
+                <div class="field">
+                  <label for="input-relay-token" data-i18n="relayTokenLabel">中继令牌 (Relay Auth Token)</label>
+                  <input id="input-relay-token" type="text" value="openuu-public-relay-fair-use" />
+                </div>
+                <div class="field full">
+                  <label for="input-turn-url" data-i18n="turnUrlLabel">可选自定义 TURN（如自建 Coturn / Cloudflare TURN）</label>
+                  <input id="input-turn-url" type="text" placeholder="turn:turn.example.com:3478" />
+                </div>
+                <div class="field">
+                  <label for="input-turn-user" data-i18n="turnUserLabel">TURN 用户名</label>
+                  <input id="input-turn-user" type="text" autocomplete="off" />
+                </div>
+                <div class="field">
+                  <label for="input-turn-cred" data-i18n="turnCredLabel">TURN 凭证</label>
+                  <input id="input-turn-cred" type="password" autocomplete="off" />
+                </div>
+              </div>
+            </details>
+          </form>
+        </div>
+
+        <div class="side-stack">
+          <div class="card">
+            <h2 class="card-title" data-i18n="recentTitle">最近连接设备</h2>
+            <div id="recent-list" class="recent-list"></div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title" data-i18n="browserHintTitle">网页端独立窗口与能力说明</h2>
+            <p class="hint-box" data-i18n="browserHintBody">
+              支持 WebCodecs 硬解、中文输入法直打、拆出多个本机独立窗口（安装为 Chrome/Edge 桌面应用可彻底去掉地址栏）。注：非全屏下浏览器会保留 Cmd/Ctrl+W 关窗键，请优先使用工具栏快捷按钮。
+            </p>
+            <div id="browser-capability-pill" class="cap-pill">检查浏览器能力...</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================================================================
+       VIEW 2: CONNECTED MULTI-WINDOW WORKBENCH
+       ====================================================================== -->
+  <section id="workbench" class="workbench" hidden>
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-head">
+        <span data-i18n="sidebarApps">远端应用</span>
+        <button type="button" id="btn-refresh-apps" class="btn btn-xs" data-i18n="refreshApps">刷新</button>
+      </div>
+      <div id="app-list" class="app-list"></div>
+    </aside>
+
+    <div class="stage-col">
+      <div class="win-tabs-bar">
+        <div id="win-tabs-list" class="win-tabs-list"></div>
+        <div id="win-stage-actions" class="win-stage-actions" hidden>
+          <button type="button" id="btn-popout-active" class="btn btn-xs">↗ <span data-i18n="popOutWindow">拆出独立窗口</span></button>
+          <button type="button" id="btn-pip-active" class="btn btn-xs">📌 <span data-i18n="pipWindow">置顶小窗 (PiP)</span></button>
+        </div>
+      </div>
+
+      <div id="viewport-wrap" class="viewport-wrap">
+        <div id="empty-stage" class="empty-stage">
+          <h2 data-i18n="emptyStageTitle">已连接，选择左侧应用或整屏桌面开始控制</h2>
+          <p data-i18n="emptyStageSub">点击任意应用右侧的 ↗ 图标，可直接把远端软件拆成独立的本机系统窗口并排使用。</p>
+        </div>
+
+        <div id="canvas-host" class="canvas-host" hidden>
+          <canvas id="stage-canvas" class="remote-canvas" tabindex="0"></canvas>
+          <div id="stage-sublayer" class="subwindow-layer"></div>
+        </div>
+
+        <div id="stage-drop-overlay" class="drop-overlay" hidden data-i18n="dropFilesHere">松手将文件直接传到远端窗口</div>
+      </div>
+
+      <footer class="shortcut-bar">
+        <div class="shortcut-group">
+          <span data-i18n="shortcutTip">快捷发送至远端：</span>
+          <button type="button" class="btn btn-xs" data-shortcut="cmd_w">⌘W</button>
+          <button type="button" class="btn btn-xs" data-shortcut="cmd_c">⌘C</button>
+          <button type="button" class="btn btn-xs" data-shortcut="cmd_v">⌘V</button>
+          <button type="button" class="btn btn-xs" data-shortcut="cmd_tab">⌘Tab</button>
+          <button type="button" class="btn btn-xs" data-shortcut="cmd_space">⌘Space</button>
+          <button type="button" class="btn btn-xs" data-shortcut="esc">Esc</button>
+        </div>
+        <div class="shortcut-group">
+          <button type="button" id="btn-focus-ime" class="btn btn-xs" data-i18n="imeHint">点此或直接打字（支持中文输入法）</button>
+        </div>
+      </footer>
+    </div>
+  </section>
+
+  <textarea id="stage-ime" class="ime-proxy" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+  <div id="toast-container" class="toast-container"></div>
+
+  <script type="module" src="./app.js?v=0.8.0-exp1"></script>
+</body>
+</html>

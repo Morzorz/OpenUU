@@ -1,0 +1,1580 @@
+// OpenUU Experimental Web Client — Main Application Orchestrator
+// Features:
+// - Scheme B Hybrid Transport (iroh WASM signaling/fallback + WebRTC P2P direct upgrade)
+// - WebCodecs hardware H.264 / HEVC video decoding + AAC-LC / PCM audio playback
+// - Multi-window workbench + Pop-Out Independent OS Windows (`window.open` + PWA standalone)
+// - Always-on-top Document Picture-in-Picture (Chrome/Edge 116+)
+// - Native CJK IME input, cross-OS shortcut translation, clipboard sync, drag-drop file transfer
+
+import { detectLang, setLang, t } from "./i18n.js?v=0.8.0-exp1";
+import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp1";
+import {
+  probeHevcWebCodecsSupport,
+  WindowVideoDecoder,
+  RemoteAudioPlayer,
+} from "./media.js?v=0.8.0-exp1";
+import {
+  OpenUUHybridClient,
+  DEFAULT_COORD_URL,
+  DEFAULT_RELAY_URL,
+  DEFAULT_RELAY_AUTH_TOKEN,
+} from "./transport.js?v=0.8.0-exp1";
+
+const FULL_DESKTOP_BUNDLE_ID = "__openuu_full_desktop__";
+const FULL_DESKTOP_WINDOW_ID = 0x7fffff00;
+const RECENT_STORAGE_KEY = "openuu_web_recent_v1";
+const NET_CFG_STORAGE_KEY = "openuu_web_netcfg_v1";
+
+const state = {
+  lang: detectLang(),
+  connectMode: "code", // "code" | "ticket"
+  deferredPwaPrompt: null,
+  client: null,
+  remoteOs: "macos",
+  remoteName: "",
+  hevcSupported: false,
+  audioEnabled: false,
+  muteHost: false,
+  apps: [],
+  appBadges: new Map(), // bundle_id -> badge_text
+  // Remote windows discovered via WindowTopologyUpdate or StartSessionResponse
+  windows: new Map(), // window_id -> { window_id, parent_window_id, kind, rel_x, rel_y, width, height, title, icon_png_b64, bundle_id }
+  openMainWindows: new Set(), // main window_ids opened in workbench or popped out
+  activeWindowId: 0,
+  decoders: new Map(), // window_id -> WindowVideoDecoder
+  audioPlayer: new RemoteAudioPlayer(),
+  // Independent OS pop-out windows (window_id -> { win, ready, frameInFlight })
+  popups: new Map(),
+  // Active Document Picture-in-Picture window (only 1 allowed per browser origin)
+  pipState: null, // { windowId, pipWin, canvas, ctx }
+  pendingPopOutBundle: null,
+  stageSubCanvases: new Map(),
+  telemetry: { mode: "racing", p2pActive: false, rttMs: 0 },
+  lastHud: { fps: 0, width: 0, height: 0, codecName: "H.264", bitrateMbps: 0 },
+  isDragging: false,
+  dragButton: 0,
+  isComposing: false,
+};
+
+// DOM references
+const el = {
+  connectScreen: document.getElementById("connect-screen"),
+  workbench: document.getElementById("workbench"),
+  sessionTelemetryBar: document.getElementById("session-telemetry-bar"),
+  sessionTopActions: document.getElementById("session-top-actions"),
+  hostNameBadge: document.getElementById("host-name-badge"),
+  linkModePill: document.getElementById("link-mode-pill"),
+  linkModeText: document.getElementById("link-mode-text"),
+  videoHudPill: document.getElementById("video-hud-pill"),
+  btnInstallPwa: document.getElementById("btn-install-pwa"),
+  btnInstallPwaBanner: document.getElementById("btn-install-pwa-banner"),
+  pwaTipBar: document.getElementById("pwa-tip-bar"),
+  btnLangSwitch: document.getElementById("btn-lang-switch"),
+  tabCode: document.getElementById("tab-code"),
+  tabTicket: document.getElementById("tab-ticket"),
+  panelCode: document.getElementById("panel-code"),
+  panelTicket: document.getElementById("panel-ticket"),
+  connectForm: document.getElementById("connect-form"),
+  inputCode: document.getElementById("input-code"),
+  inputPin: document.getElementById("input-pin"),
+  inputTicket: document.getElementById("input-ticket"),
+  inputTicketPin: document.getElementById("input-ticket-pin"),
+  inputCoordUrl: document.getElementById("input-coord-url"),
+  inputRelayUrl: document.getElementById("input-relay-url"),
+  inputRelayToken: document.getElementById("input-relay-token"),
+  inputTurnUrl: document.getElementById("input-turn-url"),
+  inputTurnUser: document.getElementById("input-turn-user"),
+  inputTurnCred: document.getElementById("input-turn-cred"),
+  btnConnect: document.getElementById("btn-connect"),
+  connectStatus: document.getElementById("connect-status"),
+  recentList: document.getElementById("recent-list"),
+  capPill: document.getElementById("browser-capability-pill"),
+  appList: document.getElementById("app-list"),
+  btnRefreshApps: document.getElementById("btn-refresh-apps"),
+  winTabsList: document.getElementById("win-tabs-list"),
+  winStageActions: document.getElementById("win-stage-actions"),
+  btnPopoutActive: document.getElementById("btn-popout-active"),
+  btnPipActive: document.getElementById("btn-pip-active"),
+  viewportWrap: document.getElementById("viewport-wrap"),
+  emptyStage: document.getElementById("empty-stage"),
+  canvasHost: document.getElementById("canvas-host"),
+  stageCanvas: document.getElementById("stage-canvas"),
+  stageSublayer: document.getElementById("stage-sublayer"),
+  stageDropOverlay: document.getElementById("stage-drop-overlay"),
+  stageIme: document.getElementById("stage-ime"),
+  selQuality: document.getElementById("sel-quality"),
+  btnAudioToggle: document.getElementById("btn-audio-toggle"),
+  audioToggleLabel: document.getElementById("audio-toggle-label"),
+  btnMuteHost: document.getElementById("btn-mute-host"),
+  muteHostLabel: document.getElementById("mute-host-label"),
+  btnClipboardSync: document.getElementById("btn-clipboard-sync"),
+  btnFullscreen: document.getElementById("btn-fullscreen"),
+  btnDisconnect: document.getElementById("btn-disconnect"),
+  btnFocusIme: document.getElementById("btn-focus-ime"),
+  toastContainer: document.getElementById("toast-container"),
+};
+
+const stageCtx = el.stageCanvas.getContext("2d", { alpha: false, desynchronized: true });
+
+// ============================================================================
+// Localization & UI Helpers
+// ============================================================================
+
+function applyI18n() {
+  document.title = t("title", state.lang);
+  document.documentElement.lang = state.lang;
+  document.querySelectorAll("[data-i18n]").forEach((node) => {
+    node.textContent = t(node.dataset.i18n, state.lang);
+  });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((node) => {
+    node.placeholder = t(node.dataset.i18nPlaceholder, state.lang);
+  });
+  renderBrowserCapabilities();
+  renderRecentDevices();
+  renderTelemetryBadge();
+  renderAudioButtons();
+}
+
+function showToast(message) {
+  const div = document.createElement("div");
+  div.className = "toast";
+  div.textContent = message;
+  el.toastContainer.appendChild(div);
+  setTimeout(() => {
+    div.remove();
+  }, 3400);
+}
+
+function setConnectStatus(message, isError = false) {
+  if (!message) {
+    el.connectStatus.hidden = true;
+    return;
+  }
+  el.connectStatus.hidden = false;
+  el.connectStatus.className = isError ? "status-banner error" : "status-banner";
+  el.connectStatus.textContent = message;
+}
+
+function formatCodeInput(raw) {
+  const digits = String(raw || "").replace(/[^0-9]/g, "").slice(0, 9);
+  return digits.replace(/(\d{3})(?=\d)/g, "$1 ").trim();
+}
+
+function renderBrowserCapabilities() {
+  const hasWebCodecs = typeof VideoDecoder !== "undefined";
+  const hasWebRtc = typeof RTCPeerConnection !== "undefined";
+  if (hasWebCodecs && hasWebRtc) {
+    el.capPill.className = "cap-pill";
+    const hevcNote = state.hevcSupported ? " · HEVC + H.264" : " · H.264";
+    el.capPill.textContent = `✓ ${t("capabilityOk", state.lang)}${hevcNote}`;
+  } else {
+    el.capPill.className = "cap-pill warn";
+    el.capPill.textContent = t("capabilityNoWebCodecs", state.lang);
+  }
+}
+
+// ============================================================================
+// PWA Install & Service Worker
+// ============================================================================
+
+function isRunningStandalonePwa() {
+  return (
+    window.matchMedia("(display-mode: standalone)").matches ||
+    window.matchMedia("(display-mode: window-controls-overlay)").matches ||
+    window.navigator.standalone === true
+  );
+}
+
+function initPwa() {
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("./sw.js", { scope: "/web/" }).catch(() => {});
+  }
+
+  window.addEventListener("beforeinstallprompt", (ev) => {
+    ev.preventDefault();
+    state.deferredPwaPrompt = ev;
+    if (!isRunningStandalonePwa()) {
+      el.btnInstallPwa.hidden = false;
+      el.pwaTipBar.hidden = false;
+    }
+  });
+
+  window.addEventListener("appinstalled", () => {
+    state.deferredPwaPrompt = null;
+    el.btnInstallPwa.hidden = true;
+    el.pwaTipBar.hidden = true;
+    showToast(t("installedPwa", state.lang));
+  });
+
+  const triggerInstall = async () => {
+    if (!state.deferredPwaPrompt) return;
+    state.deferredPwaPrompt.prompt();
+    try {
+      await state.deferredPwaPrompt.userChoice;
+    } catch {}
+    state.deferredPwaPrompt = null;
+    el.btnInstallPwa.hidden = true;
+    el.pwaTipBar.hidden = true;
+  };
+  el.btnInstallPwa.addEventListener("click", triggerInstall);
+  el.btnInstallPwaBanner.addEventListener("click", triggerInstall);
+}
+
+// ============================================================================
+// Recent Devices & Advanced Network Config Persistence
+// ============================================================================
+
+function loadNetConfig() {
+  try {
+    const raw = localStorage.getItem(NET_CFG_STORAGE_KEY);
+    if (!raw) return;
+    const cfg = JSON.parse(raw);
+    if (cfg.coordUrl) el.inputCoordUrl.value = cfg.coordUrl;
+    if (cfg.relayUrl) el.inputRelayUrl.value = cfg.relayUrl;
+    if (typeof cfg.relayAuthToken === "string") el.inputRelayToken.value = cfg.relayAuthToken;
+    if (cfg.turnUrl) el.inputTurnUrl.value = cfg.turnUrl;
+    if (cfg.turnUser) el.inputTurnUser.value = cfg.turnUser;
+    if (cfg.turnCred) el.inputTurnCred.value = cfg.turnCred;
+  } catch {}
+}
+
+function saveNetConfig() {
+  try {
+    localStorage.setItem(
+      NET_CFG_STORAGE_KEY,
+      JSON.stringify({
+        coordUrl: el.inputCoordUrl.value.trim() || DEFAULT_COORD_URL,
+        relayUrl: el.inputRelayUrl.value.trim() || DEFAULT_RELAY_URL,
+        relayAuthToken: el.inputRelayToken.value.trim(),
+        turnUrl: el.inputTurnUrl.value.trim(),
+        turnUser: el.inputTurnUser.value.trim(),
+        turnCred: el.inputTurnCred.value.trim(),
+      })
+    );
+  } catch {}
+}
+
+function loadRecentDevices() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(RECENT_STORAGE_KEY) || "[]");
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentDevice(entry) {
+  const list = loadRecentDevices().filter(
+    (x) => x.key !== entry.key
+  );
+  list.unshift({ ...entry, lastConnectedMs: Date.now() });
+  try {
+    localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(list.slice(0, 8)));
+  } catch {}
+  renderRecentDevices();
+}
+
+function removeRecentDevice(key) {
+  const list = loadRecentDevices().filter((x) => x.key !== key);
+  try {
+    localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(list));
+  } catch {}
+  renderRecentDevices();
+}
+
+function renderRecentDevices() {
+  const list = loadRecentDevices();
+  el.recentList.innerHTML = "";
+  if (list.length === 0) {
+    const p = document.createElement("div");
+    p.className = "hint-box";
+    p.textContent = t("recentEmpty", state.lang);
+    el.recentList.appendChild(p);
+    return;
+  }
+  for (const item of list) {
+    const row = document.createElement("div");
+    row.className = "recent-item";
+    const meta = document.createElement("div");
+    meta.className = "recent-meta";
+    const name = document.createElement("div");
+    name.className = "recent-name";
+    name.textContent = item.name || item.code || "OpenUU Host";
+    const sub = document.createElement("div");
+    sub.className = "recent-sub";
+    sub.textContent = item.mode === "ticket" ? "openuu:// ticket" : formatCodeInput(item.code);
+    meta.append(name, sub);
+
+    const rm = document.createElement("button");
+    rm.type = "button";
+    rm.className = "btn btn-xs";
+    rm.textContent = t("removeRecent", state.lang);
+    rm.addEventListener("click", (e) => {
+      e.stopPropagation();
+      removeRecentDevice(item.key);
+    });
+
+    row.addEventListener("click", () => {
+      if (item.mode === "ticket" && item.ticket) {
+        switchConnectTab("ticket");
+        el.inputTicket.value = item.ticket;
+        el.inputTicketPin.value = item.pin || "";
+      } else {
+        switchConnectTab("code");
+        el.inputCode.value = formatCodeInput(item.code || "");
+        el.inputPin.value = item.pin || "";
+      }
+    });
+
+    row.append(meta, rm);
+    el.recentList.appendChild(row);
+  }
+}
+
+function switchConnectTab(mode) {
+  state.connectMode = mode;
+  const isCode = mode === "code";
+  el.tabCode.classList.toggle("active", isCode);
+  el.tabCode.setAttribute("aria-selected", String(isCode));
+  el.tabTicket.classList.toggle("active", !isCode);
+  el.tabTicket.setAttribute("aria-selected", String(!isCode));
+  el.panelCode.hidden = !isCode;
+  el.panelTicket.hidden = isCode;
+}
+
+// ============================================================================
+// Telemetry & Session Controls
+// ============================================================================
+
+function formatLinkLabel(tel) {
+  let base = t("modeRacing", state.lang);
+  if (tel.mode === "p2p_lan") base = t("modeP2pLan", state.lang);
+  else if (tel.mode === "p2p_wan") base = t("modeP2pWan", state.lang);
+  else if (tel.mode === "relay") base = t("modeRelay", state.lang);
+  return tel.rttMs > 0 ? `${base} · ${tel.rttMs}ms` : base;
+}
+
+function renderTelemetryBadge() {
+  const tel = state.telemetry;
+  const label = formatLinkLabel(tel);
+  el.linkModePill.className = `link-pill ${tel.p2pActive ? "p2p" : tel.mode === "relay" ? "relay" : ""}`;
+  el.linkModeText.textContent = label;
+
+  // Broadcast live link status to all open independent pop-out windows
+  for (const [, p] of state.popups.entries()) {
+    if (p.win && !p.win.closed && p.ready) {
+      p.win.postMessage({ type: "telemetry", p2pActive: tel.p2pActive, label }, window.location.origin);
+    }
+  }
+}
+
+function renderHud() {
+  const h = state.lastHud;
+  const mbps = h.bitrateMbps > 0 ? ` · ${h.bitrateMbps.toFixed(1)} Mbps` : "";
+  const dims = h.width > 0 ? `${h.width}×${h.height}` : "--";
+  el.videoHudPill.textContent = `${h.fps} FPS · ${dims} · ${h.codecName}${mbps}`;
+}
+
+function renderAudioButtons() {
+  el.audioToggleLabel.textContent = t(state.audioEnabled ? "audioOn" : "audioOff", state.lang);
+  el.btnMuteHost.hidden = !state.audioEnabled;
+  el.muteHostLabel.textContent = t(state.muteHost ? "muteHostOn" : "muteHostOff", state.lang);
+}
+
+function sendStreamQuality(mode) {
+  if (!state.client) return;
+  const presets = {
+    0: { max_long_edge: 0, max_fps: 0, max_bitrate_kbps: 0 },
+    1: { max_long_edge: 2560, max_fps: 60, max_bitrate_kbps: 14000 },
+    2: { max_long_edge: 1920, max_fps: 45, max_bitrate_kbps: 6000 },
+    3: { max_long_edge: 1280, max_fps: 30, max_bitrate_kbps: 2800 },
+    4: { max_long_edge: 960, max_fps: 24, max_bitrate_kbps: 1400 },
+  };
+  const p = presets[mode] || presets[0];
+  state.client.sendControl({
+    type: "stream_quality",
+    quality_mode: Number(mode) || 0,
+    max_long_edge: p.max_long_edge,
+    max_fps: p.max_fps,
+    max_bitrate_kbps: p.max_bitrate_kbps,
+    prefer_hevc: state.hevcSupported,
+    hevc_unsupported: !state.hevcSupported,
+  });
+}
+
+// ============================================================================
+// Video / Audio Pipelines & Multi-Window Routing
+// ============================================================================
+
+function getOrCreateDecoder(windowId) {
+  let dec = state.decoders.get(windowId);
+  if (!dec) {
+    dec = new WindowVideoDecoder(
+      windowId,
+      (wid, frame, meta) => handleDecodedVideoFrame(wid, frame, meta),
+      (wid) => {
+        state.client?.sendControl({ type: "request_keyframe", window_id: wid });
+      }
+    );
+    state.decoders.set(windowId, dec);
+  }
+  return dec;
+}
+
+function handleDecodedVideoFrame(windowId, frame, meta) {
+  const winInfo = state.windows.get(windowId);
+
+  // Auto-register any incoming primary video window if WindowTopology hasn't arrived yet
+  if (!winInfo && !state.openMainWindows.has(windowId)) {
+    const isDesktop = windowId === FULL_DESKTOP_WINDOW_ID;
+    state.windows.set(windowId, {
+      window_id: windowId,
+      parent_window_id: 0,
+      kind: 0,
+      rel_x: 0,
+      rel_y: 0,
+      width: meta.width / (window.devicePixelRatio || 1),
+      height: meta.height / (window.devicePixelRatio || 1),
+      title: isDesktop ? t("entireDesktop", state.lang) : `Window #${windowId}`,
+      icon_png_b64: "",
+    });
+    state.openMainWindows.add(windowId);
+    if (!state.activeWindowId) {
+      state.activeWindowId = windowId;
+    }
+    renderWindowTabs();
+    // If user clicked Pop-Out on an app while waiting for its first window_id, pop it out now!
+    if (state.pendingPopOutBundle) {
+      state.pendingPopOutBundle = null;
+      popOutWindow(windowId);
+    }
+  }
+
+  // Determine whether this frame belongs to a sub-window (POPUP / MENU) whose parent is popped out
+  const parentId = winInfo && winInfo.kind !== 0 && winInfo.parent_window_id ? winInfo.parent_window_id : windowId;
+
+  // Route 1: Document Picture-in-Picture window
+  if (state.pipState && state.pipState.windowId === windowId && !state.pipState.pipWin.closed) {
+    try {
+      const { canvas, ctx } = state.pipState;
+      if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+        canvas.width = frame.displayWidth;
+        canvas.height = frame.displayHeight;
+      }
+      ctx.drawImage(frame, 0, 0);
+    } finally {
+      frame.close();
+    }
+    return;
+  }
+
+  // Route 2: Independent OS Pop-Out Window (`popup.html`)
+  const popup = state.popups.get(parentId);
+  if (popup && popup.win && !popup.win.closed && popup.ready) {
+    if (windowId === parentId && popup.frameInFlight) {
+      // Drop intermediate frame if popup hasn't painted previous frame yet (zero queue buildup)
+      frame.close();
+      return;
+    }
+    if (windowId === parentId) popup.frameInFlight = true;
+    createImageBitmap(frame)
+      .then((bitmap) => {
+        if (popup.win && !popup.win.closed) {
+          popup.win.postMessage(
+            { type: "frame", targetWindowId: windowId, bitmap },
+            window.location.origin,
+            [bitmap]
+          );
+        } else {
+          bitmap.close();
+        }
+      })
+      .catch(() => {
+        if (windowId === parentId) popup.frameInFlight = false;
+      })
+      .finally(() => {
+        frame.close();
+      });
+
+    if (windowId === parentId) {
+      state.lastHud = meta;
+      renderHud();
+    }
+    return;
+  }
+
+  // Route 3: In-Page Workbench Sub-Window Overlay (`kind=1 POPUP`, `kind=2 MENU`)
+  if (winInfo && winInfo.kind !== 0 && parentId === state.activeWindowId) {
+    const subEntry = state.stageSubCanvases.get(windowId);
+    try {
+      if (subEntry) {
+        if (subEntry.canvas.width !== frame.displayWidth || subEntry.canvas.height !== frame.displayHeight) {
+          subEntry.canvas.width = frame.displayWidth;
+          subEntry.canvas.height = frame.displayHeight;
+        }
+        subEntry.ctx.drawImage(frame, 0, 0);
+      }
+    } finally {
+      frame.close();
+    }
+    return;
+  }
+
+  // Route 4: In-Page Main Workbench Canvas
+  try {
+    if (windowId === state.activeWindowId) {
+      el.emptyStage.hidden = true;
+      el.canvasHost.hidden = false;
+      if (el.stageCanvas.width !== frame.displayWidth || el.stageCanvas.height !== frame.displayHeight) {
+        el.stageCanvas.width = frame.displayWidth;
+        el.stageCanvas.height = frame.displayHeight;
+        fitStageCanvas();
+      }
+      stageCtx.drawImage(frame, 0, 0);
+      state.lastHud = meta;
+      renderHud();
+    }
+  } finally {
+    frame.close();
+  }
+}
+
+function fitStageCanvas() {
+  const cw = el.stageCanvas.width;
+  const ch = el.stageCanvas.height;
+  if (!cw || !ch) return;
+  const vw = Math.max(200, el.viewportWrap.clientWidth - 20);
+  const vh = Math.max(150, el.viewportWrap.clientHeight - 20);
+  const scale = Math.min(vw / cw, vh / ch, 1);
+  el.stageCanvas.style.width = `${Math.round(cw * scale)}px`;
+  el.stageCanvas.style.height = `${Math.round(ch * scale)}px`;
+  layoutStageSubwindows();
+}
+
+function layoutStageSubwindows() {
+  const activeId = state.activeWindowId;
+  const mainWin = state.windows.get(activeId);
+  const rect = el.stageCanvas.getBoundingClientRect();
+  const logicalW = mainWin?.width || el.stageCanvas.width || 1280;
+  const logicalH = mainWin?.height || el.stageCanvas.height || 800;
+  const scaleX = logicalW > 0 ? rect.width / logicalW : 1;
+  const scaleY = logicalH > 0 ? rect.height / logicalH : 1;
+
+  const activeSubIds = new Set();
+  for (const w of state.windows.values()) {
+    if (w.kind !== 0 && w.parent_window_id === activeId) {
+      activeSubIds.add(w.window_id);
+      let entry = state.stageSubCanvases.get(w.window_id);
+      if (!entry) {
+        const sc = document.createElement("canvas");
+        sc.className = "subwindow-canvas";
+        el.stageSublayer.appendChild(sc);
+        entry = { canvas: sc, ctx: sc.getContext("2d"), w: w.width || 200, h: w.height || 200 };
+        state.stageSubCanvases.set(w.window_id, entry);
+        bindStagePointerInput(sc, () => w.window_id, () => ({ w: entry.w, h: entry.h }));
+      }
+      entry.w = w.width || entry.w;
+      entry.h = w.height || entry.h;
+      const swW = Math.round(entry.w * scaleX);
+      const swH = Math.round(entry.h * scaleY);
+      const left = Math.max(0, Math.min(rect.width - swW, Math.round(w.rel_x * scaleX)));
+      const top = Math.max(0, Math.min(rect.height - swH, Math.round(w.rel_y * scaleY)));
+      entry.canvas.style.left = `${left}px`;
+      entry.canvas.style.top = `${top}px`;
+      entry.canvas.style.width = `${swW}px`;
+      entry.canvas.style.height = `${swH}px`;
+      entry.canvas.style.zIndex = String(10 + (w.z_order || 1));
+    }
+  }
+  for (const [id, entry] of state.stageSubCanvases.entries()) {
+    if (!activeSubIds.has(id)) {
+      entry.canvas.remove();
+      state.stageSubCanvases.delete(id);
+    }
+  }
+}
+
+// ============================================================================
+// Independent Pop-Out Windows (`window.open` + PWA Standalone) & Document PiP
+// ============================================================================
+
+function popOutWindow(windowId) {
+  if (!windowId) return;
+  const existing = state.popups.get(windowId);
+  if (existing && existing.win && !existing.win.closed) {
+    existing.win.focus();
+    return;
+  }
+
+  const info = state.windows.get(windowId);
+  const w = Math.max(420, Math.min(1440, Math.round(info?.width || 1024)));
+  const h = Math.max(320, Math.min(960, Math.round(info?.height || 700) + 32));
+  const url = `./popup.html?win=${encodeURIComponent(windowId)}&os=${encodeURIComponent(state.remoteOs)}`;
+  const popupWin = window.open(url, `openuu_win_${windowId}`, `popup=yes,width=${w},height=${h}`);
+
+  if (!popupWin) {
+    showToast(t("popupBlocked", state.lang));
+    return;
+  }
+
+  state.popups.set(windowId, { win: popupWin, ready: false, frameInFlight: false });
+  renderWindowTabs();
+}
+
+function sendPopupMeta(windowId) {
+  const popup = state.popups.get(windowId);
+  const info = state.windows.get(windowId);
+  if (!popup || !popup.win || popup.win.closed || !popup.ready) return;
+
+  const badge = info?.bundle_id ? state.appBadges.get(info.bundle_id) || "" : "";
+  popup.win.postMessage(
+    {
+      type: "meta",
+      title: info?.title || `Window #${windowId}`,
+      logicalWidth: info?.width || 1280,
+      logicalHeight: info?.height || 800,
+      iconB64: info?.icon_png_b64 || "",
+      badgeText: badge,
+    },
+    window.location.origin
+  );
+
+  // Sync child POPUP/MENU overlays to the pop-out window
+  const subs = [];
+  for (const w of state.windows.values()) {
+    if (w.kind !== 0 && w.parent_window_id === windowId) subs.push(w);
+  }
+  popup.win.postMessage({ type: "subwindows", windows: subs }, window.location.origin);
+}
+
+async function openDocumentPip(windowId) {
+  if (!windowId) return;
+  if (!("documentPictureInPicture" in window)) {
+    showToast(t("pipUnsupported", state.lang));
+    return;
+  }
+  try {
+    const info = state.windows.get(windowId);
+    const w = Math.max(320, Math.min(720, Math.round(info?.width || 480)));
+    const h = Math.max(240, Math.min(540, Math.round(info?.height || 360)));
+    const pipWin = await window.documentPictureInPicture.requestWindow({ width: w, height: h });
+    pipWin.document.title = info?.title || "OpenUU PiP";
+    const style = pipWin.document.createElement("style");
+    style.textContent = "html,body{margin:0;height:100%;background:#000;overflow:hidden;}canvas{width:100%;height:100%;object-fit:contain;display:block;}";
+    pipWin.document.head.appendChild(style);
+    const canvas = pipWin.document.createElement("canvas");
+    pipWin.document.body.appendChild(canvas);
+    const ctx = canvas.getContext("2d", { alpha: false });
+    bindStagePointerInput(
+      canvas,
+      () => windowId,
+      () => {
+        const cur = state.windows.get(windowId);
+        return { w: cur?.width || canvas.width || 640, h: cur?.height || canvas.height || 480 };
+      }
+    );
+    state.pipState = { windowId, pipWin, canvas, ctx };
+    pipWin.addEventListener("pagehide", () => {
+      if (state.pipState && state.pipState.pipWin === pipWin) {
+        state.pipState = null;
+      }
+    });
+    state.client?.sendControl({ type: "request_keyframe", window_id: windowId });
+  } catch (e) {
+    showToast(String(e?.message || e));
+  }
+}
+
+function sendRemoteShortcut(windowId, shortcut) {
+  if (!state.client || !windowId) return;
+  const isMac = String(state.remoteOs || "macos").toLowerCase().includes("mac");
+  const primaryMod = isMac ? 8 : 2; // Cmd on macOS, Ctrl on Windows/Linux
+  const map = {
+    cmd_w: { keyCode: 13, mods: primaryMod },
+    cmd_c: { keyCode: 8, mods: primaryMod },
+    cmd_v: { keyCode: 9, mods: primaryMod },
+    cmd_tab: { keyCode: 48, mods: isMac ? 8 : 4 },
+    cmd_space: { keyCode: 49, mods: primaryMod },
+    esc: { keyCode: 53, mods: 0 },
+  };
+  const spec = map[shortcut];
+  if (!spec) return;
+  state.client.sendControl({
+    type: "key",
+    window_id: windowId,
+    key_code: spec.keyCode,
+    is_down: true,
+    is_repeat: false,
+    modifiers: spec.mods,
+  });
+  setTimeout(() => {
+    state.client?.sendControl({
+      type: "key",
+      window_id: windowId,
+      key_code: spec.keyCode,
+      is_down: false,
+      is_repeat: false,
+      modifiers: spec.mods,
+    });
+  }, 40);
+}
+
+// Listen for messages from child `popup.html` independent OS windows
+window.addEventListener("message", async (ev) => {
+  if (ev.origin !== window.location.origin) return;
+  const msg = ev.data;
+  if (!msg || typeof msg !== "object") return;
+  const wid = msg.windowId;
+
+  if (msg.type === "popup_ready") {
+    const popup = state.popups.get(wid);
+    if (popup) {
+      popup.ready = true;
+      sendPopupMeta(wid);
+      renderTelemetryBadge();
+      state.client?.sendControl({ type: "request_keyframe", window_id: wid });
+    }
+  } else if (msg.type === "popup_frame_ack") {
+    const popup = state.popups.get(msg.targetWindowId);
+    if (popup) popup.frameInFlight = false;
+  } else if (msg.type === "popup_control" && msg.cmd) {
+    state.client?.sendControl(msg.cmd);
+  } else if (msg.type === "popup_shortcut") {
+    sendRemoteShortcut(wid, msg.shortcut);
+  } else if (msg.type === "popup_dock_back") {
+    state.popups.delete(wid);
+    selectActiveWindow(wid);
+  } else if (msg.type === "popup_closed") {
+    state.popups.delete(wid);
+    renderWindowTabs();
+  } else if (msg.type === "popup_file_drop" && msg.buffer) {
+    try {
+      const f = new File([msg.buffer], msg.filename || "file.bin");
+      showToast(`${t("fileSending", state.lang)}${f.name}`);
+      await state.client?.sendFile(wid, msg.x || 0, msg.y || 0, f);
+      showToast(`${t("fileSent", state.lang)}${f.name}`);
+    } catch (e) {
+      showToast(String(e?.message || e));
+    }
+  }
+});
+
+// ============================================================================
+// Sidebar Apps & Window Tabs
+// ============================================================================
+
+function renderAppsSidebar() {
+  el.appList.innerHTML = "";
+
+  // Full Desktop Entry (always pinned at top)
+  const deskRow = document.createElement("div");
+  deskRow.className = `app-row ${state.activeWindowId === FULL_DESKTOP_WINDOW_ID ? "active" : ""}`;
+  deskRow.innerHTML = `
+    <div class="app-icon-wrap">🖥️</div>
+    <div class="app-info">
+      <div class="app-name">${t("entireDesktop", state.lang)}</div>
+      <div class="app-sub">${state.remoteName || "Host"}</div>
+    </div>
+  `;
+  const deskPop = document.createElement("button");
+  deskPop.type = "button";
+  deskPop.className = "btn btn-xs app-popout-btn";
+  deskPop.title = t("popOutWindow", state.lang);
+  deskPop.textContent = "↗";
+  deskPop.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openRemoteApp(FULL_DESKTOP_BUNDLE_ID, 0, true);
+  });
+  deskRow.appendChild(deskPop);
+  deskRow.addEventListener("click", () => openRemoteApp(FULL_DESKTOP_BUNDLE_ID, 0, false));
+  el.appList.appendChild(deskRow);
+
+  for (const app of state.apps) {
+    const row = document.createElement("div");
+    row.className = "app-row";
+    const iconWrap = document.createElement("div");
+    iconWrap.className = "app-icon-wrap";
+    if (app.icon_png_b64) {
+      const img = document.createElement("img");
+      img.src = `data:image/png;base64,${app.icon_png_b64}`;
+      img.alt = "";
+      iconWrap.appendChild(img);
+    } else {
+      iconWrap.textContent = "🗔";
+    }
+    const badge = state.appBadges.get(app.bundle_id);
+    if (badge) {
+      const b = document.createElement("span");
+      b.className = "app-badge";
+      b.textContent = badge;
+      iconWrap.appendChild(b);
+    }
+
+    const info = document.createElement("div");
+    info.className = "app-info";
+    const nm = document.createElement("div");
+    nm.className = "app-name";
+    nm.textContent = app.name || app.bundle_id;
+    const sub = document.createElement("div");
+    sub.className = "app-sub";
+    sub.textContent = `${app.window_count || 1} win`;
+    info.append(nm, sub);
+
+    const popBtn = document.createElement("button");
+    popBtn.type = "button";
+    popBtn.className = "btn btn-xs app-popout-btn";
+    popBtn.title = t("popOutWindow", state.lang);
+    popBtn.textContent = "↗";
+    popBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openRemoteApp(app.bundle_id, 0, true);
+    });
+
+    row.append(iconWrap, info, popBtn);
+    row.addEventListener("click", () => openRemoteApp(app.bundle_id, 0, false));
+    el.appList.appendChild(row);
+  }
+}
+
+function openRemoteApp(bundleId, windowId = 0, popOut = false) {
+  if (!state.client) return;
+  if (popOut) {
+    // If window is already open, pop it out immediately (preserves user gesture!)
+    for (const wid of state.openMainWindows) {
+      const info = state.windows.get(wid);
+      if (
+        (bundleId === FULL_DESKTOP_BUNDLE_ID && wid === FULL_DESKTOP_WINDOW_ID) ||
+        (info && info.bundle_id === bundleId)
+      ) {
+        popOutWindow(wid);
+        return;
+      }
+    }
+    state.pendingPopOutBundle = bundleId;
+  }
+  state.client.sendControl({
+    type: "start_session",
+    bundle_id: bundleId,
+    window_id: windowId,
+    max_fps: 60,
+    codec: state.hevcSupported ? 2 : 1,
+  });
+}
+
+function selectActiveWindow(windowId) {
+  state.activeWindowId = windowId;
+  renderWindowTabs();
+  if (windowId && !state.popups.has(windowId)) {
+    el.emptyStage.hidden = true;
+    el.canvasHost.hidden = false;
+    state.client?.sendControl({ type: "focus_window", window_id: windowId });
+    state.client?.sendControl({ type: "request_keyframe", window_id: windowId });
+    layoutStageSubwindows();
+  }
+}
+
+function closeRemoteWindow(windowId) {
+  state.openMainWindows.delete(windowId);
+  const popup = state.popups.get(windowId);
+  if (popup && popup.win && !popup.win.closed) {
+    popup.win.postMessage({ type: "close_window" }, window.location.origin);
+  }
+  state.popups.delete(windowId);
+  const dec = state.decoders.get(windowId);
+  if (dec) {
+    dec.close();
+    state.decoders.delete(windowId);
+  }
+  state.client?.sendControl({ type: "stop_session", window_id: windowId });
+
+  if (state.activeWindowId === windowId) {
+    const next = state.openMainWindows.values().next().value || 0;
+    state.activeWindowId = next;
+    if (!next) {
+      el.canvasHost.hidden = true;
+      el.emptyStage.hidden = false;
+    } else {
+      selectActiveWindow(next);
+    }
+  }
+  renderWindowTabs();
+}
+
+function renderWindowTabs() {
+  el.winTabsList.innerHTML = "";
+  const ids = Array.from(state.openMainWindows);
+  el.winStageActions.hidden = !state.activeWindowId;
+
+  for (const wid of ids) {
+    const info = state.windows.get(wid);
+    const isPopped = state.popups.has(wid);
+    const tab = document.createElement("div");
+    tab.className = `win-tab ${wid === state.activeWindowId ? "active" : ""} ${isPopped ? "popped" : ""}`;
+
+    const title = document.createElement("span");
+    title.className = "win-tab-title";
+    title.textContent = `${isPopped ? "↗ " : ""}${info?.title || `Window #${wid}`}`;
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "win-tab-close";
+    closeBtn.title = t("closeRemoteWin", state.lang);
+    closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeRemoteWindow(wid);
+    });
+
+    tab.addEventListener("click", () => {
+      if (isPopped) {
+        const p = state.popups.get(wid);
+        if (p && p.win && !p.win.closed) p.win.focus();
+      } else {
+        selectActiveWindow(wid);
+      }
+    });
+
+    tab.append(title, closeBtn);
+    el.winTabsList.appendChild(tab);
+  }
+}
+
+// ============================================================================
+// Incoming Control Event Handler
+// ============================================================================
+
+function cssCursorFromUpdate(c) {
+  if (c.kind === "custom" && c.png_b64) {
+    const hx = Math.round(c.hotspot_x || 0);
+    const hy = Math.round(c.hotspot_y || 0);
+    return `url(data:image/png;base64,${c.png_b64}) ${hx} ${hy}, auto`;
+  }
+  const map = {
+    arrow: "default",
+    ibeam: "text",
+    pointing_hand: "pointer",
+    resize_lr: "ew-resize",
+    resize_ud: "ns-resize",
+    open_hand: "grab",
+    closed_hand: "grabbing",
+    crosshair: "crosshair",
+  };
+  return map[c.kind] || "default";
+}
+
+function handleControlEvent(evt) {
+  switch (evt.type) {
+    case "list_apps_resp": {
+      state.apps = evt.apps || [];
+      renderAppsSidebar();
+      break;
+    }
+    case "start_session_resp": {
+      if (!evt.ok) {
+        showToast(evt.error || "Failed to open remote window");
+        state.pendingPopOutBundle = null;
+        return;
+      }
+      if (evt.primary_window_id) {
+        state.openMainWindows.add(evt.primary_window_id);
+        if (state.pendingPopOutBundle) {
+          state.pendingPopOutBundle = null;
+          popOutWindow(evt.primary_window_id);
+        } else {
+          selectActiveWindow(evt.primary_window_id);
+        }
+      }
+      break;
+    }
+    case "window_topology": {
+      const list = evt.windows || [];
+      const seen = new Set();
+      for (const w of list) {
+        seen.add(w.window_id);
+        const prev = state.windows.get(w.window_id);
+        state.windows.set(w.window_id, { ...(prev || {}), ...w });
+        if (w.kind === 0) {
+          state.openMainWindows.add(w.window_id);
+          if (!state.activeWindowId) state.activeWindowId = w.window_id;
+        }
+      }
+      // Remove stale subwindows no longer in topology
+      for (const [wid, info] of Array.from(state.windows.entries())) {
+        if (info.kind !== 0 && !seen.has(wid)) {
+          state.windows.delete(wid);
+          const dec = state.decoders.get(wid);
+          if (dec) {
+            dec.close();
+            state.decoders.delete(wid);
+          }
+        }
+      }
+      renderWindowTabs();
+      layoutStageSubwindows();
+      for (const wid of state.popups.keys()) {
+        sendPopupMeta(wid);
+      }
+      break;
+    }
+    case "cursor": {
+      const css = cssCursorFromUpdate(evt);
+      el.stageCanvas.style.cursor = css;
+      for (const [, p] of state.popups.entries()) {
+        if (p.win && !p.win.closed && p.ready) {
+          p.win.postMessage({ type: "cursor", cssCursor: css }, window.location.origin);
+        }
+      }
+      break;
+    }
+    case "badge_update": {
+      if (evt.app_bundle_id) {
+        if (evt.badge_text) state.appBadges.set(evt.app_bundle_id, evt.badge_text);
+        else state.appBadges.delete(evt.app_bundle_id);
+        renderAppsSidebar();
+        // Update PWA OS badge count
+        if (typeof navigator.setAppBadge === "function") {
+          let total = 0;
+          for (const v of state.appBadges.values()) total += parseInt(v, 10) || 1;
+          if (total > 0) navigator.setAppBadge(total).catch(() => {});
+          else navigator.clearAppBadge?.().catch(() => {});
+        }
+        for (const wid of state.popups.keys()) sendPopupMeta(wid);
+      }
+      break;
+    }
+    case "notification": {
+      const msg = [evt.title, evt.subtitle, evt.body].filter(Boolean).join(" — ");
+      if ("Notification" in window && Notification.permission === "granted") {
+        const n = new Notification(evt.title || state.remoteName || "OpenUU", {
+          body: [evt.subtitle, evt.body].filter(Boolean).join("\n"),
+          icon: "/assets/logo-192.png",
+        });
+        n.onclick = () => {
+          window.focus();
+          for (const [wid, p] of state.popups.entries()) {
+            const info = state.windows.get(wid);
+            if (info && info.bundle_id === evt.app_bundle_id && p.win && !p.win.closed) {
+              p.win.focus();
+              break;
+            }
+          }
+        };
+      } else if (msg) {
+        showToast(msg);
+      }
+      break;
+    }
+    case "clipboard_sync": {
+      if (evt.clip_kind === 0 && evt.text) {
+        navigator.clipboard?.writeText(evt.text).catch(() => {});
+        showToast(`${t("clipboardReceived", state.lang)}: ${evt.text.slice(0, 40)}`);
+      }
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+// ============================================================================
+// In-Page Stage Input (Mouse, Scroll, Keyboard, IME, Drag-Drop)
+// ============================================================================
+
+function getCanvasPoint(ev, targetCanvas, logicalW, logicalH) {
+  const rect = targetCanvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return { x: 0, y: 0 };
+  const rx = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+  const ry = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+  return { x: rx * logicalW, y: ry * logicalH };
+}
+
+function bindStagePointerInput(canvasEl, getWinId, getSize) {
+  canvasEl.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  canvasEl.addEventListener("pointerdown", (e) => {
+    const wid = getWinId();
+    if (!wid || !state.client) return;
+    e.preventDefault();
+    canvasEl.setPointerCapture?.(e.pointerId);
+    el.stageIme.focus({ preventScroll: true });
+    const { w, h } = getSize();
+    const pt = getCanvasPoint(e, canvasEl, w, h);
+    const btn = e.button === 2 ? 1 : e.button === 1 ? 2 : 0;
+    state.isDragging = true;
+    state.dragButton = btn;
+    state.client.sendControl({
+      type: "mouse",
+      window_id: wid,
+      x: pt.x,
+      y: pt.y,
+      event_type: 1,
+      button: btn,
+      click_count: e.detail || 1,
+      modifiers: buildModifierMask(e, state.remoteOs),
+    });
+  });
+
+  canvasEl.addEventListener("pointermove", (e) => {
+    const wid = getWinId();
+    if (!wid || !state.client) return;
+    const { w, h } = getSize();
+    const pt = getCanvasPoint(e, canvasEl, w, h);
+    state.client.sendControl({
+      type: "mouse",
+      window_id: wid,
+      x: pt.x,
+      y: pt.y,
+      event_type: state.isDragging ? 3 : 0,
+      button: state.isDragging ? state.dragButton : 0,
+      click_count: 0,
+      modifiers: buildModifierMask(e, state.remoteOs),
+    });
+  });
+
+  const endDrag = (e) => {
+    if (!state.isDragging) return;
+    state.isDragging = false;
+    const wid = getWinId();
+    if (!wid || !state.client) return;
+    const { w, h } = getSize();
+    const pt = getCanvasPoint(e, canvasEl, w, h);
+    const btn = e.button === 2 ? 1 : e.button === 1 ? 2 : state.dragButton;
+    state.client.sendControl({
+      type: "mouse",
+      window_id: wid,
+      x: pt.x,
+      y: pt.y,
+      event_type: 2,
+      button: btn,
+      click_count: 1,
+      modifiers: buildModifierMask(e, state.remoteOs),
+    });
+  };
+  canvasEl.addEventListener("pointerup", endDrag);
+  canvasEl.addEventListener("pointercancel", endDrag);
+
+  canvasEl.addEventListener(
+    "wheel",
+    (e) => {
+      const wid = getWinId();
+      if (!wid || !state.client) return;
+      e.preventDefault();
+      const { w, h } = getSize();
+      const pt = getCanvasPoint(e, canvasEl, w, h);
+      state.client.sendControl({
+        type: "scroll",
+        window_id: wid,
+        x: pt.x,
+        y: pt.y,
+        delta_x: -e.deltaX,
+        delta_y: -e.deltaY,
+        is_continuous: e.deltaMode === 0,
+        modifiers: buildModifierMask(e, state.remoteOs),
+      });
+    },
+    { passive: false }
+  );
+}
+
+bindStagePointerInput(
+  el.stageCanvas,
+  () => state.activeWindowId,
+  () => {
+    const info = state.windows.get(state.activeWindowId);
+    return {
+      w: info?.width || el.stageCanvas.width || 1280,
+      h: info?.height || el.stageCanvas.height || 800,
+    };
+  }
+);
+
+// Keyboard + IME on main workbench
+el.stageIme.addEventListener("compositionstart", () => {
+  state.isComposing = true;
+});
+el.stageIme.addEventListener("compositionend", (e) => {
+  state.isComposing = false;
+  const text = e.data || el.stageIme.value;
+  el.stageIme.value = "";
+  if (text && state.activeWindowId) {
+    state.client?.sendControl({
+      type: "text_commit",
+      window_id: state.activeWindowId,
+      text,
+    });
+  }
+});
+el.stageIme.addEventListener("input", () => {
+  if (state.isComposing) return;
+  const val = el.stageIme.value;
+  el.stageIme.value = "";
+  if (val && /[^\x00-\x7f]/.test(val) && state.activeWindowId) {
+    state.client?.sendControl({
+      type: "text_commit",
+      window_id: state.activeWindowId,
+      text: val,
+    });
+  }
+});
+
+window.addEventListener("keydown", (e) => {
+  if (!state.client || !state.activeWindowId || el.workbench.hidden) return;
+  const tag = document.activeElement?.tagName;
+  if (tag === "INPUT" || tag === "SELECT") return;
+  if (state.isComposing || e.isComposing || e.keyCode === 229) return;
+
+  const kc = mapKeyCode(e);
+  if (kc === null) return;
+  if (!isModifierOnlyCode(e.code)) e.preventDefault();
+  state.client.sendControl({
+    type: "key",
+    window_id: state.activeWindowId,
+    key_code: kc,
+    is_down: true,
+    is_repeat: e.repeat,
+    modifiers: buildModifierMask(e, state.remoteOs),
+  });
+});
+
+window.addEventListener("keyup", (e) => {
+  if (!state.client || !state.activeWindowId || el.workbench.hidden) return;
+  const tag = document.activeElement?.tagName;
+  if (tag === "INPUT" || tag === "SELECT") return;
+  if (state.isComposing || e.isComposing || e.keyCode === 229) return;
+
+  const kc = mapKeyCode(e);
+  if (kc === null) return;
+  state.client.sendControl({
+    type: "key",
+    window_id: state.activeWindowId,
+    key_code: kc,
+    is_down: false,
+    is_repeat: false,
+    modifiers: buildModifierMask(e, state.remoteOs),
+  });
+});
+
+// Drag & Drop files onto workbench canvas
+el.viewportWrap.addEventListener("dragover", (e) => {
+  if (!state.client || !state.activeWindowId) return;
+  e.preventDefault();
+  el.stageDropOverlay.hidden = false;
+});
+el.viewportWrap.addEventListener("dragleave", (e) => {
+  if (e.target === el.viewportWrap || e.target === el.stageDropOverlay) {
+    el.stageDropOverlay.hidden = true;
+  }
+});
+el.viewportWrap.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  el.stageDropOverlay.hidden = true;
+  if (!state.client || !state.activeWindowId) return;
+  const info = state.windows.get(state.activeWindowId);
+  const pt = getCanvasPoint(
+    e,
+    el.stageCanvas,
+    info?.width || el.stageCanvas.width || 1280,
+    info?.height || el.stageCanvas.height || 800
+  );
+  const files = Array.from(e.dataTransfer?.files || []);
+  for (const f of files) {
+    try {
+      showToast(`${t("fileSending", state.lang)}${f.name}`);
+      await state.client.sendFile(state.activeWindowId, pt.x, pt.y, f);
+      showToast(`${t("fileSent", state.lang)}${f.name}`);
+    } catch (err) {
+      showToast(String(err?.message || err));
+    }
+  }
+});
+
+window.addEventListener("resize", () => fitStageCanvas());
+
+// ============================================================================
+// Connect / Disconnect Lifecycle
+// ============================================================================
+
+async function startConnect(ev) {
+  ev.preventDefault();
+  saveNetConfig();
+
+  const isCode = state.connectMode === "code";
+  const rawCode = el.inputCode.value.replace(/[^0-9]/g, "");
+  const pin = isCode ? el.inputPin.value.trim() : el.inputTicketPin.value.trim();
+  const ticket = el.inputTicket.value.trim();
+
+  if (isCode && (rawCode.length !== 9 || !pin)) {
+    setConnectStatus(t("errEmptyCode", state.lang), true);
+    return;
+  }
+  if (!isCode && !ticket) {
+    setConnectStatus(t("errEmptyTicket", state.lang), true);
+    return;
+  }
+
+  el.btnConnect.disabled = true;
+  el.btnConnect.textContent = t("connectingBtn", state.lang);
+  setConnectStatus(t("stepLoadingWasm", state.lang), false);
+
+  const client = new OpenUUHybridClient({
+    onStep: (step) => {
+      const map = {
+        loading_wasm: "stepLoadingWasm",
+        resolving: "stepResolving",
+        iroh: "stepIroh",
+        webrtc: "stepWebRtc",
+      };
+      if (map[step]) setConnectStatus(t(map[step], state.lang), false);
+    },
+    onControlEvent: (evt) => handleControlEvent(evt),
+    onVideoFrame: (codec, flags, windowId, timestampUs, width, height, payload) => {
+      const dec = getOrCreateDecoder(windowId);
+      dec.decodePacket(codec, flags, timestampUs, width, height, payload);
+    },
+    onAudioFrame: (codec, flags, channels, sampleRate, timestampUs, payload) => {
+      state.audioPlayer.enqueuePacket(codec, flags, channels, sampleRate, timestampUs, payload);
+    },
+    onTelemetry: (tel) => {
+      state.telemetry = tel;
+      renderTelemetryBadge();
+    },
+    onTransportUpgraded: () => {
+      // Request fresh keyframes on all open windows so WebRTC P2P paints immediately!
+      for (const wid of state.openMainWindows) {
+        state.client?.sendControl({ type: "request_keyframe", window_id: wid });
+      }
+      showToast(`⚡ ${formatLinkLabel(state.telemetry)}`);
+    },
+    onRelayFallback: () => {
+      for (const wid of state.openMainWindows) {
+        state.client?.sendControl({ type: "request_keyframe", window_id: wid });
+      }
+    },
+    onDisconnected: (reason) => {
+      teardownSessionUI();
+      showToast(`${t("disconnectedMsg", state.lang)}${reason && reason !== "closed" ? `: ${reason}` : ""}`);
+    },
+  });
+
+  try {
+    const result = await client.connect({
+      mode: state.connectMode,
+      deviceCode: rawCode,
+      pin,
+      ticket,
+      coordUrl: el.inputCoordUrl.value.trim() || DEFAULT_COORD_URL,
+      relayUrl: el.inputRelayUrl.value.trim() || DEFAULT_RELAY_URL,
+      relayAuthToken: el.inputRelayToken.value.trim(),
+      turnConfig: {
+        url: el.inputTurnUrl.value.trim(),
+        username: el.inputTurnUser.value.trim(),
+        credential: el.inputTurnCred.value.trim(),
+      },
+    });
+
+    state.client = client;
+    state.remoteOs = result.helloAck.os || "macos";
+    state.remoteName = result.helloAck.device_name || "OpenUU Host";
+    el.hostNameBadge.textContent = `${state.remoteName} (${state.remoteOs})`;
+
+    // Save to recent devices
+    saveRecentDevice({
+      key: isCode ? `code:${rawCode}` : `ep:${result.ticket.endpoint_id}`,
+      mode: state.connectMode,
+      code: rawCode || result.ticket.device_code || "",
+      ticket: isCode ? "" : ticket,
+      pin,
+      name: state.remoteName,
+    });
+
+    // Request browser notification permission gently so remote notifications work
+    if ("Notification" in window && Notification.permission === "default") {
+      Notification.requestPermission().catch(() => {});
+    }
+
+    // Enter connected workbench
+    setConnectStatus("");
+    el.connectScreen.hidden = true;
+    el.workbench.hidden = false;
+    el.sessionTelemetryBar.hidden = false;
+    el.sessionTopActions.hidden = false;
+
+    // Immediately inform Host about browser HEVC capability & fetch remote apps!
+    sendStreamQuality(Number(el.selQuality.value) || 0);
+    client.sendControl({ type: "list_apps_req" });
+  } catch (err) {
+    client.close(false);
+    setConnectStatus(String(err?.message || err), true);
+  } finally {
+    el.btnConnect.disabled = false;
+    el.btnConnect.textContent = t("connectBtn", state.lang);
+  }
+}
+
+function teardownSessionUI() {
+  if (state.client) {
+    state.client.close(false);
+    state.client = null;
+  }
+  for (const [, p] of state.popups.entries()) {
+    if (p.win && !p.win.closed) {
+      p.win.postMessage({ type: "close_window" }, window.location.origin);
+    }
+  }
+  state.popups.clear();
+  if (state.pipState && !state.pipState.pipWin.closed) {
+    state.pipState.pipWin.close();
+  }
+  state.pipState = null;
+
+  for (const dec of state.decoders.values()) dec.close();
+  state.decoders.clear();
+  state.audioPlayer.setEnabled(false);
+  state.audioEnabled = false;
+  state.muteHost = false;
+  state.apps = [];
+  state.appBadges.clear();
+  state.windows.clear();
+  state.openMainWindows.clear();
+  state.activeWindowId = 0;
+  for (const entry of state.stageSubCanvases.values()) entry.canvas.remove();
+  state.stageSubCanvases.clear();
+
+  el.workbench.hidden = true;
+  el.sessionTelemetryBar.hidden = true;
+  el.sessionTopActions.hidden = true;
+  el.canvasHost.hidden = true;
+  el.emptyStage.hidden = false;
+  el.connectScreen.hidden = false;
+  renderAudioButtons();
+}
+
+// ============================================================================
+// Wire Up Controls & Boot
+// ============================================================================
+
+el.tabCode.addEventListener("click", () => switchConnectTab("code"));
+el.tabTicket.addEventListener("click", () => switchConnectTab("ticket"));
+el.inputCode.addEventListener("input", () => {
+  el.inputCode.value = formatCodeInput(el.inputCode.value);
+});
+el.connectForm.addEventListener("submit", startConnect);
+
+el.btnLangSwitch.addEventListener("click", () => {
+  state.lang = setLang(state.lang === "zh-CN" ? "en" : "zh-CN");
+  applyI18n();
+  if (state.client) renderAppsSidebar();
+});
+
+el.btnRefreshApps.addEventListener("click", () => {
+  state.client?.sendControl({ type: "list_apps_req" });
+});
+
+el.btnPopoutActive.addEventListener("click", () => popOutWindow(state.activeWindowId));
+el.btnPipActive.addEventListener("click", () => openDocumentPip(state.activeWindowId));
+
+el.selQuality.addEventListener("change", () => {
+  sendStreamQuality(Number(el.selQuality.value) || 0);
+});
+
+el.btnAudioToggle.addEventListener("click", () => {
+  state.audioEnabled = !state.audioEnabled;
+  state.audioPlayer.setEnabled(state.audioEnabled);
+  state.client?.sendControl({
+    type: "audio_control",
+    enabled: state.audioEnabled,
+    mute_host: state.audioEnabled && state.muteHost,
+  });
+  renderAudioButtons();
+});
+
+el.btnMuteHost.addEventListener("click", () => {
+  state.muteHost = !state.muteHost;
+  state.client?.sendControl({
+    type: "audio_control",
+    enabled: state.audioEnabled,
+    mute_host: state.muteHost,
+  });
+  renderAudioButtons();
+});
+
+el.btnClipboardSync.addEventListener("click", async () => {
+  if (!state.client) return;
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text) {
+      state.client.sendControl({
+        type: "clipboard_sync",
+        content_hash: `web-${Date.now()}`,
+        clip_kind: 0,
+        text,
+      });
+      showToast(t("clipboardSent", state.lang));
+    }
+  } catch (e) {
+    showToast(String(e?.message || e));
+  }
+});
+
+el.btnFullscreen.addEventListener("click", async () => {
+  try {
+    if (!document.fullscreenElement) {
+      await el.viewportWrap.requestFullscreen();
+      if (navigator.keyboard && typeof navigator.keyboard.lock === "function") {
+        await navigator.keyboard.lock().catch(() => {});
+      }
+    } else {
+      await document.exitFullscreen();
+    }
+  } catch {}
+});
+
+document.addEventListener("fullscreenchange", () => {
+  const isFs = Boolean(document.fullscreenElement);
+  el.btnFullscreen.textContent = t(isFs ? "exitFullscreen" : "fullscreen", state.lang);
+  if (!isFs && navigator.keyboard && typeof navigator.keyboard.unlock === "function") {
+    navigator.keyboard.unlock();
+  }
+  setTimeout(() => fitStageCanvas(), 60);
+});
+
+el.btnDisconnect.addEventListener("click", () => teardownSessionUI());
+
+document.querySelectorAll("[data-shortcut]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    sendRemoteShortcut(state.activeWindowId, btn.dataset.shortcut);
+    el.stageIme.focus({ preventScroll: true });
+  });
+});
+
+el.btnFocusIme.addEventListener("click", () => {
+  el.stageIme.focus({ preventScroll: true });
+});
+
+window.addEventListener("beforeunload", () => {
+  if (state.client) state.client.close(false);
+});
+
+// Boot sequence
+(async function boot() {
+  loadNetConfig();
+  initPwa();
+  state.hevcSupported = await probeHevcWebCodecsSupport();
+
+  // Handle deep-link URL params (`?mode=ticket`, `?ticket=web+openuu://...`, `?code=123456789`)
+  const params = new URLSearchParams(window.location.search);
+  const paramCode = params.get("code");
+  const paramTicket = params.get("ticket");
+  const paramMode = params.get("mode");
+  if (paramTicket) {
+    switchConnectTab("ticket");
+    el.inputTicket.value = paramTicket.replace(/^web\+openuu:\/\//i, "openuu://");
+  } else if (paramMode === "ticket") {
+    switchConnectTab("ticket");
+  } else if (paramCode) {
+    switchConnectTab("code");
+    el.inputCode.value = formatCodeInput(paramCode);
+  }
+
+  applyI18n();
+})();

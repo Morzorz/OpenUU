@@ -25,6 +25,9 @@ use crate::wan::{
     inspect_iroh_connection, is_lan_or_private_ip, LinkMode, LinkTelemetry, PinRateLimiter,
     ALPN_OPENUU,
 };
+use crate::webrtc_p2p::{
+    accept_browser_webrtc_offer, WebRtcBridgeHandle, DC_KIND_AUDIO, DC_KIND_VIDEO,
+};
 
 static CRYPTO_INIT: Once = Once::new();
 
@@ -358,10 +361,12 @@ fn extract_quinn_peer_cert_fingerprint(conn: &Connection) -> Option<String> {
     Some(sha256_hex(first.as_ref()))
 }
 
-/// A live multiplexed QUIC session (used symmetrically by both Host and Client over LAN Quinn or WAN Iroh).
+/// A live multiplexed QUIC session (used symmetrically by both Host and Client over LAN Quinn or WAN Iroh),
+/// with optional transparent WebRTC P2P data-plane upgrade (`str0m`) for browser clients.
 pub struct PeerSession {
     backend: SessionBackend,
-    control_in_tx: mpsc::Sender<Bytes>,
+    webrtc_bridge: Arc<std::sync::RwLock<Option<WebRtcBridgeHandle>>>,
+    control_in_tx: mpsc::Sender<(Bytes, bool)>,
     video_in_tx: mpsc::Sender<Bytes>,
     audio_in_tx: mpsc::Sender<Bytes>,
     dropped_pframe_windows: Arc<std::sync::Mutex<std::collections::HashSet<u32>>>,
@@ -371,7 +376,22 @@ pub struct PeerSession {
 
 impl PeerSession {
     pub fn link_telemetry(&self) -> LinkTelemetry {
+        if let Ok(guard) = self.webrtc_bridge.read() {
+            if let Some(handle) = guard.as_ref() {
+                if let Some(tel) = handle.link_telemetry() {
+                    return tel;
+                }
+            }
+        }
         self.backend.link_telemetry()
+    }
+
+    pub fn is_webrtc_p2p_active(&self) -> bool {
+        self.webrtc_bridge
+            .read()
+            .ok()
+            .and_then(|g| g.as_ref().map(|h| h.is_media_ready()))
+            .unwrap_or(false)
     }
 
     pub fn iroh_connection(&self) -> Option<&iroh::endpoint::Connection> {
@@ -383,17 +403,25 @@ impl PeerSession {
 
     /// Enqueue a reliable Protobuf control message in strict FIFO order without spawning a new task.
     pub fn try_send_control(&self, env: &pb::ControlEnvelope) -> Result<()> {
+        let force_quic = matches!(
+            env.payload,
+            Some(pb::control_envelope::Payload::WebrtcSignal(_))
+        );
         let framed = Bytes::from(encode_control(env)?);
         self.control_in_tx
-            .try_send(framed)
+            .try_send((framed, force_quic))
             .map_err(|_| OpenUUError::Protocol("control send queue full or closed".into()))
     }
 
-    /// Send a reliable Protobuf control message on Stream 0.
+    /// Send a reliable Protobuf control message on Stream 0 (or active WebRTC P2P control channel).
     pub async fn send_control(&self, env: &pb::ControlEnvelope) -> Result<()> {
+        let force_quic = matches!(
+            env.payload,
+            Some(pb::control_envelope::Payload::WebrtcSignal(_))
+        );
         let framed = Bytes::from(encode_control(env)?);
         self.control_in_tx
-            .send(framed)
+            .send((framed, force_quic))
             .await
             .map_err(|_| OpenUUError::Protocol("control send stream closed".into()))
     }
@@ -542,6 +570,11 @@ impl PeerSession {
     }
 
     pub fn close(&self) {
+        if let Ok(mut guard) = self.webrtc_bridge.write() {
+            if let Some(h) = guard.take() {
+                h.shutdown();
+            }
+        }
         self.backend.close(0, b"session closed");
     }
 }
@@ -879,7 +912,8 @@ async fn complete_host_handshake(
         return Err(OpenUUError::PairingRejected(reject_reason));
     }
 
-    let (session, channels) = spawn_session_loops(guard.take(), ctrl_tx, ctrl_rx);
+    let is_web_peer = hello.os.eq_ignore_ascii_case("web");
+    let (session, channels) = spawn_session_loops(guard.take(), ctrl_tx, ctrl_rx, is_web_peer);
     Ok((session, channels, hello, verified_peer_key))
 }
 
@@ -1231,7 +1265,7 @@ async fn complete_client_handshake(
     }
 
     let verified_host_pk = verify_channel_auth_proof(&ack.public_key, &ack.device_id, guard.backend());
-    let (session, channels) = spawn_session_loops(guard.take(), ctrl_tx, ctrl_rx);
+    let (session, channels) = spawn_session_loops(guard.take(), ctrl_tx, ctrl_rx, false);
     Ok((session, channels, ack, verified_host_pk))
 }
 
@@ -1239,30 +1273,67 @@ fn spawn_session_loops(
     backend: SessionBackend,
     mut control_tx: BackendSendStream,
     mut control_rx: BackendRecvStream,
+    is_web_host_peer: bool,
 ) -> (Arc<PeerSession>, IncomingChannels) {
     let (ctrl_out_tx, ctrl_out_rx) = mpsc::channel::<pb::ControlEnvelope>(256);
     let (vid_out_tx, vid_out_rx) = mpsc::channel::<VideoFrame>(48);
     let (aud_out_tx, aud_out_rx) = mpsc::channel::<AudioFrame>(96);
-    let (ctrl_in_tx, mut ctrl_in_rx) = mpsc::channel::<Bytes>(512);
+    let (ctrl_in_tx, mut ctrl_in_rx) = mpsc::channel::<(Bytes, bool)>(512);
     let (vid_in_tx, mut vid_in_rx) = mpsc::channel::<Bytes>(12);
     let (aud_in_tx, mut aud_in_rx) = mpsc::channel::<Bytes>(96);
     let dropped_pframe_windows = Arc::new(std::sync::Mutex::new(std::collections::HashSet::<u32>::new()));
     let reset_on_next_idr_windows = Arc::new(std::sync::Mutex::new(std::collections::HashSet::<u32>::new()));
+    let webrtc_bridge: Arc<std::sync::RwLock<Option<WebRtcBridgeHandle>>> =
+        Arc::new(std::sync::RwLock::new(None));
+    let webrtc_hold_until: Arc<std::sync::Mutex<Option<Instant>>> = Arc::new(
+        std::sync::Mutex::new(if is_web_host_peer {
+            Some(Instant::now() + Duration::from_millis(1600))
+        } else {
+            None
+        }),
+    );
 
-    // Control stream writer (strict FIFO order, zero mutex contention across Tokio threads)
+    // Dedicated signaling relay forwarder -> routes `WebRtcSignal` strictly over the QUIC/Iroh control stream
+    let (signal_in_tx, mut signal_in_rx) = mpsc::channel::<Bytes>(64);
+    let ctrl_in_tx_for_sig = ctrl_in_tx.clone();
     tokio::spawn(async move {
-        while let Some(framed) = ctrl_in_rx.recv().await {
+        while let Some(framed) = signal_in_rx.recv().await {
+            if ctrl_in_tx_for_sig.send((framed, true)).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    // Control stream writer (routes normal control envelopes over WebRTC P2P when open; keeps signaling & fallback on QUIC)
+    let bridge_for_ctrl_tx = Arc::clone(&webrtc_bridge);
+    tokio::spawn(async move {
+        while let Some((framed, force_quic)) = ctrl_in_rx.recv().await {
+            if !force_quic && framed.len() > 4 {
+                let sent_via_webrtc = bridge_for_ctrl_tx
+                    .read()
+                    .ok()
+                    .and_then(|g| {
+                        g.as_ref()
+                            .map(|h| h.try_send_control_payload(framed.slice(4..)))
+                    })
+                    .unwrap_or(false);
+                if sent_via_webrtc {
+                    continue;
+                }
+            }
             if control_tx.write_all(&framed).await.is_err() {
                 break;
             }
         }
     });
 
-    // Video stream writer: dedicated QUIC unidirectional stream per window_id (eliminating cross-window
-    // Head-of-Line blocking) + GOP stream reset on keyframe-jump congestion shedding & stall timeouts.
+    // Video stream writer: prefers WebRTC P2P DataChannel when open (0 relay bandwidth for browsers!),
+    // respects the brief P2P priority race window, and falls back seamlessly to per-window QUIC streams.
     let backend_video_tx = backend.clone();
     let dropped_pframe_writer = Arc::clone(&dropped_pframe_windows);
     let reset_idr_writer = Arc::clone(&reset_on_next_idr_windows);
+    let bridge_for_video_tx = Arc::clone(&webrtc_bridge);
+    let hold_for_video_tx = Arc::clone(&webrtc_hold_until);
     tokio::spawn(async move {
         let mut video_streams: std::collections::HashMap<u32, BackendSendStream> =
             std::collections::HashMap::new();
@@ -1298,6 +1369,53 @@ fn spawn_session_loops(
                         continue;
                     }
                 }
+
+                // Fast-path: route directly over WebRTC P2P DataChannel if open!
+                let mut sent_webrtc = bridge_for_video_tx
+                    .read()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|h| h.try_send_media(DC_KIND_VIDEO, frame_bytes.clone())))
+                    .unwrap_or(false);
+                if sent_webrtc {
+                    continue;
+                }
+
+                // Scheme B P2P priority window: while browser is racing WebRTC ICE (~1.5s), avoid flooding
+                // `iroh-relay` with initial video frames before direct UDP opens.
+                let hold_rem = hold_for_video_tx
+                    .lock()
+                    .ok()
+                    .and_then(|g| *g)
+                    .map(|until| until.saturating_duration_since(Instant::now()))
+                    .unwrap_or(Duration::ZERO);
+                if !hold_rem.is_zero() {
+                    if !is_idr {
+                        continue;
+                    }
+                    // Brief yield for IDR to catch an imminent P2P open without stalling
+                    tokio::time::sleep(hold_rem.min(Duration::from_millis(120))).await;
+                    sent_webrtc = bridge_for_video_tx
+                        .read()
+                        .ok()
+                        .and_then(|g| {
+                            g.as_ref()
+                                .map(|h| h.try_send_media(DC_KIND_VIDEO, frame_bytes.clone()))
+                        })
+                        .unwrap_or(false);
+                    if sent_webrtc {
+                        continue;
+                    }
+                    let still_holding = hold_for_video_tx
+                        .lock()
+                        .ok()
+                        .and_then(|g| *g)
+                        .map(|until| Instant::now() < until)
+                        .unwrap_or(false);
+                    if still_holding {
+                        continue;
+                    }
+                }
+
                 if is_idr {
                     let should_reset = reset_idr_writer
                         .lock()
@@ -1354,9 +1472,10 @@ fn spawn_session_loops(
         }
     });
 
-    // Audio stream writer: dedicated QUIC unidirectional stream (`0x02`) with burst congestion shedding
-    // so transient WAN stalls never accumulate multi-second audio latency behind live video.
+    // Audio stream writer: prefers WebRTC P2P DataChannel when open, falls back to QUIC stream (`0x02`).
     let backend_audio_tx = backend.clone();
+    let bridge_for_audio_tx = Arc::clone(&webrtc_bridge);
+    let hold_for_audio_tx = Arc::clone(&webrtc_hold_until);
     tokio::spawn(async move {
         let mut audio_stream: Option<BackendSendStream> = None;
         let mut batch: Vec<Bytes> = Vec::with_capacity(16);
@@ -1381,6 +1500,24 @@ fn spawn_session_loops(
                 batch = trimmed;
             }
             for frame_bytes in &batch {
+                let sent_webrtc = bridge_for_audio_tx
+                    .read()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|h| h.try_send_media(DC_KIND_AUDIO, frame_bytes.clone())))
+                    .unwrap_or(false);
+                if sent_webrtc {
+                    continue;
+                }
+                let is_cfg = frame_bytes.len() >= 2 && (frame_bytes[1] & AUDIO_FLAG_CONFIG) != 0;
+                let holding = hold_for_audio_tx
+                    .lock()
+                    .ok()
+                    .and_then(|g| *g)
+                    .map(|until| Instant::now() < until)
+                    .unwrap_or(false);
+                if holding && !is_cfg {
+                    continue;
+                }
                 if audio_stream.is_none() {
                     match backend_audio_tx.open_uni().await {
                         Ok(mut s) => {
@@ -1401,12 +1538,109 @@ fn spawn_session_loops(
         }
     });
 
-    // Control stream reader
+    // Control stream reader (intercepts internal `WebRtcSignal` upgrades transparently for all Hosts)
     let ctrl_out_tx_blob = ctrl_out_tx.clone();
+    let bridge_for_ctrl_rx = Arc::clone(&webrtc_bridge);
+    let hold_for_ctrl_rx = Arc::clone(&webrtc_hold_until);
+    let pending_ice_buf: Arc<std::sync::Mutex<Vec<String>>> =
+        Arc::new(std::sync::Mutex::new(Vec::new()));
     tokio::spawn(async move {
         loop {
             match read_control_frame(&mut control_rx).await {
                 Ok(env) => {
+                    if let Some(pb::control_envelope::Payload::WebrtcSignal(sig)) = &env.payload {
+                        match pb::web_rtc_signal::Kind::try_from(sig.kind) {
+                            Ok(pb::web_rtc_signal::Kind::Offer) => {
+                                if let Ok(mut h) = hold_for_ctrl_rx.lock() {
+                                    *h = Some(Instant::now() + Duration::from_millis(1800));
+                                }
+                                if let Ok(mut g) = bridge_for_ctrl_rx.write() {
+                                    if let Some(old) = g.take() {
+                                        old.shutdown();
+                                    }
+                                }
+                                if let Ok(mut ice) = pending_ice_buf.lock() {
+                                    ice.clear();
+                                }
+                                let offer_sdp = sig.sdp_or_candidate.clone();
+                                let sig_tx = signal_in_tx.clone();
+                                let host_tx = ctrl_out_tx.clone();
+                                let bridge_slot = Arc::clone(&bridge_for_ctrl_rx);
+                                let hold_slot = Arc::clone(&hold_for_ctrl_rx);
+                                let ice_buf = Arc::clone(&pending_ice_buf);
+                                let enable_stun = !cfg!(test);
+                                tokio::spawn(async move {
+                                    match accept_browser_webrtc_offer(
+                                        &offer_sdp,
+                                        sig_tx,
+                                        host_tx,
+                                        enable_stun,
+                                    )
+                                    .await
+                                    {
+                                        Ok((handle, _answer)) => {
+                                            if let Ok(mut pending) = ice_buf.lock() {
+                                                for cand in pending.drain(..) {
+                                                    handle.add_remote_ice_candidate(cand);
+                                                }
+                                            }
+                                            if let Ok(mut g) = bridge_slot.write() {
+                                                *g = Some(handle);
+                                            }
+                                        }
+                                        Err(e) => {
+                                            warn!("Host WebRTC offer acceptance failed (staying on iroh): {e}");
+                                            if let Ok(mut h) = hold_slot.lock() {
+                                                *h = None;
+                                            }
+                                        }
+                                    }
+                                });
+                            }
+                            Ok(pb::web_rtc_signal::Kind::IceCandidate) => {
+                                let cand = sig.sdp_or_candidate.clone();
+                                let forwarded = bridge_for_ctrl_rx
+                                    .read()
+                                    .ok()
+                                    .and_then(|g| {
+                                        g.as_ref().map(|h| {
+                                            h.add_remote_ice_candidate(cand.clone());
+                                            true
+                                        })
+                                    })
+                                    .unwrap_or(false);
+                                if !forwarded {
+                                    if let Ok(mut pending) = pending_ice_buf.lock() {
+                                        if pending.len() < 32 {
+                                            pending.push(cand);
+                                        }
+                                    }
+                                }
+                            }
+                            Ok(pb::web_rtc_signal::Kind::UpgradeReady) => {
+                                if let Ok(mut h) = hold_for_ctrl_rx.lock() {
+                                    *h = None;
+                                }
+                            }
+                            Ok(pb::web_rtc_signal::Kind::FallbackRelay) => {
+                                if let Ok(mut h) = hold_for_ctrl_rx.lock() {
+                                    *h = None;
+                                }
+                                if let Ok(mut g) = bridge_for_ctrl_rx.write() {
+                                    if let Some(old) = g.take() {
+                                        old.shutdown();
+                                    }
+                                }
+                            }
+                            _ => {
+                                // Client side receiving Answer / UpgradeReady passes through to consumer
+                                if ctrl_out_tx.send(env).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     if ctrl_out_tx.send(env).await.is_err() {
                         break;
                     }
@@ -1415,6 +1649,12 @@ fn spawn_session_loops(
                     debug!("control stream ended: {e}");
                     break;
                 }
+            }
+        }
+        // Tear down WebRTC bridge immediately when control stream closes
+        if let Ok(mut g) = bridge_for_ctrl_rx.write() {
+            if let Some(h) = g.take() {
+                h.shutdown();
             }
         }
     });
@@ -1457,6 +1697,7 @@ fn spawn_session_loops(
 
     let session = Arc::new(PeerSession {
         backend,
+        webrtc_bridge,
         control_in_tx: ctrl_in_tx,
         video_in_tx: vid_in_tx,
         audio_in_tx: aud_in_tx,
@@ -2020,5 +2261,236 @@ mod tests {
             iroh_host_ep.close().await;
             iroh_client_ep.close().await;
         }
+    }
+
+    #[tokio::test]
+    async fn peer_session_transparent_webrtc_upgrade_and_fallback() {
+        use crate::webrtc_p2p::{
+            chunk_dc_message, ChunkReassembler, DC_KIND_CONTROL, DC_KIND_VIDEO, DC_LABEL_CONTROL,
+            DC_LABEL_MEDIA,
+        };
+        use str0m::net::{Protocol, Receive};
+        use str0m::{Candidate, Event, Input, Output, RtcConfig};
+
+        let host_id = DeviceIdentity::ephemeral("WebHost-Mac").unwrap();
+        let client_id = DeviceIdentity::ephemeral("WebBrowser-Client").unwrap();
+        let pin = "888666";
+
+        let host_ep = bind_iroh_endpoint(&host_id, true).await.unwrap();
+        let client_ep = bind_iroh_endpoint(&client_id, true).await.unwrap();
+        let target_addr = OpenUUTicket::from_endpoint(&host_ep, &host_id, 0)
+            .to_endpoint_addr(&[])
+            .unwrap();
+
+        let limiter = PinRateLimiter::default();
+        let host_ep_clone = host_ep.clone();
+        let host_task = tokio::spawn(async move {
+            accept_iroh_session(&host_ep_clone, &host_id, Some(pin), &limiter)
+                .await
+                .unwrap()
+        });
+
+        let (client_sess, mut client_ch, ack, _) =
+            connect_via_iroh(&client_ep, &client_id, target_addr, pin)
+                .await
+                .unwrap();
+        assert!(ack.accepted);
+        let (host_sess, mut host_ch, _hello, _) = host_task.await.unwrap();
+
+        // Browser creates str0m WebRTC offer with "openuu-ctrl" + "openuu-media"
+        let browser_sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let browser_addr = browser_sock.local_addr().unwrap();
+        let mut browser_rtc = RtcConfig::new()
+            .set_crypto_provider(Arc::new(str0m::crypto::from_feature_flags()))
+            .build(Instant::now());
+        browser_rtc.add_local_candidate(Candidate::host(browser_addr, Protocol::Udp).unwrap());
+        let mut api = browser_rtc.sdp_api();
+        let c_ctrl = api.add_channel(DC_LABEL_CONTROL.to_string());
+        let c_media = api.add_channel(DC_LABEL_MEDIA.to_string());
+        let (offer, pending) = api.apply().unwrap();
+
+        // Send WebRtcSignal::Offer over the iroh control stream
+        client_sess
+            .send_control(&pb::ControlEnvelope {
+                seq: 10,
+                payload: Some(pb::control_envelope::Payload::WebrtcSignal(
+                    pb::WebRtcSignal {
+                        kind: pb::web_rtc_signal::Kind::Offer as i32,
+                        sdp_or_candidate: offer.to_sdp_string(),
+                        mid: String::new(),
+                        mline_index: 0,
+                    },
+                )),
+            })
+            .await
+            .unwrap();
+
+        // Receive Host's WebRtcSignal::Answer over iroh control stream
+        let ans_env = tokio::time::timeout(Duration::from_secs(4), client_ch.control_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let answer_sdp = match ans_env.payload {
+            Some(pb::control_envelope::Payload::WebrtcSignal(sig)) => {
+                assert_eq!(sig.kind, pb::web_rtc_signal::Kind::Answer as i32);
+                sig.sdp_or_candidate
+            }
+            other => panic!("expected WebRtcSignal::Answer, got {other:?}"),
+        };
+        let answer = str0m::change::SdpAnswer::from_sdp_string(&answer_sdp).unwrap();
+        browser_rtc.sdp_api().accept_answer(pending, answer).unwrap();
+
+        // Pump browser WebRTC until P2P opens, then prove Host video goes over WebRTC (NOT iroh!)
+        let mut media_reasm = ChunkReassembler::default();
+        let mut got_p2p_video = None;
+        let mut sent_p2p_frame = false;
+        let mut sent_p2p_ctrl = false;
+        let mut ctrl_open = false;
+        let mut media_open = false;
+        let mut buf = vec![0u8; 2048];
+
+        let p2p_frame = VideoFrame {
+            codec: VideoCodec::H264,
+            flags: VIDEO_FLAG_KEYFRAME,
+            window_id: 501,
+            timestamp_us: 123_456,
+            width: 1280,
+            height: 720,
+            payload: Bytes::from(vec![0x55u8; 32 * 1024]),
+        };
+
+        let deadline = Instant::now() + Duration::from_secs(6);
+        while Instant::now() < deadline && got_p2p_video.is_none() {
+            let timeout = loop {
+                match browser_rtc.poll_output().unwrap() {
+                    Output::Timeout(t) => break t,
+                    Output::Transmit(tx) => {
+                        let _ = browser_sock.send_to(&tx.contents, tx.destination).await;
+                    }
+                    Output::Event(Event::ChannelOpen(cid, _)) => {
+                        if cid == c_ctrl {
+                            ctrl_open = true;
+                        }
+                        if cid == c_media {
+                            media_open = true;
+                        }
+                    }
+                    Output::Event(Event::ChannelData(cd)) => {
+                        if cd.id == c_media {
+                            if let Some((DC_KIND_VIDEO, full)) = media_reasm.push(&cd.data) {
+                                got_p2p_video = Some(full);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            };
+
+            if ctrl_open && !sent_p2p_ctrl {
+                sent_p2p_ctrl = true;
+                let tc = pb::ControlEnvelope {
+                    seq: 20,
+                    payload: Some(pb::control_envelope::Payload::TextCommit(
+                        pb::TextCommitEvent {
+                            window_id: 501,
+                            text: "升级成功".to_string(),
+                        },
+                    )),
+                };
+                let framed = encode_control(&tc).unwrap();
+                let chunks = chunk_dc_message(DC_KIND_CONTROL, 1, &framed[4..]);
+                let mut ch = browser_rtc.channel(c_ctrl).unwrap();
+                for c in chunks {
+                    assert!(ch.write(true, &c).unwrap());
+                }
+                continue;
+            }
+
+            if media_open && host_sess.is_webrtc_p2p_active() && !sent_p2p_frame {
+                sent_p2p_frame = true;
+                host_sess.send_video_frame(&p2p_frame).await.unwrap();
+            }
+
+            let wait = timeout
+                .saturating_duration_since(Instant::now())
+                .max(Duration::from_millis(1))
+                .min(Duration::from_millis(20));
+            match tokio::time::timeout(wait, browser_sock.recv_from(&mut buf)).await {
+                Ok(Ok((n, source))) => {
+                    if let Ok(r) = Receive::new(Protocol::Udp, source, browser_addr, &buf[..n]) {
+                        let inp = Input::Receive(Instant::now(), r);
+                        if browser_rtc.accepts(&inp) {
+                            browser_rtc.handle_input(inp).unwrap();
+                        }
+                    }
+                }
+                _ => {
+                    browser_rtc
+                        .handle_input(Input::Timeout(Instant::now()))
+                        .unwrap();
+                }
+            }
+        }
+
+        // Verify Host received TextCommit over WebRTC control channel
+        let host_got = tokio::time::timeout(Duration::from_secs(2), host_ch.control_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            host_got.payload,
+            Some(pb::control_envelope::Payload::TextCommit(
+                pb::TextCommitEvent {
+                    window_id: 501,
+                    text: "升级成功".to_string(),
+                }
+            ))
+        );
+
+        // Verify Browser received video over WebRTC P2P, and ZERO frames leaked onto iroh QUIC video_rx!
+        assert_eq!(got_p2p_video.unwrap(), p2p_frame.encode_frame().as_ref());
+        assert!(
+            client_ch.video_rx.try_recv().is_err(),
+            "video frame must travel over WebRTC P2P, not iroh fallback"
+        );
+
+        // Now send FallbackRelay -> Host tears down WebRTC and immediately resumes video on iroh!
+        client_sess
+            .send_control(&pb::ControlEnvelope {
+                seq: 21,
+                payload: Some(pb::control_envelope::Payload::WebrtcSignal(
+                    pb::WebRtcSignal {
+                        kind: pb::web_rtc_signal::Kind::FallbackRelay as i32,
+                        sdp_or_candidate: String::new(),
+                        mid: String::new(),
+                        mline_index: 0,
+                    },
+                )),
+            })
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert!(!host_sess.is_webrtc_p2p_active());
+
+        let fallback_frame = VideoFrame {
+            codec: VideoCodec::H264,
+            flags: VIDEO_FLAG_KEYFRAME,
+            window_id: 501,
+            timestamp_us: 222_222,
+            width: 1280,
+            height: 720,
+            payload: Bytes::from_static(&[0x00, 0x00, 0x00, 0x01, 0x65, 0x88]),
+        };
+        host_sess.send_video_frame(&fallback_frame).await.unwrap();
+        let recv_fallback = tokio::time::timeout(Duration::from_secs(3), client_ch.video_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(recv_fallback, fallback_frame);
+
+        client_sess.close();
+        host_sess.close();
+        host_ep.close().await;
+        client_ep.close().await;
     }
 }

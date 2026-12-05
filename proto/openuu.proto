@@ -41,6 +41,9 @@ message ControlEnvelope {
     // 6. Keepalive
     Ping ping = 60;
     Pong pong = 61;
+
+    // 7. Browser WebRTC P2P Data-Plane Upgrade Signaling (Scheme B: iroh signaling + WebRTC P2P + iroh fallback)
+    WebRtcSignal webrtc_signal = 62;
   }
 }
 
@@ -234,4 +237,18 @@ message Ping {
 
 message Pong {
   uint64 timestamp_us = 1;
+}
+
+message WebRtcSignal {
+  enum Kind {
+    OFFER = 0;           // Client -> Host: SDP Offer (may include initial ICE candidates)
+    ANSWER = 1;          // Host -> Client: SDP Answer (includes Host LAN IPv4 / IPv6 / STUN srflx candidates)
+    ICE_CANDIDATE = 2;   // Bidirectional trickle ICE candidate (SDP candidate line)
+    UPGRADE_READY = 3;   // Either side confirms WebRTC P2P DataChannels are open & active
+    FALLBACK_RELAY = 4;  // Client requests fallback to existing iroh relay (P2P failed/timed out)
+  }
+  Kind kind = 1;
+  string sdp_or_candidate = 2;
+  string mid = 3;
+  uint32 mline_index = 4;
 }

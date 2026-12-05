@@ -7,5 +7,6 @@ pub mod protocol;
 pub mod transport;
 pub mod updater;
 pub mod wan;
+pub mod webrtc_p2p;
 
 pub use identity::{default_cache_dir, set_global_app_dirs};

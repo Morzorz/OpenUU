@@ -4,6 +4,48 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.8.0-exp.1] - 2026-12-04 (Experimental / 实验分支 `exp/web-client`)
+
+### English
+
+#### 🌐 Experimental Browser Web Client (Zero Extra Servers · WebRTC P2P Direct Upgrade · Pop-Out Windows & Optional PWA)
+- **Zero-extra-server Scheme B hybrid transport**:
+  - Added backward-compatible `WebRtcSignal` (`field 62`) to `proto/openuu.proto` (`OFFER`, `ANSWER`, `ICE_CANDIDATE`, `UPGRADE_READY`, `FALLBACK_RELAY`).
+  - Added pure-Rust Sans-IO WebRTC engine (`crates/openuu-core/src/webrtc_p2p.rs`, powered by `str0m` + `str0m-rust-crypto` with zero OpenSSL/C build dependencies) integrated transparently inside `PeerSession` (`crates/openuu-core/src/transport.rs`). All rebuilt Hosts (macOS / Windows / Android) automatically support WebRTC P2P upgrade for browser clients:
+    - Browser knocks via the existing `openuu-relay` (`iroh` WASM, zero new signaling servers, zero polling) and completes Ed25519 + PIN authentication.
+    - Host gathers LAN IPv4, Global Unicast IPv6, Loopback, and STUN `srflx` candidates and negotiates WebRTC DataChannels (`openuu-ctrl` + `openuu-media`) with 9-byte SCTP framing (`<= 15 KiB` cross-browser chunks) and backpressure P-frame shedding.
+    - On LAN, public IPv6, and Cone NAT, all video/audio/input traffic switches directly to P2P UDP (`0` bytes on `iroh-relay`). On double Symmetric NAT4, sessions seamlessly stay on the existing `iroh-relay` without requiring Coturn/TURN.
+  - Added CORS headers on `deploy/cloudflare-relay-worker/src/index.js` for browser WebSocket/HTTP interoperability (leaving HTTP 101 WebSocket upgrades untouched).
+- **Standalone WASM Core (`crates/openuu-web` + `scripts/build-web.sh`)**:
+  - Built pure-Rust `wasm32-unknown-unknown` core (`iroh 1.6` + `rustls-rustcrypto` + `prost` + `wasm-bindgen`) optimized with `wasm-opt -Oz`, providing lazy-loaded `iroh` browser transport, persistent browser Ed25519 identity, zero-knowledge `X-OpenUU-Pin-Proof`, `openuu://` ticket decoding, Protobuf codec, and Blob drag-and-drop uploads.
+- **Experimental Web Client UI (`deploy/cloudflare-worker/public/web/`)**:
+  - **WebCodecs hardware decode**: Per-window `VideoDecoder` (H.264 / HEVC Annex-B -> AVCC/HVCC) with proactive HEVC support probing (`StreamQualityRequest.hevc_unsupported`) and `AudioDecoder` + Web Audio API playback (AAC-LC / PCM16) with host-mute control.
+  - **Pop-Out Independent OS Windows & Optional Chrome/Edge PWA**: Multi-window workbench with one-click **Pop Out (`window.open`)** independent OS windows (zero-copy `ImageBitmap` transfer, live drag-to-resize sync, clamped `POPUP`/`MENU` overlays, dynamic unread badge favicons, click-to-focus Web Notifications), **Always-on-Top Document PiP** on Chromium 116+, and optional **Desktop PWA (`manifest.webmanifest` + `sw.js` + `window-controls-overlay`)** for address-bar-free standalone windows.
+  - **Full input**: Native CJK IME composition (`TextCommitEvent`), cross-OS `Ctrl`/`Cmd` mapping, remote shortcut helper bar (`⌘W`/`⌘C`/`⌘V`/`⌘Tab`/`Esc`), Fullscreen `Keyboard Lock`, clipboard sync, and drag-and-drop file transfer.
+- **Verification**:
+  - Added `chunk_and_reassemble_small_and_large_frames`, `loopback_str0m_webrtc_datachannel_control_and_chunked_video`, and `peer_session_transparent_webrtc_upgrade_and_fallback` tests (all 29 Rust workspace tests passing), verified real `openuu_web_bg.wasm` execution and live browser rendering.
+
+### 简体中文
+
+#### 🌐 实验性网页客户端（零新增服务器 · WebRTC P2P 直连升级 · 独立弹出窗口与可选 Chrome/Edge 桌面应用）
+- **零新增服务器的方案 B 混合传输架构**：
+  - 在 `proto/openuu.proto` 新增向后兼容的 `WebRtcSignal`（字段 `62`：`OFFER` / `ANSWER` / `ICE_CANDIDATE` / `UPGRADE_READY` / `FALLBACK_RELAY`）；
+  - 在 `crates/openuu-core/src/webrtc_p2p.rs` 引入纯 Rust 无 C/OpenSSL 依赖的 Sans-IO WebRTC 引擎（`str0m` + `str0m-rust-crypto`），并透明集成进 `PeerSession`（`transport.rs`），macOS / Windows / Android 被控端重编即可原生支持浏览器 P2P 升级：
+    - 网页端先通过 `iroh` WASM 借现有 `openuu-relay` 敲门并完成 Ed25519 + PIN 鉴权（零新增信令服、零 D1 轮询）；
+    - 被控端自动收集局域网 IPv4、公网 IPv6、环回与 STUN `srflx` 候选地址，建立 `openuu-ctrl` + `openuu-media` 双 DataChannel（9 字节分片封装、`<= 15 KiB` 跨浏览器安全分片与拥塞 P 帧丢弃）；
+    - 同局域网、国内公网 IPv6、普通宽带/手机 Cone NAT 下，音视频与键鼠流量全走浏览器 ↔ 主机 **纯 UDP P2P 直连（0 中转带宽消耗）**；遇到双对称 NAT4 自动平滑回退到现有 `iroh-relay`，无需额外部署 Coturn/TURN；
+  - 为 `deploy/cloudflare-relay-worker/src/index.js` 补齐浏览器 CORS 响应头（不包裹 HTTP 101 WebSocket 升级响应）。
+- **独立纯 Rust WASM 内核（`crates/openuu-web` 与 `scripts/build-web.sh`）**：
+  - 基于 `iroh 1.6` + `rustls-rustcrypto` 编译 `wasm32-unknown-unknown` 产物并经 `wasm-opt -Oz` 压缩，支持按需懒加载与本地缓存、浏览器持久化 Ed25519 身份（支持被控端免密信任重连）、零知识 `X-OpenUU-Pin-Proof`、`openuu://` 连接串解析、全量 Protobuf 编解码与 Blob 文件拖拽上传。
+- **实验性网页端工作台与独立窗口（`deploy/cloudflare-worker/public/web/`）**：
+  - **WebCodecs 原生硬解**：逐窗口 `VideoDecoder`（H.264 / HEVC Annex-B 转 AVCC/HVCC），启动自动探测 HEVC 硬件能力并下发 `hevc_unsupported` 防黑屏；`AudioDecoder` + Web Audio API 播放 48kHz 立体声 AAC-LC / PCM16 并支持控制被控端静音；
+  - **独立窗口与可选 PWA 增强**：默认多窗标签页工作台（兼容所有浏览器零安装），桌面端支持**一键拆出多个本机独立系统窗口**（`window.open` + 零拷贝 `ImageBitmap` 传输、拖边实时同步缩放、子浮层/右键菜单原位叠加、动态未读红点 Favicon、Web 通知点击直达窗口）、Chrome/Edge 116+ **置顶文档画中画（Document PiP）**，以及可选一键**安装为 Chrome/Edge 桌面应用（PWA `standalone` + `window-controls-overlay`）**彻底隐藏弹出窗地址栏并绕过系统未签名弹窗；
+  - **完整交互**：原生中文输入法组合直打（`TextCommitEvent`）、跨系统 `Ctrl`/`Cmd` 智能映射、快捷发送栏（规避非全屏 `Cmd/Ctrl+W` 浏览器关窗冲突）、全屏 `Keyboard Lock`、剪贴板同步与文件拖拽直传。
+- **自动化测试与验证**：
+  - 新增 `chunk_and_reassemble_small_and_large_frames`、`loopback_str0m_webrtc_datachannel_control_and_chunked_video` 与 `peer_session_transparent_webrtc_upgrade_and_fallback` 集成测试（Rust 工作区全部 29 项测试通过），实测 WASM 加解密/Protobuf 编解码与浏览器渲染通过。
+
+---
+
 ## [v0.7.21] - 2026-12-04
 
 ### English
