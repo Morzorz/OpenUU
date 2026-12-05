@@ -414,7 +414,9 @@ textarea {
 .select-pill {
   appearance: none;
   -webkit-appearance: none;
+  -moz-appearance: none;
   height: 28px;
+  line-height: 26px;
   background-color: transparent;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2371717a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 10l4-4 4 4M8 14l4 4 4-4'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
@@ -428,6 +430,10 @@ textarea {
   outline: none;
   cursor: pointer;
   transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+
+.select-pill::picker-icon {
+  display: none;
 }
 
 .select-pill:hover {
