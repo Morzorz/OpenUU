@@ -6,19 +6,22 @@
 // - Always-on-top Document Picture-in-Picture (Chrome/Edge 116+)
 // - Native CJK IME input, cross-OS shortcut translation, clipboard sync, drag-drop file transfer
 
-import { detectLang, setLang, t } from "./i18n.js?v=0.8.0-exp.2";
-import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp.2";
+import { detectLang, setLang, t } from "./i18n.js?v=0.8.0-exp.3";
+import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp.3";
 import {
   probeHevcWebCodecsSupport,
   WindowVideoDecoder,
   RemoteAudioPlayer,
-} from "./media.js?v=0.8.0-exp.2";
+} from "./media.js?v=0.8.0-exp.3";
 import {
   OpenUUHybridClient,
   DEFAULT_COORD_URL,
   DEFAULT_RELAY_URL,
   DEFAULT_RELAY_AUTH_TOKEN,
-} from "./transport.js?v=0.8.0-exp.2";
+} from "./transport.js?v=0.8.0-exp.3";
+
+// Tag the master workbench window so child pop-outs spawned by other pop-outs can resolve it directly.
+window.__openuuMaster = true;
 
 const FULL_DESKTOP_BUNDLE_ID = "__openuu_full_desktop__";
 const FULL_DESKTOP_WINDOW_ID = 0x7fffff00;
@@ -823,11 +826,74 @@ function layoutStageSubwindows() {
 // Independent Pop-Out Windows (`window.open` + PWA Standalone) & Document PiP
 // ============================================================================
 
-function popOutWindow(windowId) {
-  if (!windowId) return;
+function computeMatchedWindowSize(remoteW, remoteH, extraHeight = 0) {
+  const availW = Math.max(320, (window.screen?.availWidth || 1920) - 24);
+  const availH = Math.max(240, (window.screen?.availHeight || 1080) - 64);
+  let targetW = Math.max(200, Math.round(remoteW || 1024));
+  let targetH = Math.max(160, Math.round(remoteH || 700));
+  const maxContentH = Math.max(160, availH - extraHeight);
+  // Keep exact 1:1 logical match with the remote Host window; only scale proportionally if larger than local screen
+  if (targetW > availW || targetH > maxContentH) {
+    const scale = Math.min(availW / targetW, maxContentH / targetH);
+    targetW = Math.max(200, Math.round(targetW * scale));
+    targetH = Math.max(160, Math.round(targetH * scale));
+  }
+  return { width: targetW, height: targetH + extraHeight };
+}
+
+function resolveWindowIconB64(windowId, depth = 0) {
+  if (!windowId || windowId === FULL_DESKTOP_WINDOW_ID || depth > 4) return "";
+  const info = state.windows.get(windowId);
+  if (info?.icon_png_b64) return info.icon_png_b64;
+
+  const findAppIcon = (bundleId) => {
+    if (!bundleId) return "";
+    return state.apps.find((a) => a.bundle_id === bundleId)?.icon_png_b64 || "";
+  };
+
+  if (info?.bundle_id) {
+    const icon = findAppIcon(info.bundle_id);
+    if (icon) return icon;
+  }
+
+  for (const [bid, set] of state.bundleToWindowIds.entries()) {
+    if (set.has(windowId)) {
+      const icon = findAppIcon(bid);
+      if (icon) return icon;
+    }
+  }
+
+  if (info?.parent_window_id && info.parent_window_id !== windowId) {
+    const parentIcon = resolveWindowIconB64(info.parent_window_id, depth + 1);
+    if (parentIcon) return parentIcon;
+  }
+
+  const title = (info?.title || "").trim().toLowerCase();
+  if (title) {
+    for (const app of state.apps) {
+      const nm = (app.name || "").trim().toLowerCase();
+      if (
+        nm &&
+        app.icon_png_b64 &&
+        (title === nm ||
+          title.startsWith(`${nm} `) ||
+          title.startsWith(`${nm}—`) ||
+          title.startsWith(`${nm}-`) ||
+          title.endsWith(`— ${nm}`) ||
+          title.endsWith(`- ${nm}`))
+      ) {
+        return app.icon_png_b64;
+      }
+    }
+  }
+  return "";
+}
+
+function popOutWindow(windowId, opts = {}) {
+  if (!windowId) return false;
   if (isWindowPoppedOut(windowId)) {
     focusDetachedWindow(windowId);
-    return;
+    return true;
   }
 
   // If currently pinned in Document PiP, silently move it to Pop-Out without docking back
@@ -837,15 +903,51 @@ function popOutWindow(windowId) {
 
   const initialSnapshot = captureStageSnapshot(windowId);
   const info = state.windows.get(windowId);
-  const w = Math.max(420, Math.min(1440, Math.round(info?.width || 1024)));
-  const h = Math.max(320, Math.min(960, Math.round(info?.height || 700) + 32));
+  const { width: w, height: h } = computeMatchedWindowSize(info?.width || 1024, info?.height || 700, 32);
+
+  let posPart = "";
+  const anchor = opts.anchorWin;
+  if (anchor && !anchor.closed) {
+    try {
+      const availW = window.screen?.availWidth || 1920;
+      const availH = window.screen?.availHeight || 1080;
+      const dx = typeof info?.rel_x === "number" && Math.abs(info.rel_x) >= 12 ? Math.round(info.rel_x) : 36;
+      const dy = typeof info?.rel_y === "number" && Math.abs(info.rel_y) >= 12 ? Math.round(info.rel_y) : 36;
+      const left = Math.max(0, Math.min(availW - w, Math.round((anchor.screenX || 0) + dx)));
+      const top = Math.max(0, Math.min(availH - h, Math.round((anchor.screenY || 0) + dy)));
+      posPart = `,left=${left},top=${top}`;
+    } catch {}
+  }
+
   const winName = `openuu_win_${windowId}`;
   const url = `./popup.html?win=${encodeURIComponent(windowId)}&os=${encodeURIComponent(state.remoteOs)}`;
-  const popupWin = window.open(url, winName, `popup=yes,width=${w},height=${h}`);
+  const features = `popup=yes,width=${w},height=${h}${posPart}`;
+
+  // When a child window spawns from an existing popped-out/PiP window, prefer calling `open()` from THAT
+  // window so we inherit its fresh 5-second transient user activation from the user's click inside it!
+  let popupWin = null;
+  if (opts.openerWin && !opts.openerWin.closed) {
+    try {
+      if (typeof opts.openerWin.__openuuOpenChildPopup === "function") {
+        popupWin = opts.openerWin.__openuuOpenChildPopup(url, winName, features);
+      } else {
+        popupWin = opts.openerWin.open(url, winName, features);
+      }
+    } catch {
+      popupWin = null;
+    }
+  }
+  if (!popupWin) {
+    try {
+      popupWin = window.open(url, winName, features);
+    } catch {
+      popupWin = null;
+    }
+  }
 
   if (!popupWin) {
-    showToast(t("popupBlocked", state.lang));
-    return;
+    showToast(t(opts.isAutoChild ? "childPopupBlocked" : "popupBlocked", state.lang));
+    return false;
   }
 
   state.popups.set(windowId, {
@@ -860,6 +962,7 @@ function popOutWindow(windowId) {
   ensurePopupWatcher();
   // Detach from the main browser tab bar immediately so it lives exclusively in the independent window
   detachFromMainStage(windowId);
+  return true;
 }
 
 function sendPopupMeta(windowId) {
@@ -868,13 +971,15 @@ function sendPopupMeta(windowId) {
   if (!popup || !popup.win || popup.win.closed || !popup.ready) return;
 
   const badge = info?.bundle_id ? state.appBadges.get(info.bundle_id) || "" : "";
+  const hasExactSize = Boolean(info && info.width > 0 && info.height > 0);
   popup.win.postMessage(
     {
       type: "meta",
       title: info?.title || `Window #${windowId}`,
       logicalWidth: info?.width || 1280,
       logicalHeight: info?.height || 800,
-      iconB64: info?.icon_png_b64 || "",
+      hasExactSize,
+      iconB64: resolveWindowIconB64(windowId),
       badgeText: badge,
     },
     window.location.origin
@@ -902,12 +1007,14 @@ async function openDocumentPip(windowId) {
     // Capture current frame before detaching / switching from another PiP or popup
     const initialSnapshot = captureStageSnapshot(windowId);
 
-    // If another window was previously in PiP, close it cleanly so its tab docks back
+    // W3C Document PiP spec restricts browsers to 1 active PiP window at a time.
+    // Dock any previously pinned window cleanly back to the main tab and inform the user.
     if (state.pipState) {
       const prevWid = state.pipState.windowId;
       closePipSilently();
       if (prevWid && prevWid !== windowId && state.openMainWindows.has(prevWid)) {
         dockWindowBack(prevWid);
+        showToast(t("pipSingleLimit", state.lang));
       }
     }
     // If this window was popped out in a standalone popup, close the popup silently
@@ -917,8 +1024,7 @@ async function openDocumentPip(windowId) {
 
     const info = state.windows.get(windowId);
     const isFullDesktop = windowId === FULL_DESKTOP_WINDOW_ID;
-    const w = Math.max(320, Math.min(800, Math.round(info?.width || 560)));
-    const h = Math.max(240, Math.min(600, Math.round(info?.height || 400)));
+    const { width: w, height: h } = computeMatchedWindowSize(info?.width || 640, info?.height || 480, 0);
     const pipWin = await window.documentPictureInPicture.requestWindow({ width: w, height: h });
     pipWin.document.title = info?.title || "OpenUU PiP";
     const style = pipWin.document.createElement("style");
@@ -1470,6 +1576,20 @@ function renderWindowTabs() {
     const tab = document.createElement("div");
     tab.className = `win-tab ${wid === state.activeWindowId ? "active" : ""}`;
 
+    const iconB64 = resolveWindowIconB64(wid);
+    if (iconB64) {
+      const iconImg = document.createElement("img");
+      iconImg.className = "win-tab-icon";
+      iconImg.src = `data:image/png;base64,${iconB64}`;
+      iconImg.alt = "";
+      tab.appendChild(iconImg);
+    } else {
+      const iconSpan = document.createElement("span");
+      iconSpan.className = "win-tab-icon-emoji";
+      iconSpan.textContent = wid === FULL_DESKTOP_WINDOW_ID ? "🖥️" : "🗔";
+      tab.appendChild(iconSpan);
+    }
+
     const title = document.createElement("span");
     title.className = "win-tab-title";
     title.textContent = info?.title || `Window #${wid}`;
@@ -1521,6 +1641,10 @@ function handleControlEvent(evt) {
     case "list_apps_resp": {
       state.apps = evt.apps || [];
       renderAppsSidebar();
+      renderWindowTabs();
+      for (const wid of state.popups.keys()) {
+        sendPopupMeta(wid);
+      }
       break;
     }
     case "start_session_resp": {
@@ -1583,9 +1707,38 @@ function handleControlEvent(evt) {
       // Auto-switch to a window opened via sidebar click OR a newly opened secondary normal window (e.g. QQ Mail!)
       const switched = resolvePendingSelect(0, list);
       if (!switched && newlyAddedNormalIds.length > 0) {
-        const nextNew = newlyAddedNormalIds.find((wid) => !isWindowDetached(wid));
-        if (nextNew) {
-          selectActiveWindow(nextNew);
+        let fallbackToTab = 0;
+        for (const newWid of newlyAddedNormalIds) {
+          if (isWindowDetached(newWid)) continue;
+          const newInfo = state.windows.get(newWid);
+          const parentId = newInfo?.parent_window_id || 0;
+          // If the parent window is already detached in an independent Pop-Out or PiP window,
+          // spawn this child window as a new independent Pop-Out window too!
+          if (parentId && isWindowPoppedOut(parentId)) {
+            const parentPopup = state.popups.get(parentId);
+            const opened = popOutWindow(newWid, {
+              openerWin: parentPopup?.win,
+              anchorWin: parentPopup?.win,
+              isAutoChild: true,
+            });
+            if (!opened && !fallbackToTab) fallbackToTab = newWid;
+          } else if (parentId && isWindowInPip(parentId)) {
+            const opened = popOutWindow(newWid, {
+              openerWin: state.pipState?.pipWin,
+              anchorWin: state.pipState?.pipWin,
+              isAutoChild: true,
+            });
+            if (!opened && !fallbackToTab) fallbackToTab = newWid;
+          } else if (!fallbackToTab) {
+            fallbackToTab = newWid;
+          }
+        }
+        if (fallbackToTab) {
+          selectActiveWindow(fallbackToTab);
+        } else {
+          syncEmptyStageText();
+          renderWindowTabs();
+          renderAppsSidebar();
         }
       } else if (!switched && !state.activeWindowId && firstDockedId) {
         selectActiveWindow(firstDockedId);

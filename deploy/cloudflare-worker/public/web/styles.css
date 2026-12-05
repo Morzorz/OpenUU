@@ -738,6 +738,20 @@ textarea {
   text-overflow: ellipsis;
 }
 
+.win-tab-icon {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.win-tab-icon-emoji {
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
 .win-tab-close {
   border: none;
   background: transparent;

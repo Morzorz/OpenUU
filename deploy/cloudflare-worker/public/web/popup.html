@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>OpenUU Window</title>
   <link id="dyn-favicon" rel="icon" type="image/png" href="/favicon.png" />
-  <link rel="stylesheet" href="./styles.css?v=0.8.0-exp.2" />
+  <link rel="stylesheet" href="./styles.css?v=0.8.0-exp.3" />
 </head>
 <body class="popup-mode">
   <header class="popup-bar">
@@ -35,7 +35,7 @@
   <textarea id="popup-ime" class="ime-proxy" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
 
   <script type="module">
-    import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp.2";
+    import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.0-exp.3";
 
     const FULL_DESKTOP_WINDOW_ID = 0x7fffff00;
     const params = new URLSearchParams(window.location.search);
@@ -43,6 +43,34 @@
     const isFullDesktop = windowId === FULL_DESKTOP_WINDOW_ID;
     const remoteOs = params.get("os") || "macos";
     const origin = window.location.origin;
+
+    // Walk up the opener chain once on startup so child pop-outs spawned by another pop-out
+    // always talk directly to the main master workbench even if the parent pop-out later closes.
+    function resolveMasterWindow() {
+      let cur = window.opener;
+      for (let depth = 0; depth < 8 && cur && !cur.closed; depth++) {
+        try {
+          if (cur.__openuuMaster) return cur;
+          if (cur.opener && cur.opener !== cur) {
+            cur = cur.opener;
+            continue;
+          }
+        } catch {}
+        break;
+      }
+      return window.opener;
+    }
+    const masterWin = resolveMasterWindow();
+
+    // Allow the master tab to spawn child pop-out windows using THIS popup's fresh 5s user activation
+    // when the user clicks something inside this popup (e.g. clicking QQ Mail inside popped-out QQ).
+    window.__openuuOpenChildPopup = (url, winName, features) => {
+      try {
+        return window.open(url, winName, features);
+      } catch {
+        return null;
+      }
+    };
 
     const canvas = document.getElementById("popup-canvas");
     // Avoid `desynchronized: true` on macOS/Chromium pop-out windows where low-latency
@@ -68,8 +96,41 @@
     let lastResizeSentAt = 0;
     let lastObservedWidth = 0;
     let lastObservedHeight = 0;
+    let didInitialFitSize = false;
+    let suppressResizeSyncUntil = 0;
     let rawIconB64 = "";
     let badgeText = "";
+
+    function fitPopupToRemoteSize(targetLogicalW, targetLogicalH) {
+      if (didInitialFitSize || targetLogicalW <= 0 || targetLogicalH <= 0) return;
+      didInitialFitSize = true;
+      const stageW = stage.clientWidth || window.innerWidth;
+      const stageH = stage.clientHeight || Math.max(100, window.innerHeight - 31);
+      const chromeW = Math.max(0, window.outerWidth - stageW);
+      const chromeH = Math.max(30, window.outerHeight - stageH);
+      const availW = window.screen?.availWidth || 1920;
+      const availH = window.screen?.availHeight || 1080;
+      const maxStageW = Math.max(200, availW - chromeW - 16);
+      const maxStageH = Math.max(160, availH - chromeH - 16);
+
+      let desiredW = Math.round(targetLogicalW);
+      let desiredH = Math.round(targetLogicalH);
+      if (desiredW > maxStageW || desiredH > maxStageH) {
+        const scale = Math.min(maxStageW / desiredW, maxStageH / desiredH);
+        desiredW = Math.max(200, Math.round(desiredW * scale));
+        desiredH = Math.max(160, Math.round(desiredH * scale));
+      }
+
+      if (Math.abs(stageW - desiredW) <= 4 && Math.abs(stageH - desiredH) <= 4) {
+        return;
+      }
+      suppressResizeSyncUntil = performance.now() + 500;
+      lastObservedWidth = desiredW;
+      lastObservedHeight = desiredH;
+      try {
+        window.resizeTo(desiredW + chromeW, desiredH + chromeH);
+      } catch {}
+    }
 
     function getContainedRect(targetCanvas) {
       const rect = targetCanvas.getBoundingClientRect();
@@ -124,8 +185,9 @@
     };
 
     function postToMaster(msg, transfer = []) {
-      if (window.opener && !window.opener.closed) {
-        window.opener.postMessage({ ...msg, windowId }, origin, transfer);
+      const target = masterWin && !masterWin.closed ? masterWin : window.opener;
+      if (target && !target.closed) {
+        target.postMessage({ ...msg, windowId }, origin, transfer);
       }
     }
 
@@ -369,6 +431,12 @@
       if (!rect || rect.width < 120 || rect.height < 80) return;
       const w = Math.round(rect.width);
       const h = Math.round(rect.height);
+      if (performance.now() < suppressResizeSyncUntil) {
+        // Ignore resize events triggered by our own initial fitPopupToRemoteSize()
+        lastObservedWidth = w;
+        lastObservedHeight = h;
+        return;
+      }
       if (lastObservedWidth === 0 && lastObservedHeight === 0) {
         // Skip the initial mount measurement so popping out doesn't unexpectedly resize a larger remote window
         lastObservedWidth = w;
@@ -458,6 +526,9 @@
         }
         if (msg.logicalWidth > 0) logicalWidth = msg.logicalWidth;
         if (msg.logicalHeight > 0) logicalHeight = msg.logicalHeight;
+        if (msg.hasExactSize && msg.logicalWidth > 0 && msg.logicalHeight > 0) {
+          fitPopupToRemoteSize(msg.logicalWidth, msg.logicalHeight);
+        }
         if (msg.iconB64 && msg.iconB64 !== rawIconB64) {
           rawIconB64 = msg.iconB64;
           iconEl.src = `data:image/png;base64,${rawIconB64}`;
