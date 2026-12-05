@@ -820,7 +820,7 @@ Requirements:
     }
   };
 
-  const I18N_ASSET_VER = "20261204-8";
+  const I18N_ASSET_VER = "20261204-9";
   let currentLang = detectInitialLang();
   const pendingLoads = {};
 
