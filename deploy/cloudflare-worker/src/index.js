@@ -6,7 +6,8 @@
 
 const MAX_TICKET_LEN = 8192;
 const MAX_CLOCK_SKEW_MS = 10 * 60 * 1000; // 10 minutes
-const ONLINE_TTL_MS = 12 * 60 * 1000;     // 12 minutes (Host heartbeats every 5m + instant IP-change push)
+const HEARTBEAT_WRITE_MIN_INTERVAL_MS = 14 * 60 * 1000; // 14 minutes (throttle unchanged 5m heartbeats -> write every ~15m)
+const ONLINE_TTL_MS = 30 * 60 * 1000;     // 30 minutes (covers ~15m D1 write cadence + up to 2 dropped 5m heartbeats)
 const STALE_EVICT_MS = 30 * 24 * 3600 * 1000; // 30 days
 const MAX_BATCH_ITEMS = 32;
 
@@ -284,41 +285,41 @@ async function handleRegister(request, env) {
   }
 
   const canonicalPk = bytesToHex(pubkeyBytes);
-  const baseCodeNum = await deriveDeviceCode(pubkeyBytes);
+  const deviceId = String(req.device_id ?? "").slice(0, 128);
+  const deviceName = String(req.device_name ?? "OpenUU-Mac").slice(0, 128);
 
   const ownedRow = await env.DB.prepare(
-    "SELECT device_code FROM devices WHERE pubkey_hex = ? LIMIT 1"
+    "SELECT device_code, device_id, device_name, endpoint_id, pubkey_hex, pin_proof_hex, ticket, updated_at_ms FROM devices WHERE pubkey_hex = ? LIMIT 1"
   )
     .bind(canonicalPk)
     .first();
 
-  const candidates = [];
-  if (ownedRow?.device_code) {
-    candidates.push(String(ownedRow.device_code));
-  }
-  for (let offset = 0n; offset < 64n; offset++) {
-    const num = 100_000_000n + ((baseCodeNum - 100_000_000n + offset) % 900_000_000n);
-    const cand = num.toString().padStart(9, "0");
-    if (!candidates.includes(cand)) {
-      candidates.push(cand);
-    }
-  }
-
   let finalCode = null;
-  for (const cand of candidates) {
-    const existing = await env.DB.prepare(
-      "SELECT pubkey_hex, updated_at_ms FROM devices WHERE device_code = ?"
-    )
-      .bind(cand)
-      .first();
+  let existingRow = null;
 
-    if (
-      !existing ||
-      existing.pubkey_hex === canonicalPk ||
-      now - Number(existing.updated_at_ms) > STALE_EVICT_MS
-    ) {
-      finalCode = cand;
-      break;
+  if (ownedRow?.device_code) {
+    finalCode = String(ownedRow.device_code);
+    existingRow = ownedRow;
+  } else {
+    const baseCodeNum = await deriveDeviceCode(pubkeyBytes);
+    for (let offset = 0n; offset < 64n; offset++) {
+      const num = 100_000_000n + ((baseCodeNum - 100_000_000n + offset) % 900_000_000n);
+      const cand = num.toString().padStart(9, "0");
+      const existing = await env.DB.prepare(
+        "SELECT device_code, device_id, device_name, endpoint_id, pubkey_hex, pin_proof_hex, ticket, updated_at_ms FROM devices WHERE device_code = ?"
+      )
+        .bind(cand)
+        .first();
+
+      if (
+        !existing ||
+        existing.pubkey_hex === canonicalPk ||
+        now - Number(existing.updated_at_ms) > STALE_EVICT_MS
+      ) {
+        finalCode = cand;
+        existingRow = existing || null;
+        break;
+      }
     }
   }
 
@@ -329,23 +330,62 @@ async function handleRegister(request, env) {
     );
   }
 
-  const deviceId = String(req.device_id ?? "").slice(0, 128);
-  const deviceName = String(req.device_name ?? "OpenUU-Mac").slice(0, 128);
+  if (existingRow && existingRow.pubkey_hex === canonicalPk) {
+    const prevUpdatedAt = Number(existingRow.updated_at_ms ?? 0);
+    const sameEndpoint = String(existingRow.endpoint_id ?? "") === endpointId;
+    const payloadUnchanged =
+      sameEndpoint &&
+      String(existingRow.device_id ?? "") === deviceId &&
+      String(existingRow.device_name ?? "") === deviceName &&
+      String(existingRow.pin_proof_hex ?? "") === pinProofHex &&
+      String(existingRow.ticket ?? "") === ticket;
 
-  await env.DB.prepare(`
-    INSERT INTO devices (device_code, device_id, device_name, endpoint_id, pubkey_hex, pin_proof_hex, ticket, updated_at_ms)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(device_code) DO UPDATE SET
-      device_id = excluded.device_id,
-      device_name = excluded.device_name,
-      endpoint_id = excluded.endpoint_id,
-      pubkey_hex = excluded.pubkey_hex,
-      pin_proof_hex = excluded.pin_proof_hex,
-      ticket = excluded.ticket,
-      updated_at_ms = excluded.updated_at_ms
-  `)
-    .bind(finalCode, deviceId, deviceName, endpointId, canonicalPk, pinProofHex, ticket, now)
-    .run();
+    if (payloadUnchanged) {
+      if (now >= prevUpdatedAt && now - prevUpdatedAt < HEARTBEAT_WRITE_MIN_INTERVAL_MS) {
+        return jsonResponse({
+          ok: true,
+          assigned_code: finalCode,
+          message: "registered",
+        });
+      }
+      // Touch zero indexed columns so D1 bills 1 row_written instead of 3.
+      await env.DB.prepare("UPDATE devices SET updated_at_ms = ? WHERE device_code = ?")
+        .bind(now, finalCode)
+        .run();
+    } else if (sameEndpoint) {
+      // Touch zero indexed columns (device_code / pubkey_hex / endpoint_id) so D1 bills 1 row_written instead of 3.
+      await env.DB.prepare(`
+        UPDATE devices
+        SET device_id = ?, device_name = ?, pin_proof_hex = ?, ticket = ?, updated_at_ms = ?
+        WHERE device_code = ?
+      `)
+        .bind(deviceId, deviceName, pinProofHex, ticket, now, finalCode)
+        .run();
+    } else {
+      await env.DB.prepare(`
+        UPDATE devices
+        SET device_id = ?, device_name = ?, endpoint_id = ?, pin_proof_hex = ?, ticket = ?, updated_at_ms = ?
+        WHERE device_code = ?
+      `)
+        .bind(deviceId, deviceName, endpointId, pinProofHex, ticket, now, finalCode)
+        .run();
+    }
+  } else {
+    await env.DB.prepare(`
+      INSERT INTO devices (device_code, device_id, device_name, endpoint_id, pubkey_hex, pin_proof_hex, ticket, updated_at_ms)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(device_code) DO UPDATE SET
+        device_id = excluded.device_id,
+        device_name = excluded.device_name,
+        endpoint_id = excluded.endpoint_id,
+        pubkey_hex = excluded.pubkey_hex,
+        pin_proof_hex = excluded.pin_proof_hex,
+        ticket = excluded.ticket,
+        updated_at_ms = excluded.updated_at_ms
+    `)
+      .bind(finalCode, deviceId, deviceName, endpointId, canonicalPk, pinProofHex, ticket, now)
+      .run();
+  }
 
   return jsonResponse({
     ok: true,
@@ -372,7 +412,12 @@ async function handleResolve(request, rawCode, env) {
   }
 
   const codeKey = `code:${code}`;
-  const codePinFrozen = await isKeyLockedOut(env.DB, codeKey, now);
+  const codeRlRow = await env.DB.prepare(
+    "SELECT locked_until_ms FROM rate_limits WHERE ip_hash = ?"
+  )
+    .bind(codeKey)
+    .first();
+  const codePinFrozen = Boolean(codeRlRow && Number(codeRlRow.locked_until_ms) > now);
 
   const rec = await env.DB.prepare(
     "SELECT device_code, device_id, device_name, endpoint_id, pin_proof_hex, ticket, updated_at_ms FROM devices WHERE device_code = ?"
@@ -397,7 +442,9 @@ async function handleResolve(request, rawCode, env) {
     return ipLocked ? rateLimitedResponse() : unifiedAuthErrorResponse();
   }
 
-  await clearKeyFailures(env.DB, codeKey);
+  if (codeRlRow) {
+    await clearKeyFailures(env.DB, codeKey);
+  }
   return jsonResponse({
     found: true,
     device_code: String(rec.device_code),
