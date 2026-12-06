@@ -1921,6 +1921,112 @@ html[data-lang="ru"] .dock-chat-svg {
   color: var(--ink-secondary);
 }
 
+/* Flagship Single-App Window Spotlight */
+.window-spotlight {
+  margin-bottom: 22px;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  padding: 40px;
+  display: grid;
+  grid-template-columns: 1.08fr 1fr;
+  gap: 38px;
+  align-items: center;
+  box-shadow: 0 12px 34px rgba(9, 9, 11, 0.04);
+}
+
+.win-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 14px;
+}
+
+.win-spot-title {
+  margin: 0 0 10px;
+  font-size: clamp(1.3rem, 2.5vw, 1.65rem);
+  font-weight: 700;
+  line-height: 1.24;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+
+.win-compare {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.win-cmp-head,
+.win-cmp-row {
+  display: grid;
+  grid-template-columns: 84px 1fr 1.15fr;
+  gap: 12px;
+  padding: 13px 16px;
+  align-items: start;
+}
+
+.win-cmp-head {
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  font-size: 0.76rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.win-cmp-col-old {
+  color: var(--ink-muted);
+}
+
+.win-cmp-col-new {
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.win-cmp-col-new::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  flex-shrink: 0;
+}
+
+.win-cmp-row {
+  font-size: 0.84rem;
+  line-height: 1.52;
+  border-bottom: 1px solid var(--line);
+}
+
+.win-cmp-row:last-child {
+  border-bottom: none;
+}
+
+.win-cmp-k {
+  font-weight: 600;
+  color: var(--ink);
+  font-size: 0.8rem;
+}
+
+.win-cmp-old {
+  color: var(--ink-muted);
+}
+
+.win-cmp-new {
+  color: var(--ink);
+  font-weight: 500;
+}
+
 /* 3 Everyday Feature Cards */
 .cards-3 {
   display: grid;
@@ -1994,19 +2100,20 @@ html[data-lang="ru"] .dock-chat-svg {
 }
 
 .mobile-points li {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
+  position: relative;
+  padding-left: 15px;
+  line-height: 1.62;
 }
 
 .mobile-points li::before {
   content: "";
+  position: absolute;
+  left: 0;
+  top: 0.65em;
   width: 5px;
   height: 5px;
   border-radius: 50%;
   background: var(--ink);
-  flex-shrink: 0;
-  transform: translateY(-2px);
 }
 
 .mobile-points strong {
@@ -2871,9 +2978,15 @@ kbd {
 }
 
 @media (max-width: 960px) {
+  .window-spotlight,
   .cards-3,
   .mobile-showcase {
     grid-template-columns: 1fr;
+  }
+
+  .window-spotlight {
+    padding: 28px 24px;
+    gap: 26px;
   }
 
   .cards-3 {
@@ -3071,6 +3184,34 @@ kbd {
 
   .soft-card p {
     font-size: 0.9rem;
+  }
+
+  .window-spotlight {
+    margin-bottom: 16px;
+    padding: 24px 18px;
+    border-radius: 20px;
+    gap: 20px;
+  }
+
+  .win-cmp-head,
+  .win-cmp-row {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 12px;
+    padding: 11px 12px;
+  }
+
+  .win-cmp-col-k {
+    display: none;
+  }
+
+  .win-cmp-k {
+    grid-column: 1 / -1;
+    font-size: 0.76rem;
+    color: var(--ink-secondary);
+  }
+
+  .win-cmp-row {
+    font-size: 0.8rem;
   }
 
   .mobile-showcase {

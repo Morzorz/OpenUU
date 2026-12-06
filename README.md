@@ -21,6 +21,7 @@
 <p align="center">
   <b><a href="https://github.com/onekb/OpenUU/releases/latest">Download</a></b> ·
   <b><a href="https://openuu.1kb.ren/web/">Open in Browser →</a></b> ·
+  <a href="#single-app-window-mode">Single-App Windows</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#platforms-and-download">Platforms</a> ·
   <a href="#browser-web-client">Web Client</a> ·
@@ -34,6 +35,19 @@
 <p align="center">
   <img src="./docs/images/single-window-en.png" alt="OpenUU Single-App Window Mode showing remote apps side by side with local windows" width="100%" />
 </p>
+
+---
+
+## Single-App Window Mode
+
+Traditional remote desktop tools cram an **entire remote screen** into one box — nested menu bars, double docks, shrunk unreadable text, and constant window switching even when you only want to answer a chat message or edit a file on another machine.
+
+OpenUU's core workflow is **independent per-window remote streaming** (with one-click Full Desktop whenever you want it):
+
+- **Pull only the app you need**: Stream any individual window from a remote Mac, Windows PC, or Android device directly onto your local desktop alongside local apps — no desktop-in-desktop clutter.
+- **Real independent OS windows**: On macOS and Windows, each remote app gets its own standalone Dock or Taskbar icon (with `Cmd+Tab`, Mission Control, unread badges, and clickable notifications on macOS). Even in the [Browser Web Client](https://openuu.1kb.ren/web/), every remote app pops out into an independent OS window matched 1:1 to remote dimensions or an Always-on-Top PiP window.
+- **Native window interaction**: Drag window edges to resize the remote window in real time, type directly with your local IME, sync clipboard text/images, and drag files straight across windows from different computers (for example, from your office Mac's Finder into your home Mac's chat app).
+- **Per-app audio & multi-machine workspace**: Stream per-app or full-screen 48 kHz stereo audio (with optional automatic host mute), and connect to multiple Mac, Windows, and Android devices simultaneously — including multi-window Android apps — arranging every window freely on one display.
 
 ---
 
@@ -137,10 +151,10 @@ Sideload `OpenUU-*-iOS-unsigned.ipa` using **AltStore**, **SideStore**, **Sidelo
 
 ## Key Features
 
-- **Single-App Windows & Full Desktop**: Pull individual apps from remote Mac, Windows, or Android hosts side by side with local windows, or switch to the full remote screen. On macOS and Windows, each remote app gets its own independent Dock or Taskbar icon (with `Cmd+Tab`, Mission Control, unread badges, and clickable notifications on macOS), real-time edge resizing, local IME typing, bidirectional clipboard/file drag-and-drop, and automatic `Ctrl`/`⌘` mapping.
 - **Hardware 60 FPS Video & Remote Audio**: Hardware-accelerated H.264 / HEVC encoding and decoding up to **60 FPS** with no paywalls or quality tiers, paired with 48 kHz stereo remote audio (no virtual audio driver required) and optional automatic host-speaker mute during sessions.
 - **Direct Connection Racing**: Auto-discovers hosts on the same LAN and races **LAN QUIC → Public IPv6 / Port-Forward Direct → P2P NAT Traversal (plus WebRTC P2P for Web) → Encrypted Relay Fallback** over the internet, using direct OS interface enumeration so active TUN/VPN proxies (e.g. Clash, Surge) do not hide LAN addresses.
 - **Mobile & Tablet Controls**: Renders floating context menus and popups in place even in Single-App Window Mode, auto-focuses newly opened child windows with a quick landscape tab bar (`×` closes only the remote window), and supports Fit/Fill, Direct Touch / Virtual Trackpad, pinch zoom (`1×–5×`), and file/photo sending.
+- **Cross-OS Shortcuts & Seamless Input**: Automatically maps `Ctrl` and `⌘ Command` shortcuts across macOS and Windows, supports local CJK IME composition directly in remote windows, and keeps clipboard text, images, and drag-and-drop files synchronized bidirectionally.
 - **10 Languages & Stable / Beta Channels**: All four native clients and the website support **10 languages** (Simplified Chinese, Traditional Chinese, English, Japanese, Korean, German, Spanish, French, Portuguese (Brazil), Russian) with live switching; the Web Client supports Simplified Chinese and English. Switch between **Stable** and **Beta** update channels in Settings.
 - **End-to-End Security**: TLS 1.3 + Ed25519 channel-bound authentication, zero-knowledge PIN proof (and WebRTC DTLS on Web), automatic brute-force lockout after repeated wrong passwords, trusted-device allowlists, and optional virtual display isolation.
 
@@ -241,3 +255,15 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
 If OpenUU is useful to you, consider giving it a Star on GitHub. Bug reports, platform requests (such as Linux), and technical proposals are welcome in [Issues](https://github.com/onekb/OpenUU/issues). For security and supply-chain audit reasons, external Pull Requests are not accepted (see [#5](https://github.com/onekb/OpenUU/issues/5)).
 
 Released under the [MIT License](./LICENSE).
+
+---
+
+## Star History
+
+<a href="https://www.star-history.com/#onekb/OpenUU&type=date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=onekb/OpenUU&type=date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=onekb/OpenUU&type=date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=onekb/OpenUU&type=date" />
+ </picture>
+</a>

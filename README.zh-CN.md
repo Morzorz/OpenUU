@@ -21,6 +21,7 @@
 <p align="center">
   <b><a href="https://github.com/onekb/OpenUU/releases/latest">下载客户端</a></b> ·
   <b><a href="https://openuu.1kb.ren/web/">在浏览器中打开 →</a></b> ·
+  <a href="#窗口独立远程">窗口独立远程</a> ·
   <a href="#快速上手">快速上手</a> ·
   <a href="#支持平台与下载">支持平台</a> ·
   <a href="#浏览器网页客户端">网页版</a> ·
@@ -34,6 +35,19 @@
 <p align="center">
   <img src="./docs/images/single-window-zh.png" alt="OpenUU 单应用窗口模式：把远端软件拉到本机桌面与本地窗口并排使用" width="100%" />
 </p>
+
+---
+
+## 窗口独立远程
+
+使用传统远程桌面时，哪怕只是想回一条聊天消息、改几行代码或找一个文件，也得把**整个远端桌面**塞进一个大框里——双重顶部菜单栏、双重程序坞、文字缩成一团，在本地软件和远端桌面间反复切来切去非常割裂。
+
+OpenUU 的核心特色是**单应用窗口独立远程**（同时也支持一键打开整屏远程桌面）：
+
+- **只拉你要用的那个窗口**：把家里或公司 Mac、Windows 电脑或安卓手机上的任意单个软件，直接拉到本机桌面上与本地窗口并排使用，不再“桌面套桌面”。
+- **真正的本机独立窗口体验**：在 macOS 和 Windows 上，每个远端 App 都会生成独立的程序坞（Dock）或任务栏图标（macOS 支持 `Cmd+Tab`、调度中心、未读角标与通知横幅点击直达）；在[浏览器网页客户端](https://openuu.1kb.ren/web/)里，也支持将每个远端软件一键拆成与原窗口尺寸 1:1 匹配的独立系统窗口或置顶小窗（PiP）。
+- **像本地软件一样操作**：拖拽窗口边缘即可实时同步缩放远端分辨率，本机中文输入法直接打字，剪贴板文字与图片双向同步，甚至可以把公司电脑窗口里的文件直接拖进家里电脑的聊天软件发送。
+- **单应用声音与多机同屏混排**：支持按应用或整屏传输 48 kHz 立体声（可选远控期间被控端自动静音），并支持同时连接多台 Mac、Windows 电脑与安卓设备（含安卓多窗口应用与微信分身），把不同机器的软件自由排布在同一块屏幕上。
 
 ---
 
@@ -137,10 +151,10 @@ xattr -cr /Applications/OpenUU.app
 
 ## 核心功能
 
-- **单应用窗口与整屏桌面并存**：既可只拉取远端 Mac、Windows 或安卓上的单个软件与本机窗口并排操作，也可随时切到整屏桌面。在 macOS 和 Windows 上，每个远端 App 都会生成独立的程序坞（Dock）或任务栏图标（macOS 同步支持 `Cmd+Tab`、调度中心、未读角标与通知横幅跳转），支持拖边实时缩放、本地输入法直打、剪贴板/文件双向拖拽与跨系统 `Ctrl`/`⌘` 映射。
 - **硬件 60 FPS 编解码与远端音频**：全平台原生硬编硬解（H.264 / HEVC，最高 **60 FPS**），无收费分级；内置 48 kHz 立体声远端音频传输（无需虚拟声卡）及远控期间被控端自动静音。
 - **智能多路直连竞速**：同局域网自动发现，跨公网按 **局域网 QUIC → 公网 IPv6 / 端口映射直连 → P2P 打洞直连（网页端走 WebRTC P2P）→ 加密中继兜底** 自动择优；直接枚举物理网卡地址，开启 Clash / Surge 等 TUN 代理时也能正常走局域网直连。
 - **手机与平板适配**：单应用窗口模式下依然在原位独立叠加右键菜单和下拉浮层；新开子窗口自动聚焦，横屏全屏提供快捷标签栏（`×` 仅关闭对应远端窗口不断开连接）；支持适应/铺满画面、直接触控/虚拟触控板、`1×–5×` 捏合缩放及相册/文件直传。
+- **跨系统快捷键与原生输入**：跨 Mac 与 Windows 自动映射 `Ctrl` 与 `⌘ Command` 快捷键，本地中文输入法直接在远端窗口打字，剪贴板文字、图片及拖拽文件双向互通。
 - **10 种语言与双更新通道**：四端原生客户端及官网支持 **10 种语言**（简中、繁中、英、日、韩、德、西、法、葡、俄）并可免重启热切换，网页端支持中/英双语；可在设置中自由切换 **稳定版（推荐）** 与 **测试版（Beta）** 更新通道。
 - **端到端安全**：全程 TLS 1.3 + Ed25519 信道绑定鉴权、零知识密码证明（网页端直连使用 WebRTC DTLS）、连续输错密码自动临时封禁、已信任设备白名单与可选后台虚拟副屏隔离。
 
@@ -241,3 +255,15 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
 如果 OpenUU 对你有帮助，欢迎在 GitHub 点个 Star 支持。遇到问题、建议新平台（如 Linux）或交流方案，请提交 [Issue](https://github.com/onekb/OpenUU/issues)。出于安全与代码审计考虑，本仓库暂不接受外部 PR（详见 [#5](https://github.com/onekb/OpenUU/issues/5)）。
 
 本项目基于 [MIT License](./LICENSE) 开源协议发布。
+
+---
+
+## Star 趋势
+
+<a href="https://www.star-history.com/#onekb/OpenUU&type=date">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=onekb/OpenUU&type=date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=onekb/OpenUU&type=date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=onekb/OpenUU&type=date" />
+ </picture>
+</a>

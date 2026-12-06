@@ -34,7 +34,7 @@
   <meta property="og:image" content="https://openuu.1kb.ren/assets/single-window-mode.webp" />
   <meta name="twitter:card" content="summary_large_image" />
 
-  <link rel="stylesheet" href="/styles.css?v=20261205-2" />
+  <link rel="stylesheet" href="/styles.css?v=20261205-3" />
 </head>
 <body>
   <!-- ========================================================================
@@ -652,24 +652,70 @@
     </section>
 
     <!-- ======================================================================
-         WHY
+         WHY — SINGLE-APP WINDOW SPOTLIGHT + CORE PILLARS
          ====================================================================== -->
     <section class="section" id="why">
       <div class="container">
         <div class="sec-head">
-          <h2 data-i18n="why.h2">用起来就像自己的电脑一样自然</h2>
-          <p data-i18n="why.sub">不用懂网络知识，装好输入 9 位代码就能连。</p>
+          <h2 data-i18n="why.h2">不只是远程桌面，更是「窗口独立远程」</h2>
+          <p data-i18n="why.sub">告别把整块远端屏幕塞进黑框的「桌面套桌面」，把需要的软件单独拉到本机屏幕上并排用。</p>
+        </div>
+
+        <!-- Flagship Spotlight: Independent Single-App Window Streaming -->
+        <div class="window-spotlight">
+          <div class="win-spot-copy">
+            <span class="win-eyebrow"><i class="live-dot" aria-hidden="true"></i><span data-i18n="win.eyebrow">核心特色 · 窗口独立远程</span></span>
+            <h3 class="win-spot-title" data-i18n="win.h3">把远端 App 当成本地窗口，自由并排协作</h3>
+            <p class="mobile-showcase-desc" data-i18n="win.desc">
+              想回一条家里电脑的微信、改一下公司 Mac 的代码，或者拿安卓手机里的资料，不必切走整个屏幕——只拉出你要用的那一个窗口，同时随时支持一键切回整屏桌面。
+            </p>
+            <ul class="mobile-points">
+              <li data-i18n-html="win.p1"><strong>只拉单个窗口，告别桌面套桌面：</strong>无论远端是 Mac、Windows 还是安卓，需要哪个软件就单独拉出哪个，没有双重菜单栏和双重程序坞。</li>
+              <li data-i18n-html="win.p2"><strong>独立程序坞 / 任务栏图标：</strong>每个远端软件在 macOS 程序坞（支持 Cmd+Tab、调度中心与消息红点直达）与 Windows 任务栏都有独立图标；网页版同样支持一键拆出多个本机独立窗口。</li>
+              <li data-i18n-html="win.p3"><strong>原生拖边缩放与跨机互拖文件：</strong>拖拉窗口边缘实时同步远端分辨率，本地中文输入法直打，直接把公司电脑窗口里的文件拖进家里电脑的聊天窗口。</li>
+              <li data-i18n-html="win.p4"><strong>多台设备同屏混排：</strong>同时连接多台 Mac、Windows 与安卓手机（含安卓多窗口与微信分身），不同机器的软件窗口像本地 App 一样并排摆在同一块屏幕上。</li>
+            </ul>
+          </div>
+
+          <div class="win-compare" data-i18n-aria="win.cmp_aria" aria-label="传统远程桌面与 OpenUU 窗口独立远程对比">
+            <div class="win-cmp-head">
+              <span class="win-cmp-col-k"></span>
+              <span class="win-cmp-col-old" data-i18n="win.cmp_old">传统远程桌面</span>
+              <span class="win-cmp-col-new" data-i18n="win.cmp_new">OpenUU 窗口独立远程</span>
+            </div>
+            <div class="win-cmp-row">
+              <span class="win-cmp-k" data-i18n="win.cmp_r1_k">画面与视野</span>
+              <span class="win-cmp-old" data-i18n="win.cmp_r1_old">整块屏幕缩进黑框，双菜单栏 + 双程序坞</span>
+              <span class="win-cmp-new" data-i18n="win.cmp_r1_new">只拉目标软件，原比例清晰与本地窗口并排</span>
+            </div>
+            <div class="win-cmp-row">
+              <span class="win-cmp-k" data-i18n="win.cmp_r2_k">窗口切换</span>
+              <span class="win-cmp-old" data-i18n="win.cmp_r2_old">先进远控大窗口，再在里面翻找软件</span>
+              <span class="win-cmp-new" data-i18n="win.cmp_r2_new">独立 Dock / 任务栏图标，Cmd+Tab 一步直达</span>
+            </div>
+            <div class="win-cmp-row">
+              <span class="win-cmp-k" data-i18n="win.cmp_r3_k">多机协作</span>
+              <span class="win-cmp-old" data-i18n="win.cmp_r3_old">一次只盯一台桌面，跨机传文件步骤繁琐</span>
+              <span class="win-cmp-new" data-i18n="win.cmp_r3_new">多台电脑与手机窗口同屏混排，直接拖拽互传</span>
+            </div>
+            <div class="win-cmp-row">
+              <span class="win-cmp-k" data-i18n="win.cmp_r4_k">浏览器端</span>
+              <span class="win-cmp-old" data-i18n="win.cmp_r4_old">所有画面困在单个浏览器标签页里</span>
+              <span class="win-cmp-new" data-i18n="win.cmp_r4_new">一键拆出多个独立系统窗口 + 置顶画中画</span>
+            </div>
+          </div>
         </div>
 
         <div class="cards-3">
           <div class="soft-card">
             <svg class="feat-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="3" width="18" height="18" rx="3"/>
-              <path d="M9 3v18"/>
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
             </svg>
-            <h3 data-i18n="why.c1_h3">只拉你要用的那个窗口</h3>
+            <h3 data-i18n="why.c1_h3">单应用声音同步，剪贴板快捷键互通</h3>
             <p data-i18n="why.c1_p">
-              不用在公司电脑登录私人聊天账号，也不用把整块远端屏幕缩成小框。无论远端是 Mac 还是 Windows，需要哪个软件就单独拉哪个过来，底下程序坞或任务栏还会同步独立图标与消息红点。
+              无需虚拟声卡即可传输单个软件或整屏 48 kHz 立体声，并支持远控期间被控电脑自动静音；跨 Mac 与 Windows 复制文字、截图或拖文件直接互通，自动映射 Ctrl 与 ⌘ 快捷键。
             </p>
           </div>
 
@@ -677,9 +723,9 @@
             <svg class="feat-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
             </svg>
-            <h3 data-i18n="why.c2_h3">真免费，不限画质不限速</h3>
+            <h3 data-i18n="why.c2_h3">真免费，60 FPS 硬件直连</h3>
             <p data-i18n="why.c2_p">
-              没有“开会员才给高清流畅画面”的收费墙，也没有弹窗广告。不管是在同一个房间连 Wi-Fi，还是跨城市远程连接，都会自动走最快路线，画面清晰跟手。
+              没有“开会员才给高清流畅画面”的收费墙，也没有弹窗广告。全平台硬件编解码最高 60 FPS，自动优选局域网、IPv6 与 P2P 直连（开 Clash / Surge TUN 代理也能直连）。
             </p>
           </div>
 
@@ -688,9 +734,9 @@
               <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
               <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
             </svg>
-            <h3 data-i18n="why.c3_h3">声音剪贴板互通，隐私有保障</h3>
+            <h3 data-i18n="why.c3_h3">端到端加密与隐私隔离</h3>
             <p data-i18n="why.c3_p">
-              跨 Mac 与 Windows 复制文字、截图或拖文件直接互通，自动映射 Ctrl 与 ⌘ 快捷键，还能同步远端声音并让被控电脑自动静音。全程端到端加密，外人输错密码自动锁定。
+              全程 TLS 1.3 + Ed25519 信道绑定鉴权与零知识密码验证，外人连续输错密码自动封禁；支持信任设备白名单与可选后台虚拟副屏隔离，保护被控电脑隐私。
             </p>
           </div>
         </div>
@@ -1172,7 +1218,7 @@
     </div>
   </footer>
 
-  <script src="/i18n.js?v=20261205-2" defer></script>
-  <script src="/app.js?v=20261205-2" defer></script>
+  <script src="/i18n.js?v=20261205-3" defer></script>
+  <script src="/app.js?v=20261205-3" defer></script>
 </body>
 </html>
