@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <b>Free, open-source remote desktop — pull any app from another computer onto your screen as a native window.</b>
+  <b>Free, open-source remote desktop that can put a single app from another computer on your screen as a real window.</b>
 </p>
 
 <p align="center">
@@ -33,46 +33,59 @@
 <br />
 
 <p align="center">
-  <img src="./docs/images/single-window-en.png" alt="OpenUU Single-App Window Mode showing remote apps side by side with local windows" width="100%" />
+  <img src="./docs/images/single-window-en.png" alt="OpenUU Single-App Window Mode: remote apps from other machines sitting next to local windows" width="100%" />
 </p>
 
 ---
 
 ## Single-App Window Mode
 
-Traditional remote desktop tools cram an **entire remote screen** into one box — nested menu bars, double docks, shrunk unreadable text, and constant window switching even when you only want to answer a chat message or edit a file on another machine.
+Most remote desktop tools show the other computer's entire screen inside one window. You get a second menu bar, a second Dock or taskbar, text scaled down to fit, and a box you have to click into before you can find the app you came for.
 
-OpenUU's core workflow is **independent per-window remote streaming** (with one-click Full Desktop whenever you want it):
+OpenUU can stream one app window instead. It opens on your desktop next to your local apps, at its real size, and behaves like any other window. When you need the whole screen, Full Desktop is one click away.
 
-- **Pull only the app you need**: Stream any individual window from a remote Mac, Windows PC, or Android device directly onto your local desktop alongside local apps — no desktop-in-desktop clutter.
-- **Real independent OS windows**: On macOS and Windows, each remote app gets its own standalone Dock or Taskbar icon (with `Cmd+Tab`, Mission Control, unread badges, and clickable notifications on macOS). Even in the [Browser Web Client](https://openuu.1kb.ren/web/), every remote app pops out into an independent OS window matched 1:1 to remote dimensions or an Always-on-Top PiP window.
-- **Native window interaction**: Drag window edges to resize the remote window in real time, type directly with your local IME, sync clipboard text/images, and drag files straight across windows from different computers (for example, from your office Mac's Finder into your home Mac's chat app).
-- **Per-app audio & multi-machine workspace**: Stream per-app or full-screen 48 kHz stereo audio (with optional automatic host mute), and connect to multiple Mac, Windows, and Android devices simultaneously — including multi-window Android apps — arranging every window freely on one display.
+| | Traditional remote desktop | OpenUU Single-App Window |
+| :--- | :--- | :--- |
+| **What you see** | The whole remote screen, scaled into one box | Only the windows you opened, at real size |
+| **Switching apps** | Click into the box, then find the app inside it | Each app has its own Dock or taskbar icon; `Cmd+Tab` goes straight to it |
+| **Several machines** | One remote screen per viewer window | Windows from several Macs, PCs and Android devices on one display |
+| **In a browser** | Everything stays inside one tab | Each app pops out into its own OS window, or stays on top in PiP |
+
+What that looks like day to day:
+
+- **Only the window you need.** Pull a single app from a Mac, Windows PC or Android device and put it next to your local apps.
+- **macOS: its own Dock icon.** Each remote app appears in `Cmd+Tab` and Mission Control, shows unread badges, and opens when you click its notification.
+- **Windows: its own taskbar button.** Each remote app gets a separate `AppUserModelID`, so Windows doesn't group it under OpenUU.
+- **Browser: pop-out and PiP.** In the [Web Client](https://openuu.1kb.ren/web/), any app pops out into a standalone OS window sized 1:1 to the remote window, or stays on top in Picture-in-Picture.
+- **Resize and type as if it were local.** Drag a window edge and the remote window resizes live. You type with your local IME.
+- **Clipboard and files cross machines.** Text and images sync both ways, and you can drag a file from Finder on your office Mac straight into a chat app on your home Mac.
+- **Per-app audio.** 48 kHz stereo from just that app, with optional automatic host mute.
+- **Several hosts side by side.** Connect to multiple Macs, Windows PCs and Android devices at once, including multi-window Android apps, and arrange all of their windows on one display.
 
 ---
 
 ## Quick Start
 
-1. **Enable Host Mode on the device you want to control** (Mac, Windows PC, or Android device). On macOS, grant **Screen Recording** and **Accessibility** permissions on first use; Windows works out of the box.
-2. **Connect from any controller** — open the native OpenUU app (Mac, Windows, iOS, or Android) or open [openuu.1kb.ren/web](https://openuu.1kb.ren/web/) directly in a browser (no install required on the controller; the remote host still needs OpenUU installed).
-   - **Same LAN**: Select the auto-discovered device and enter its access password.
-   - **Over the Internet**: Enter the host's 9-digit device code and password, or paste its `openuu://` connection ticket.
-3. **Open a single app window or the full desktop** — drag edges to resize, type with your local IME, and drag files across windows. Trusted devices can reconnect without re-entering a password.
+1. **Turn on Host Mode on the device you want to control** (Mac, Windows PC or Android device). On macOS, grant **Screen Recording** and **Accessibility** the first time; Windows needs no setup.
+2. **Connect from a controller.** Use the native OpenUU app (Mac, Windows, iOS or Android), or open [openuu.1kb.ren/web](https://openuu.1kb.ren/web/) in a browser. The controller needs nothing installed; the host still needs OpenUU.
+   - **Same LAN**: pick the discovered device and enter its access password.
+   - **Over the internet**: enter the host's 9-digit device code and password, or paste its `openuu://` connection ticket.
+3. **Open a single app window or the full desktop.** Trusted devices reconnect without asking for the password again.
 
 <details>
-<summary><b>Mobile (iOS / Android) Touch Gesture Cheat Sheet</b></summary>
+<summary><b>Touch gestures on iOS and Android</b></summary>
 
 <br />
 
 | Gesture | Action |
 | :--- | :--- |
-| **Single tap / Double tap** | Left-click / Double-click |
-| **Long-press (until haptic) & drag** | Left-button drag (move windows, select text, drag files — works while zoomed) |
-| **Long-press & release / Two-finger tap** | Right-click context menu |
-| **Two-finger pinch** | Smooth `1.0×` – `5.0×` zoom & pan |
-| **Two-finger vertical drag** | Scroll wheel |
-| **Three-finger tap** | Show / hide system keyboard & shortcut bar |
-| **Three-finger vertical swipe** | Show / hide floating quick-action pill |
+| **Tap / double-tap** | Left-click / double-click |
+| **Long-press until the haptic, then drag** | Left-button drag (move windows, select text, drag files; works while zoomed) |
+| **Long-press and release / two-finger tap** | Right-click |
+| **Two-finger pinch** | Zoom `1.0×` – `5.0×` and pan |
+| **Two-finger vertical drag** | Scroll |
+| **Three-finger tap** | Show or hide the keyboard and shortcut bar |
+| **Three-finger vertical swipe** | Show or hide the floating quick-action pill |
 
 </details>
 
@@ -80,39 +93,39 @@ OpenUU's core workflow is **independent per-window remote streaming** (with one-
 
 ## Platforms and Download
 
-Download prebuilt releases from [**GitHub Releases**](https://github.com/onekb/OpenUU/releases/latest) (all packages include `SHA256SUMS.txt`), or launch the browser client directly:
+Prebuilt packages are on [**GitHub Releases**](https://github.com/onekb/OpenUU/releases/latest), each with `SHA256SUMS.txt`. The browser client needs no download.
 
-| Platform | Role | Package / Link | Requirements & Notes |
+| Platform | Role | Package / Link | Requirements |
 | :--- | :--- | :--- | :--- |
-| **macOS (Apple Silicon)** | Client & Host | `OpenUU-*-macOS-arm64.dmg` | macOS 14.0+ (Single-App Window + Full Desktop) |
-| **Windows (x64)** | Client & Host | `OpenUU-*-Windows-x64-Setup.exe` (installer)<br />`OpenUU-*-Windows-x64.zip` (portable) | Windows 10 / 11 64-bit; installer runs elevated to control admin windows |
-| **Android** | Client & Host | `OpenUU-*-Android-arm64.apk` | Android 8.0+ (`arm64-v8a`); host supports Basic Full-Screen & Multi-Window App Streaming |
-| **iOS / iPadOS** | Client | `OpenUU-*-iOS-unsigned.ipa` | iOS 17.0+, unsigned IPA for sideloading |
-| **Web Browser** | Client | [openuu.1kb.ren/web](https://openuu.1kb.ren/web/)<br />`OpenUU-*-Web-Client.zip` (self-host) | Zero install on Chrome / Edge / Safari 26+ / Firefox (Chrome / Edge 116+ for PiP & PWA) |
+| **macOS (Apple Silicon)** | Client & Host | `OpenUU-*-macOS-arm64.dmg` | macOS 14.0+; Single-App Window and Full Desktop |
+| **Windows (x64)** | Client & Host | `OpenUU-*-Windows-x64-Setup.exe` (installer)<br />`OpenUU-*-Windows-x64.zip` (portable) | Windows 10 / 11 64-bit; the installer runs elevated so the host can control admin windows |
+| **Android** | Client & Host | `OpenUU-*-Android-arm64.apk` | Android 8.0+ (`arm64-v8a`); host offers Basic (full screen) and Multi-Window (per-app) modes |
+| **iOS / iPadOS** | Client | `OpenUU-*-iOS-unsigned.ipa` | iOS 17.0+; unsigned IPA for sideloading |
+| **Web Browser** | Client | [openuu.1kb.ren/web](https://openuu.1kb.ren/web/)<br />`OpenUU-*-Web-Client.zip` (self-host) | Chrome / Edge / Safari 26+ / Firefox; Chrome / Edge 116+ for PiP and PWA. The host must run OpenUU. |
 
-> **First-launch OS security prompts**: OpenUU does not currently hold commercial Apple Developer or Microsoft EV signing certificates, so your OS may show a warning on first open. All source code is public here, you can [build from source](#build-from-source), or use the [Web Client](https://openuu.1kb.ren/web/) as a zero-install controller without downloading an unsigned binary.
+> **First-launch security prompts.** OpenUU isn't signed with a paid Apple Developer or Microsoft EV certificate yet, so your OS may warn you the first time you open it. The source is all here: you can [build it yourself](#build-from-source), or use the [Web Client](https://openuu.1kb.ren/web/) as a controller without downloading a binary at all.
 
 <details>
 <summary><b>Windows: SmartScreen ("Windows protected your PC")</b></summary>
 
 <br />
 
-Run `OpenUU-*-Windows-x64-Setup.exe` (or extract the `.zip` and launch `OpenUU.exe`). If SmartScreen appears, click **More info** → **Run anyway**. No extra runtime is required. Host mode requests administrator privileges so it can capture and interact with elevated apps and frameless Electron windows.
+Run `OpenUU-*-Windows-x64-Setup.exe`, or extract the `.zip` and launch `OpenUU.exe`. If SmartScreen appears, click **More info** → **Run anyway**. No extra runtime is needed. Host Mode asks for administrator rights so it can capture and control elevated apps and frameless Electron windows.
 
 </details>
 
 <details>
-<summary><b>macOS: "App is damaged" or "Unidentified Developer"</b></summary>
+<summary><b>macOS: "App is damaged" or "unidentified developer"</b></summary>
 
 <br />
 
-Open the `.dmg`, drag **OpenUU.app** into `Applications`, then clear the quarantine attribute in Terminal:
+Open the `.dmg`, drag **OpenUU.app** into `Applications`, then clear the quarantine flag:
 
 ```bash
 xattr -cr /Applications/OpenUU.app
 ```
 
-Alternatively, open **System Settings → Privacy & Security** and click **Open Anyway**. When enabling Host Mode for the first time, grant **Screen Recording** and **Accessibility**.
+Or open **System Settings → Privacy & Security** and click **Open Anyway**. The first time you enable Host Mode, grant **Screen Recording** and **Accessibility**.
 
 </details>
 
@@ -121,16 +134,16 @@ Alternatively, open **System Settings → Privacy & Security** and click **Open 
 
 <br />
 
-Because the APK is distributed via GitHub Releases rather than an app store, allow installing unknown apps when prompted.
+The APK comes from GitHub Releases rather than an app store, so allow installing unknown apps when Android asks.
 
 </details>
 
 <details>
-<summary><b>iOS / iPadOS: Sideloading the unsigned IPA</b></summary>
+<summary><b>iOS / iPadOS: sideloading the unsigned IPA</b></summary>
 
 <br />
 
-Sideload `OpenUU-*-iOS-unsigned.ipa` using **AltStore**, **SideStore**, **Sideloadly**, or **TrollStore** (or deploy directly from Xcode). With a free Apple ID, trust the developer profile under **Settings → General → VPN & Device Management** and refresh every 7 days (TrollStore does not expire).
+Install `OpenUU-*-iOS-unsigned.ipa` with **AltStore**, **SideStore**, **Sideloadly** or **TrollStore**, or deploy from Xcode. With a free Apple ID, trust the developer profile under **Settings → General → VPN & Device Management** and re-sign every 7 days (TrollStore installs don't expire).
 
 </details>
 
@@ -139,64 +152,66 @@ Sideload `OpenUU-*-iOS-unsigned.ipa` using **AltStore**, **SideStore**, **Sidelo
 ## Browser Web Client
 
 <p align="center">
-  <img src="./docs/images/web-client-en.png" alt="OpenUU Browser Web Client with WebRTC P2P and independent pop-out window" width="100%" />
+  <img src="./docs/images/web-client-en.png" alt="OpenUU Browser Web Client with a WebRTC P2P session and a popped-out app window" width="100%" />
 </p>
 
-- **Zero-install controller**: Open [openuu.1kb.ren/web](https://openuu.1kb.ren/web/) on a borrowed laptop, locked-down work machine, Linux, ChromeOS, or Intel Mac — close the tab to disconnect. (The remote computer you connect to still runs the native OpenUU host.)
-- **Direct WebRTC P2P upgrade**: Reuses existing signaling/relay nodes to knock and authenticate, then upgrades media and input directly to peer-to-peer WebRTC UDP on LAN, IPv6, and most broadband networks (zero relay bandwidth), falling back to the encrypted relay behind double symmetric NAT.
-- **Pop-out OS windows, PiP & PWA**: Detach any remote app or Full Desktop into standalone OS windows matched to remote dimensions with live drag-to-resize, pin a window on top via Document Picture-in-Picture (Chrome / Edge 116+), or install as a desktop PWA to hide browser address bars.
-- **Hardware decoding & input**: Uses WebCodecs (H.264 + HEVC with automatic H.264 fallback), stereo remote audio with host mute, native CJK IME input, clipboard sync, drag-and-drop file transfer, and a shortcut bar (`⌘W`, `⌘C`, `⌘V`, `⌘Tab`, `⌘Space`, `Esc`).
+- **Nothing to install on the controller.** Open [openuu.1kb.ren/web](https://openuu.1kb.ren/web/) on a borrowed laptop, a locked-down work machine, Linux, ChromeOS or an Intel Mac. Close the tab to disconnect. The computer you connect to still runs the native OpenUU host.
+- **Direct WebRTC P2P.** The browser authenticates through the existing signaling and relay nodes, then moves video and input to a direct WebRTC UDP connection on LAN, IPv6 and most home broadband, using no relay bandwidth. Behind double symmetric NAT it stays on the encrypted relay.
+- **Pop-out windows, PiP and PWA.** Detach any app or the Full Desktop into its own OS window matched to the remote size, with live drag-to-resize. Pin one on top with Document Picture-in-Picture (Chrome / Edge 116+), or install the client as a PWA to drop the address bar.
+- **Hardware decoding and full input.** WebCodecs H.264 and HEVC (falls back to H.264 automatically), stereo audio with host mute, CJK IME input, clipboard sync, drag-and-drop file transfer, and a shortcut bar (`⌘W`, `⌘C`, `⌘V`, `⌘Tab`, `⌘Space`, `Esc`).
 
 ---
 
 ## Key Features
 
-- **Hardware 60 FPS Video & Remote Audio**: Hardware-accelerated H.264 / HEVC encoding and decoding up to **60 FPS** with no paywalls or quality tiers, paired with 48 kHz stereo remote audio (no virtual audio driver required) and optional automatic host-speaker mute during sessions.
-- **Direct Connection Racing**: Auto-discovers hosts on the same LAN and races **LAN QUIC → Public IPv6 / Port-Forward Direct → P2P NAT Traversal (plus WebRTC P2P for Web) → Encrypted Relay Fallback** over the internet, using direct OS interface enumeration so active TUN/VPN proxies (e.g. Clash, Surge) do not hide LAN addresses.
-- **Mobile & Tablet Controls**: Renders floating context menus and popups in place even in Single-App Window Mode, auto-focuses newly opened child windows with a quick landscape tab bar (`×` closes only the remote window), and supports Fit/Fill, Direct Touch / Virtual Trackpad, pinch zoom (`1×–5×`), and file/photo sending.
-- **Cross-OS Shortcuts & Seamless Input**: Automatically maps `Ctrl` and `⌘ Command` shortcuts across macOS and Windows, supports local CJK IME composition directly in remote windows, and keeps clipboard text, images, and drag-and-drop files synchronized bidirectionally.
-- **10 Languages & Stable / Beta Channels**: All four native clients and the website support **10 languages** (Simplified Chinese, Traditional Chinese, English, Japanese, Korean, German, Spanish, French, Portuguese (Brazil), Russian) with live switching; the Web Client supports Simplified Chinese and English. Switch between **Stable** and **Beta** update channels in Settings.
-- **End-to-End Security**: TLS 1.3 + Ed25519 channel-bound authentication, zero-knowledge PIN proof (and WebRTC DTLS on Web), automatic brute-force lockout after repeated wrong passwords, trusted-device allowlists, and optional virtual display isolation.
+- **60 FPS hardware video and remote audio.** H.264 / HEVC hardware encode and decode up to **60 FPS**, with no paid tiers. 48 kHz stereo audio without a virtual audio driver.
+- **Direct Connection Racing.** Hosts on the same LAN are discovered automatically. Over the internet OpenUU races **LAN QUIC → public IPv6 / port-forward → P2P NAT traversal (WebRTC P2P in the browser) → encrypted relay**. It reads LAN addresses straight from the OS network interfaces, so a TUN/VPN proxy such as Clash or Surge doesn't hide them.
+- **Phone and tablet controls.** Context menus and popups render in place even in Single-App Window Mode. New child windows get focus automatically, and a landscape tab bar lets you switch between them (`×` closes only that remote window). Fit / Fill, direct touch or virtual trackpad, `1×–5×` pinch zoom, and photo/file sending.
+- **Cross-OS shortcuts.** `Ctrl` and `⌘ Command` map automatically between macOS and Windows.
+- **10 languages, Stable and Beta channels.** The four native clients and the website speak Simplified Chinese, Traditional Chinese, English, Japanese, Korean, German, Spanish, French, Portuguese (Brazil) and Russian, switchable without a restart. The Web Client is in Simplified Chinese and English. Pick the **Stable** or **Beta** update channel in Settings.
+- **End-to-end security.** TLS 1.3 with Ed25519 channel-bound authentication, a zero-knowledge PIN proof (WebRTC DTLS in the browser), lockout after repeated wrong passwords, trusted-device lists, and optional virtual display isolation.
 
 ---
 
 ## Self-Hosting
 
-OpenUU works over the internet using the default public nodes. To run dedicated private signaling and relay servers, two deployment options are included:
+OpenUU works over the internet with the default public nodes. To run your own signaling and relay servers, pick one of two setups:
 
-1. **Cloudflare Workers + D1**: Zero-VPS serverless deployment on Cloudflare's free tier — see [`deploy/cloudflare-worker/README.md`](./deploy/cloudflare-worker/README.md).
-2. **Docker Compose on a VPS**: Runs on a lightweight 1 vCPU / 1 GB server — see [`deploy/README.md`](./deploy/README.md).
+1. **Cloudflare Workers + D1**: serverless, fits in Cloudflare's free tier. See [`deploy/cloudflare-worker/README.md`](./deploy/cloudflare-worker/README.md).
+2. **Docker Compose on a VPS**: runs on a 1 vCPU / 1 GB server. See [`deploy/README.md`](./deploy/README.md).
 
-For guided setup, open **Network & Logs** in the desktop app to copy the built-in AI deployment prompt into Claude Code, Cursor, or Antigravity.
+The desktop app's **Network & Logs** tab has a built-in AI deployment prompt you can paste into Claude Code, Cursor or Antigravity to walk through the setup.
 
 ---
 
 ## FAQ
 
-- **Does the remote computer need OpenUU installed when I use the Web Client?**
-  Yes. The Web Client is a zero-install controller; the Mac, Windows, or Android device you connect to must run OpenUU with Host Mode enabled (v0.8.0+ for direct WebRTC P2P upgrade).
-- **What if I'm on Linux, ChromeOS, or an Intel Mac?**
-  Use the [Browser Web Client](https://openuu.1kb.ren/web/) as your controller. Native macOS releases currently target Apple Silicon (`arm64`); Intel Mac and Linux desktop builds are tracked via Issues.
-- **Why does my LAN session fall back to relay when Clash / Surge TUN mode is enabled?**
-  Upgrade both Host and Client to **v0.8.0+**, which enumerates physical OS interfaces directly instead of relying only on the default TUN route. Also ensure macOS **Local Network** permission is allowed for OpenUU.
-- **How do I try Beta builds or return to Stable?**
-  Open **Settings → Updates → Update Channel** in any native client to switch between **Stable (Recommended)** and **Beta**. Beta builds display a `BETA` badge next to the version number and upgrade cleanly when a matching Stable release ships.
+- **Does the remote computer need OpenUU if I use the Web Client?**
+  Yes. The Web Client is only a controller. The Mac, Windows PC or Android device you connect to must run OpenUU with Host Mode on (v0.8.0+ for the direct WebRTC P2P upgrade).
+- **Can I stream single apps from an Android host?**
+  Yes, in the host's Multi-Window mode, which streams each app as its own window. Basic mode streams the full screen.
+- **I'm on Linux, ChromeOS or an Intel Mac. What can I use?**
+  The [Web Client](https://openuu.1kb.ren/web/) as a controller. Native macOS builds currently target Apple Silicon (`arm64`); Intel Mac and Linux desktop builds are tracked in Issues.
+- **My LAN session falls back to the relay when Clash / Surge TUN mode is on.**
+  Update both host and client to **v0.8.0+**, which reads physical network interfaces directly instead of relying on the TUN default route. On macOS, also allow OpenUU under **Local Network**.
+- **How do I try Beta builds or go back to Stable?**
+  In any native client, open **Settings → Updates → Update Channel** and pick **Stable (Recommended)** or **Beta**. Beta builds show a `BETA` badge next to the version and upgrade cleanly once the matching Stable release ships.
 
 ---
 
 ## Build from Source
 
-OpenUU shares its transport and protocol core in Rust (`openuu-core`), paired with native platform UI and hardware media pipelines.
+The transport and protocol core is shared Rust (`openuu-core`); each platform has a native UI and hardware media pipeline on top.
 
 <details>
-<summary><b>Show prerequisites, build commands, and repository layout</b></summary>
+<summary><b>Prerequisites, build commands and repository layout</b></summary>
 
 ### Prerequisites
 - **All platforms**: Rust toolchain (`rustup` / `cargo`)
-- **macOS / iOS**: Xcode 15+ (Swift toolchain & iOS SDK)
-- **Windows**: .NET 8 SDK (`x64`), optional [Inno Setup 6](https://jrsoftware.org/isinfo.php) to generate `Setup.exe` (skipped if not installed)
-- **Android**: JDK 21, Android SDK & NDK (`ANDROID_HOME`)
-- **Web Client**: `rustup target add wasm32-unknown-unknown`, `wasm-bindgen-cli`, and optional `wasm-opt` (`binaryen`)
+- **macOS / iOS**: Xcode 15+ (Swift toolchain and iOS SDK)
+- **Windows**: .NET 8 SDK (`x64`); optional [Inno Setup 6](https://jrsoftware.org/isinfo.php) to produce `Setup.exe` (skipped if not installed)
+- **Android**: JDK 21, Android SDK and NDK (`ANDROID_HOME`)
+- **Web Client**: `rustup target add wasm32-unknown-unknown`, `wasm-bindgen-cli`, optional `wasm-opt` (`binaryen`)
 
 ### Build Commands
 
@@ -227,24 +242,24 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
 # Pass --sim-only to build only the Simulator app
 ```
 
-**Web Client (WASM Core)**
+**Web Client (WASM core)**
 ```bash
 ./scripts/build-web.sh
 # Compiles crates/openuu-web into ./deploy/cloudflare-worker/public/web/pkg/
 # Preview locally: python3 -m http.server 8080 -d deploy/cloudflare-worker/public
 ```
 
-### Repository Structure
-- `crates/openuu-core`: Cross-platform Rust core (multi-path racing transport, TLS 1.3 + Ed25519 auth, pure-Rust `str0m` WebRTC P2P Host upgrade)
+### Repository Layout
+- `crates/openuu-core`: cross-platform Rust core (multi-path racing transport, TLS 1.3 + Ed25519 auth, pure-Rust `str0m` WebRTC P2P host upgrade)
 - `crates/openuu-web`: WebAssembly (`wasm32-unknown-unknown`) client core (`iroh`, `rustls-rustcrypto`, RFC 9001 QUIC crypto, Protobuf codec)
 - `crates/openuu-coord`: 9-digit device-code signaling server
-- `crates/openuu-cli`: CLI connectivity testing and debugging tool
-- `proto/openuu.proto`: Cross-platform Protobuf v3 control protocol (H.264 / HEVC)
+- `crates/openuu-cli`: CLI for connectivity testing and debugging
+- `proto/openuu.proto`: cross-platform Protobuf v3 control protocol (H.264 / HEVC)
 - `apps/macos`: macOS app (SwiftUI + AppKit + ScreenCaptureKit + VideoToolbox)
 - `apps/windows`: Windows app (.NET 8 WPF + Win32/DWM + DXGI + Media Foundation)
 - `apps/ios`: iOS / iPadOS app (SwiftUI + UIKit + VideoToolbox)
 - `apps/android`: Android app (Kotlin + Jetpack Compose + MediaCodec)
-- `deploy/`: Docker Compose, Cloudflare Workers, website, and static Web Client (`deploy/cloudflare-worker/public/web/`)
+- `deploy/`: Docker Compose, Cloudflare Workers, the website, and the static Web Client (`deploy/cloudflare-worker/public/web/`)
 
 </details>
 
@@ -252,7 +267,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
 
 ## Feedback and License
 
-If OpenUU is useful to you, consider giving it a Star on GitHub. Bug reports, platform requests (such as Linux), and technical proposals are welcome in [Issues](https://github.com/onekb/OpenUU/issues). For security and supply-chain audit reasons, external Pull Requests are not accepted (see [#5](https://github.com/onekb/OpenUU/issues/5)).
+If OpenUU is useful to you, a Star on GitHub helps. Bug reports, platform requests (Linux, for example) and technical proposals are welcome in [Issues](https://github.com/onekb/OpenUU/issues). For security and supply-chain audit reasons, external pull requests aren't accepted (see [#5](https://github.com/onekb/OpenUU/issues/5)).
 
 Released under the [MIT License](./LICENSE).
 

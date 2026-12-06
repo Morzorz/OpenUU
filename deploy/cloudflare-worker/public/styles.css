@@ -111,6 +111,7 @@ summary:focus-visible {
 }
 
 .nav-links a {
+  white-space: nowrap;
   transition: color 0.15s ease;
 }
 
@@ -1929,10 +1930,16 @@ html[data-lang="ru"] .dock-chat-svg {
   border-radius: var(--radius-lg);
   padding: 40px;
   display: grid;
-  grid-template-columns: 1.08fr 1fr;
-  gap: 38px;
-  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 32px;
   box-shadow: 0 12px 34px rgba(9, 9, 11, 0.04);
+}
+
+.ws-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 40px;
+  align-items: end;
 }
 
 .win-eyebrow {
@@ -1950,81 +1957,361 @@ html[data-lang="ru"] .dock-chat-svg {
 }
 
 .win-spot-title {
-  margin: 0 0 10px;
-  font-size: clamp(1.3rem, 2.5vw, 1.65rem);
+  margin: 0;
+  font-size: clamp(1.4rem, 2.7vw, 1.9rem);
   font-weight: 700;
-  line-height: 1.24;
-  letter-spacing: -0.025em;
+  line-height: 1.22;
+  letter-spacing: -0.028em;
   color: var(--ink);
+  text-wrap: balance;
 }
 
-.win-compare {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  overflow: hidden;
+.ws-desc {
+  margin: 0;
+  font-size: 0.98rem;
+  line-height: 1.7;
+  color: var(--ink-secondary);
 }
 
-.win-cmp-head,
-.win-cmp-row {
+/* Before / after: desktop-in-desktop vs. single-app windows */
+.ws-figure {
   display: grid;
-  grid-template-columns: 84px 1fr 1.15fr;
-  gap: 12px;
-  padding: 13px 16px;
-  align-items: start;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
 }
 
-.win-cmp-head {
+.ws-panel {
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
   background: var(--bg);
+}
+
+.ws-screen {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.ws-menubar {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 7%;
+  background: rgba(255, 255, 255, 0.85);
   border-bottom: 1px solid var(--line);
-  font-size: 0.76rem;
-  font-weight: 600;
-  letter-spacing: 0.01em;
 }
 
-.win-cmp-col-old {
-  color: var(--ink-muted);
+.ws-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 4%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
 }
 
-.win-cmp-col-new {
-  color: var(--ink);
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.ws-dock i {
+  position: relative;
+  display: block;
+  width: 13px;
+  height: 13px;
+  border-radius: 4px;
+  background: #e4e4e7;
 }
 
-.win-cmp-col-new::before {
+.ws-dock i.is-remote {
+  background: var(--ink);
+}
+
+.ws-dock i.has-badge::after {
   content: "";
+  position: absolute;
+  top: -3px;
+  right: -3px;
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--green);
-  flex-shrink: 0;
+  background: var(--ink);
+  border: 1.5px solid var(--card);
 }
 
-.win-cmp-row {
-  font-size: 0.84rem;
-  line-height: 1.52;
+/* Old: the whole remote desktop boxed inside one viewer */
+.ws-viewer {
+  position: absolute;
+  top: 13%;
+  left: 9%;
+  width: 82%;
+  height: 66%;
+  display: flex;
+  flex-direction: column;
+  padding: 0 3px 3px;
+  background: var(--obsidian);
+  border-radius: 6px;
+}
+
+.ws-viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 11px;
+  padding-left: 3px;
+}
+
+.ws-viewer-bar i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #3f3f46;
+}
+
+.ws-nested {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #d4d4d8;
+}
+
+.ws-nested .ws-menubar {
+  height: 9%;
+}
+
+.ws-mini {
+  position: absolute;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+}
+
+.ws-mini-a {
+  top: 18%;
+  left: 8%;
+  width: 46%;
+  height: 50%;
+}
+
+.ws-mini-b {
+  top: 30%;
+  left: 44%;
+  width: 40%;
+  height: 40%;
+}
+
+.ws-nested .ws-dock {
+  gap: 2px;
+  padding: 2px;
+  border-radius: 4px;
+}
+
+.ws-nested .ws-dock i {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+}
+
+/* New: remote windows sitting next to local ones */
+.ws-win {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  box-shadow: 0 6px 16px rgba(9, 9, 11, 0.06);
+  overflow: hidden;
+}
+
+.ws-win-local {
+  top: 14%;
+  left: 5%;
+  width: 36%;
+  height: 58%;
+}
+
+.ws-win-remote {
+  top: 21%;
+  left: 31%;
+  width: 45%;
+  height: 56%;
+}
+
+.ws-win-phone {
+  top: 12%;
+  right: 4%;
+  width: 18%;
+  height: 68%;
+  border-radius: 8px;
+}
+
+.ws-win-bar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  height: 15px;
+  padding: 0 6px;
   border-bottom: 1px solid var(--line);
 }
 
-.win-cmp-row:last-child {
-  border-bottom: none;
+.ws-win-bar i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #d4d4d8;
 }
 
-.win-cmp-k {
-  font-weight: 600;
+.ws-win-bar em {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  font-size: 9px;
+  font-style: normal;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.ws-win-bar .ws-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   color: var(--ink);
-  font-size: 0.8rem;
+  font-weight: 600;
 }
 
-.win-cmp-old {
+.ws-tag .live-dot {
+  width: 5px;
+  height: 5px;
+  box-shadow: none;
+}
+
+.ws-win-phone .ws-win-bar {
+  justify-content: center;
+  padding: 0 3px;
+}
+
+.ws-win-phone .ws-win-bar em {
+  margin-left: 0;
+  font-size: 8px;
+}
+
+.ws-line {
+  display: block;
+  flex-shrink: 0;
+  width: 85%;
+  height: 4px;
+  margin-left: 8px;
+  border-radius: 2px;
+  background: #e4e4e7;
+}
+
+.ws-line.ink {
+  background: var(--ink);
+}
+
+.ws-line.w35 { width: 35%; }
+.ws-line.w45 { width: 45%; }
+.ws-line.w55 { width: 55%; }
+.ws-line.w65 { width: 65%; }
+.ws-line.w70 { width: 70%; }
+.ws-line.w80 { width: 80%; }
+
+.ws-bubble {
+  display: block;
+  flex-shrink: 0;
+  width: 62%;
+  height: 9%;
+  margin: 0 5px;
+  border-radius: 4px;
+  background: #e4e4e7;
+}
+
+.ws-bubble.me {
+  align-self: flex-end;
+  width: 52%;
+  background: var(--ink);
+}
+
+.ws-cap {
+  margin-top: 12px;
+}
+
+.ws-cap-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.82rem;
+  font-weight: 600;
   color: var(--ink-muted);
 }
 
-.win-cmp-new {
+.ws-panel-new .ws-cap-label {
   color: var(--ink);
+}
+
+.ws-cap p {
+  margin: 4px 0 0;
+  font-size: 0.86rem;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+/* Six concrete specs, hairline grid */
+.ws-specs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.ws-specs li {
+  min-width: 0;
+  padding: 20px 22px 22px;
+  background: var(--card);
+}
+
+.ws-spec-k {
+  display: block;
+  margin-bottom: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
   font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.ws-specs h4 {
+  margin: 0 0 6px;
+  font-size: 0.98rem;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.012em;
+  color: var(--ink);
+}
+
+.ws-specs p {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
 }
 
 /* 3 Everyday Feature Cards */
@@ -2978,6 +3265,10 @@ kbd {
 }
 
 @media (max-width: 960px) {
+  .nav-links {
+    display: none;
+  }
+
   .window-spotlight,
   .cards-3,
   .mobile-showcase {
@@ -2987,6 +3278,15 @@ kbd {
   .window-spotlight {
     padding: 28px 24px;
     gap: 26px;
+  }
+
+  .ws-head {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .ws-specs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .cards-3 {
@@ -3190,28 +3490,19 @@ kbd {
     margin-bottom: 16px;
     padding: 24px 18px;
     border-radius: 20px;
-    gap: 20px;
+    gap: 22px;
   }
 
-  .win-cmp-head,
-  .win-cmp-row {
-    grid-template-columns: 1fr 1fr;
-    gap: 8px 12px;
-    padding: 11px 12px;
+  .ws-desc {
+    font-size: 0.93rem;
   }
 
-  .win-cmp-col-k {
-    display: none;
+  .ws-panel {
+    padding: 10px;
   }
 
-  .win-cmp-k {
-    grid-column: 1 / -1;
-    font-size: 0.76rem;
-    color: var(--ink-secondary);
-  }
-
-  .win-cmp-row {
-    font-size: 0.8rem;
+  .ws-specs li {
+    padding: 16px 16px 18px;
   }
 
   .mobile-showcase {
@@ -3388,6 +3679,21 @@ kbd {
 
   .footer-links {
     gap: 10px 18px;
+  }
+}
+
+@media (max-width: 720px) {
+  .ws-figure {
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+    max-width: 460px;
+    margin: 0 auto;
+  }
+}
+
+@media (max-width: 560px) {
+  .ws-specs {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
