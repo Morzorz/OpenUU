@@ -4,8 +4,8 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates/openuu-coord ./crates/openuu-coord
 # Build standalone openuu-coord binary without needing macOS/protobuf dependencies
-RUN sed -i 's/"crates\/openuu-core",//g; s/"crates\/openuu-cli",//g' Cargo.toml \
-    && cargo build --release -p openuu-coord
+RUN sed -i 's/"crates\/openuu-core",//g; s/"crates\/openuu-cli",//g; s/"crates\/openuu-web",//g' Cargo.toml \
+    && CARGO_BUILD_JOBS=1 cargo build --release -p openuu-coord
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*

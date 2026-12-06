@@ -2,8 +2,9 @@ use std::collections::HashMap;
 use std::env;
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -17,13 +18,15 @@ use tracing::{info, warn};
 
 const MAX_TICKET_LEN: usize = 8192;
 const MAX_CLOCK_SKEW_MS: u64 = 10 * 60 * 1000; // 10 minutes
-const ONLINE_TTL_MS: u64 = 12 * 60 * 1000; // 12 minutes (heartbeat every 5m + instant IP-change push)
+const ONLINE_TTL_MS: u64 = 20 * 60 * 1000; // 20 minutes (covers 5m heartbeats with multi-drop tolerance)
 const STALE_EVICT_MS: u64 = 30 * 24 * 3600 * 1000; // 30 days
 const MAX_BATCH_ITEMS: usize = 32;
+const PERSIST_FLUSH_INTERVAL_SECS: u64 = 5;
 
-const MAX_RESOLVE_FAILURES: u32 = 5;
-const FAIL_WINDOW_MS: u64 = 10 * 60 * 1000;
-const LOCKOUT_MS: u64 = 10 * 60 * 1000;
+const MAX_CODE_PIN_FAILURES: u32 = 5; // Per target 9-digit code: 5 wrong PINs -> 5m PIN freeze (returns identical 401!)
+const MAX_IP_RESOLVE_FAILURES: u32 = 20; // Per client IP (CGNAT-friendly): 20 failed lookups -> 5m IP 429 lockout
+const FAIL_WINDOW_MS: u64 = 5 * 60 * 1000; // 5 minutes
+const LOCKOUT_MS: u64 = 5 * 60 * 1000; // 5 minutes
 
 const UNIFIED_ERR_MSG: &str = "设备代码不存在或访问密码错误";
 const RATE_LIMIT_MSG: &str = "尝试次数过多，请稍后再试";
@@ -58,6 +61,7 @@ struct AppState {
     store: RwLock<PersistedStore>,
     rate_limits: RwLock<HashMap<String, RateLimitEntry>>,
     data_path: Option<PathBuf>,
+    dirty: AtomicBool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -180,35 +184,69 @@ fn client_ip_key(headers: &HeaderMap) -> String {
         .unwrap_or_else(|| "local".to_string())
 }
 
-async fn is_ip_locked(state: &AppState, ip_key: &str, now: u64) -> bool {
+async fn is_key_locked(state: &AppState, rl_key: &str, now: u64) -> bool {
     let rl = state.rate_limits.read().await;
-    rl.get(ip_key)
+    rl.get(rl_key)
         .map(|e| e.locked_until_ms > now)
         .unwrap_or(false)
 }
 
-async fn record_ip_failure(state: &AppState, ip_key: &str, delta: u32, now: u64) -> bool {
+async fn record_key_failure(
+    state: &AppState,
+    rl_key: &str,
+    delta: u32,
+    threshold: u32,
+    now: u64,
+) -> bool {
     if delta == 0 {
         return false;
     }
     let mut rl = state.rate_limits.write().await;
-    let entry = rl.entry(ip_key.to_string()).or_default();
+    let entry = rl.entry(rl_key.to_string()).or_default();
     if now.saturating_sub(entry.window_start_ms) > FAIL_WINDOW_MS {
         entry.fail_count = 0;
         entry.window_start_ms = now;
         entry.locked_until_ms = 0;
     }
     entry.fail_count = entry.fail_count.saturating_add(delta);
-    if entry.fail_count >= MAX_RESOLVE_FAILURES {
-        entry.locked_until_ms = now + LOCKOUT_MS;
-        true
-    } else {
-        false
+    if entry.fail_count >= threshold {
+        entry.locked_until_ms = entry.locked_until_ms.max(now + LOCKOUT_MS);
     }
+    entry.locked_until_ms > now
 }
 
-async fn clear_ip_failure(state: &AppState, ip_key: &str) {
-    state.rate_limits.write().await.remove(ip_key);
+async fn clear_key_failure(state: &AppState, rl_key: &str) {
+    state.rate_limits.write().await.remove(rl_key);
+}
+
+async fn flush_store_if_dirty(state: &AppState) {
+    let Some(path) = &state.data_path else {
+        return;
+    };
+    if !state.dirty.swap(false, Ordering::AcqRel) {
+        return;
+    }
+    let snapshot_bytes = {
+        let store = state.store.read().await;
+        serde_json::to_vec(&*store)
+    };
+    let Ok(bytes) = snapshot_bytes else {
+        state.dirty.store(true, Ordering::Release);
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = tokio::fs::create_dir_all(parent).await;
+    }
+    let tmp_path = path.with_extension("json.tmp");
+    if let Err(e) = tokio::fs::write(&tmp_path, bytes).await {
+        warn!("Failed to write snapshot temp file: {e}");
+        state.dirty.store(true, Ordering::Release);
+        return;
+    }
+    if let Err(e) = tokio::fs::rename(&tmp_path, path).await {
+        warn!("Failed to rename snapshot temp file: {e}");
+        state.dirty.store(true, Ordering::Release);
+    }
 }
 
 fn derive_device_code(pubkey_bytes: &[u8]) -> u64 {
@@ -347,7 +385,7 @@ async fn register_handler(
     let canonical_pk = hex::encode(&pubkey_bytes);
     let base_code_num = derive_device_code(&pubkey_bytes);
 
-    let (assigned_code, snapshot_json) = {
+    let assigned_code = {
         let mut store = state.store.write().await;
         let preferred_code = store
             .by_pubkey
@@ -391,8 +429,8 @@ async fn register_handler(
 
         let record = StoredDeviceRecord {
             device_code: final_code.clone(),
-            device_id: req.device_id,
-            device_name: req.device_name,
+            device_id: req.device_id.chars().take(128).collect(),
+            device_name: req.device_name.chars().take(128).collect(),
             endpoint_id: req.endpoint_id,
             pubkey_hex: canonical_pk.clone(),
             pin_proof_hex,
@@ -401,24 +439,10 @@ async fn register_handler(
         };
         store.by_code.insert(final_code.clone(), record);
         store.by_pubkey.insert(canonical_pk, final_code.clone());
-
-        let snap = if state.data_path.is_some() {
-            serde_json::to_vec(&*store).ok()
-        } else {
-            None
-        };
-        (final_code, snap)
+        final_code
     };
 
-    if let (Some(path), Some(bytes)) = (&state.data_path, snapshot_json) {
-        if let Some(parent) = path.parent() {
-            let _ = tokio::fs::create_dir_all(parent).await;
-        }
-        let tmp_path = path.with_extension("json.tmp");
-        if tokio::fs::write(&tmp_path, bytes).await.is_ok() {
-            let _ = tokio::fs::rename(&tmp_path, path).await;
-        }
-    }
+    state.dirty.store(true, Ordering::Release);
 
     (
         StatusCode::OK,
@@ -436,8 +460,8 @@ async fn resolve_handler(
     Path(raw_code): Path<String>,
 ) -> (StatusCode, Json<CoordResolveResp>) {
     let now = now_epoch_ms();
-    let ip_key = client_ip_key(&headers);
-    if is_ip_locked(&state, &ip_key, now).await {
+    let ip_key = format!("ip:{}", client_ip_key(&headers));
+    if is_key_locked(&state, &ip_key, now).await {
         return rate_limited_error();
     }
 
@@ -449,13 +473,16 @@ async fn resolve_handler(
         .unwrap_or_default();
 
     if code.len() != 9 || provided_proof.is_empty() {
-        let locked = record_ip_failure(&state, &ip_key, 1, now).await;
+        let locked = record_key_failure(&state, &ip_key, 1, MAX_IP_RESOLVE_FAILURES, now).await;
         return if locked {
             rate_limited_error()
         } else {
             unified_auth_error()
         };
     }
+
+    let code_key = format!("code:{code}");
+    let code_pin_frozen = is_key_locked(&state, &code_key, now).await;
 
     let matched = {
         let store = state.store.read().await;
@@ -464,9 +491,12 @@ async fn resolve_handler(
 
     if let Some(rec) = matched {
         let online = now.saturating_sub(rec.updated_at_ms) <= ONLINE_TTL_MS;
-        let proof_ok = constant_time_eq(&normalize_hex64(&rec.pin_proof_hex), &provided_proof);
+        let stored_proof = normalize_hex64(&rec.pin_proof_hex);
+        // If remote Host is on an older build without `pin_proof_hex`, allow resolve and verify PIN during QUIC Hello.
+        let proof_ok = !code_pin_frozen
+            && (stored_proof.is_empty() || constant_time_eq(&stored_proof, &provided_proof));
         if online && proof_ok {
-            clear_ip_failure(&state, &ip_key).await;
+            clear_key_failure(&state, &code_key).await;
             return (
                 StatusCode::OK,
                 Json(CoordResolveResp {
@@ -483,10 +513,13 @@ async fn resolve_handler(
                 }),
             );
         }
+        if !proof_ok {
+            record_key_failure(&state, &code_key, 1, MAX_CODE_PIN_FAILURES, now).await;
+        }
     }
 
-    // Exact same response whether code does not exist, host is offline, or PIN proof is wrong!
-    let locked = record_ip_failure(&state, &ip_key, 1, now).await;
+    // Exact same response whether code does not exist, host is offline, PIN proof is wrong, or code PIN is frozen!
+    let locked = record_key_failure(&state, &ip_key, 1, MAX_IP_RESOLVE_FAILURES, now).await;
     if locked {
         rate_limited_error()
     } else {
@@ -500,8 +533,8 @@ async fn resolve_endpoint_handler(
     Path(raw_ep): Path<String>,
 ) -> (StatusCode, Json<CoordResolveResp>) {
     let now = now_epoch_ms();
-    let ip_key = client_ip_key(&headers);
-    if is_ip_locked(&state, &ip_key, now).await {
+    let ip_key = format!("ip:{}", client_ip_key(&headers));
+    if is_key_locked(&state, &ip_key, now).await {
         return rate_limited_error();
     }
 
@@ -574,8 +607,8 @@ async fn resolve_batch_handler(
     Json(req): Json<CoordResolveBatchReq>,
 ) -> Result<Json<CoordResolveBatchResp>, (StatusCode, Json<CoordResolveResp>)> {
     let now = now_epoch_ms();
-    let ip_key = client_ip_key(&headers);
-    if is_ip_locked(&state, &ip_key, now).await {
+    let ip_key = format!("ip:{}", client_ip_key(&headers));
+    if is_key_locked(&state, &ip_key, now).await {
         return Err(rate_limited_error());
     }
 
@@ -648,7 +681,8 @@ async fn resolve_batch_handler(
     }
 
     if auth_failures > 0 {
-        let locked = record_ip_failure(&state, &ip_key, auth_failures, now).await;
+        let locked =
+            record_key_failure(&state, &ip_key, auth_failures, MAX_IP_RESOLVE_FAILURES, now).await;
         if locked {
             return Err(rate_limited_error());
         }
@@ -697,13 +731,46 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         store: RwLock::new(initial_store),
         rate_limits: RwLock::new(HashMap::new()),
         data_path: Some(data_path),
+        dirty: AtomicBool::new(false),
     });
 
-    let app = build_router(state);
+    // Single background persister avoids concurrent `.tmp` file races on burst heartbeats
+    let persist_state = Arc::clone(&state);
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(PERSIST_FLUSH_INTERVAL_SECS));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            flush_store_if_dirty(&persist_state).await;
+        }
+    });
+
+    let app = build_router(Arc::clone(&state));
     let addr: SocketAddr = bind_str.parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     info!("OpenUU Coordination Server listening on http://{addr}");
-    axum::serve(listener, app).await?;
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let ctrl_c = async {
+                let _ = tokio::signal::ctrl_c().await;
+            };
+            #[cfg(unix)]
+            let terminate = async {
+                if let Ok(mut sig) =
+                    tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                {
+                    sig.recv().await;
+                }
+            };
+            #[cfg(not(unix))]
+            let terminate = std::future::pending::<()>();
+            tokio::select! {
+                _ = ctrl_c => {},
+                _ = terminate => {},
+            }
+        })
+        .await?;
+    flush_store_if_dirty(&state).await;
     Ok(())
 }
 
@@ -725,6 +792,7 @@ mod tests {
             store: RwLock::new(PersistedStore::default()),
             rate_limits: RwLock::new(HashMap::new()),
             data_path: None,
+            dirty: AtomicBool::new(false),
         });
 
         let rng = SystemRandom::new();
@@ -797,13 +865,17 @@ mod tests {
         // 3. Valid PIN proof succeeds and resets failure count
         let mut ok_headers = HeaderMap::new();
         ok_headers.insert("x-openuu-pin-proof", pin_proof.parse().unwrap());
-        let (st_ok, Json(body_ok)) =
-            resolve_handler(State(Arc::clone(&state)), ok_headers, Path(code_a.clone())).await;
+        let (st_ok, Json(body_ok)) = resolve_handler(
+            State(Arc::clone(&state)),
+            ok_headers.clone(),
+            Path(code_a.clone()),
+        )
+        .await;
         assert_eq!(st_ok, StatusCode::OK);
         assert!(body_ok.found);
         assert_eq!(body_ok.ticket, ticket_a);
 
-        // 4. 5 consecutive brute-force failures trigger 429 lockout
+        // 4. 5 consecutive wrong PINs freeze the target code (still returning identical 401!)
         for i in 1..=5 {
             let mut bad_h = HeaderMap::new();
             bad_h.insert(
@@ -812,7 +884,24 @@ mod tests {
             );
             let (st, _) =
                 resolve_handler(State(Arc::clone(&state)), bad_h, Path(code_a.clone())).await;
-            if i < 5 {
+            assert_eq!(st, StatusCode::UNAUTHORIZED);
+        }
+        // Even the real PIN is frozen (401) until lockout expires
+        let (st_frozen, _) =
+            resolve_handler(State(Arc::clone(&state)), ok_headers, Path(code_a.clone())).await;
+        assert_eq!(st_frozen, StatusCode::UNAUTHORIZED);
+
+        // 5. 20 total failures from the same IP trigger 429 lockout (we already had 2 + 5 + 1 = 8 failures)
+        for i in 1..=12 {
+            let mut bad_h = HeaderMap::new();
+            bad_h.insert(
+                "x-openuu-pin-proof",
+                test_pin_proof(fake_code, &format!("ipbad{i}")).parse().unwrap(),
+            );
+            let (st, _) =
+                resolve_handler(State(Arc::clone(&state)), bad_h, Path(fake_code.to_string()))
+                    .await;
+            if i < 12 {
                 assert_eq!(st, StatusCode::UNAUTHORIZED);
             } else {
                 assert_eq!(st, StatusCode::TOO_MANY_REQUESTS);
