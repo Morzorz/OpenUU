@@ -29,6 +29,7 @@ enum OpenUUTheme {
 
 struct MobileMainView: View {
     @ObservedObject var viewModel: MobileSessionViewModel
+    @State private var showGlobalSettingsSheet = false
 
     private var isShowingRemote: Bool {
         viewModel.selectedTab == .remote && viewModel.phase.isConnected
@@ -58,12 +59,16 @@ struct MobileMainView: View {
                         viewModel: viewModel,
                         isLandscape: isLandscape,
                         isImmersive: isImmersive,
-                        viewportSize: geo.size
+                        viewportSize: geo.size,
+                        onOpenGlobalSettings: { showGlobalSettingsSheet = true }
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    HostsHomeView(viewModel: viewModel)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    HostsHomeView(
+                        viewModel: viewModel,
+                        onOpenGlobalSettings: { showGlobalSettingsSheet = true }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
 
                 if let banner = viewModel.notificationBanner {
@@ -108,6 +113,17 @@ struct MobileMainView: View {
             }
             .sheet(isPresented: $viewModel.showGestureGuide) {
                 GestureGuideSheet()
+            }
+            .sheet(isPresented: $showGlobalSettingsSheet) {
+                SettingsLogsSheet(viewModel: viewModel)
+            }
+            .sheet(isPresented: $viewModel.updater.showingUpdateSheet) {
+                MobileUpdateSheet(updater: viewModel.updater)
+            }
+            .onChange(of: viewModel.updater.showingUpdateSheet) { _, showing in
+                if showing && showGlobalSettingsSheet {
+                    showGlobalSettingsSheet = false
+                }
             }
         }
         .ignoresSafeArea(isImmersiveFromState ? .all : [])
@@ -194,8 +210,8 @@ private struct UnifiedHostRow: Identifiable {
 struct HostsHomeView: View {
     @ObservedObject var viewModel: MobileSessionViewModel
     @ObservedObject private var deviceBook: DeviceBookStore
+    let onOpenGlobalSettings: () -> Void
 
-    @State private var showSettingsSheet = false
     @State private var showEditorSheet = false
     @State private var editingDevice: ManagedRemoteDevice?
     @State private var pinPromptHost: UnifiedHostRow?
@@ -203,9 +219,10 @@ struct HostsHomeView: View {
     @State private var isManualPinRevealed = false
     @State private var copyResetTask: Task<Void, Never>?
 
-    init(viewModel: MobileSessionViewModel) {
+    init(viewModel: MobileSessionViewModel, onOpenGlobalSettings: @escaping () -> Void = {}) {
         self.viewModel = viewModel
         self._deviceBook = ObservedObject(wrappedValue: viewModel.deviceBook)
+        self.onOpenGlobalSettings = onOpenGlobalSettings
     }
 
     private var localCodeText: String {
@@ -386,30 +403,24 @@ struct HostsHomeView: View {
                 viewModel.probeDeviceBookOnline()
             }
         }
-        .sheet(isPresented: $showSettingsSheet) {
-            SettingsLogsSheet(viewModel: viewModel)
-        }
-        .sheet(isPresented: $viewModel.updater.showingUpdateSheet) {
-            MobileUpdateSheet(updater: viewModel.updater)
-        }
     }
 
     // MARK: - Top Bar
 
     private var topBar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             HStack(spacing: 9) {
                 if UIImage(named: "BrandIcon") != nil {
                     Image("BrandIcon")
                         .resizable()
                         .scaledToFit()
-                        .frame(width: 28, height: 28)
+                        .frame(width: 30, height: 30)
                         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                 } else {
                     Image(systemName: "desktopcomputer")
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(OpenUUTheme.textPrimary)
-                        .frame(width: 28, height: 28)
+                        .frame(width: 30, height: 30)
                         .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -417,19 +428,23 @@ struct HostsHomeView: View {
                         )
                 }
 
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text("OpenUU")
+                        .font(.system(size: 18, weight: .bold))
+                        .tracking(-0.4)
+                        .foregroundStyle(OpenUUTheme.textPrimary)
+                        .lineLimit(1)
+
                     HStack(spacing: 5) {
-                        Text("OpenUU")
-                            .font(.system(size: 18, weight: .bold))
-                            .tracking(-0.4)
-                            .foregroundStyle(OpenUUTheme.textPrimary)
                         Text(MobileAppVersion.display)
-                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .font(.system(size: 10, weight: .medium, design: .monospaced))
                             .foregroundStyle(OpenUUTheme.textMuted)
+                            .lineLimit(1)
                         if MobileAppVersion.isBeta {
                             MobileBetaVersionTag(compact: true)
                         }
                     }
+
                     if viewModel.updater.hasAvailableUpdate, let rel = viewModel.updater.releaseInfo {
                         Button {
                             viewModel.updater.showingUpdateSheet = true
@@ -437,13 +452,13 @@ struct HostsHomeView: View {
                             Text(L10n.f("home.new_version_pill", rel.tagName))
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(OpenUUTheme.warning)
+                                .lineLimit(1)
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
-
-            Spacer(minLength: 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 8) {
                 if !localCodeText.isEmpty {
@@ -462,8 +477,9 @@ struct HostsHomeView: View {
                             .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(copiedLocalCode ? OpenUUTheme.liveDot : OpenUUTheme.textPrimary)
                             .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                             .padding(.horizontal, 9)
-                            .padding(.vertical, 6.5)
+                            .padding(.vertical, 7)
                             .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -473,13 +489,11 @@ struct HostsHomeView: View {
                     .buttonStyle(.plain)
                 }
 
-                Button {
-                    showSettingsSheet = true
-                } label: {
+                Button(action: onOpenGlobalSettings) {
                     Image(systemName: "slider.horizontal.3")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(OpenUUTheme.textPrimary)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 36, height: 36)
                         .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -489,6 +503,7 @@ struct HostsHomeView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(L10n.t("a11y.settings_logs"))
             }
+            .layoutPriority(1)
         }
     }
 

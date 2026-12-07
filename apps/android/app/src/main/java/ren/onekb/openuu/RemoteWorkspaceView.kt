@@ -93,6 +93,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.ZoomOutMap
 import androidx.compose.material3.AlertDialog
@@ -216,6 +217,7 @@ fun RemoteWorkspaceView(
     isImmersiveFullscreen: Boolean = false,
     isLandscape: Boolean = false,
     onPickFile: () -> Unit,
+    onOpenGlobalSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val connectionPhase by viewModel.connectionPhase.collectAsState()
@@ -1022,6 +1024,7 @@ fun RemoteWorkspaceView(
                 viewModel.resizeActiveWindow(w, h)
             },
             onOpenGestureGuide = { showSessionSheet = false; showGestureGuide = true },
+            onOpenGlobalSettings = { showSessionSheet = false; onOpenGlobalSettings() },
             onBackToHosts = { showSessionSheet = false; viewModel.selectTab(MainTab.CONNECT) },
             onDisconnect = { showSessionSheet = false; viewModel.disconnect() }
         )
@@ -1209,7 +1212,7 @@ private fun MobilePortraitTopNavBar(
                         .height(30.dp)
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.5.dp)
                 ) {
                     Box(Modifier.size(6.5.dp).clip(CircleShape).background(dotColor))
                     Text(
@@ -1218,6 +1221,12 @@ private fun MobilePortraitTopNavBar(
                         fontSize = 11.sp,
                         color = WsTextPrimary,
                         maxLines = 1
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = tr("ws.a11y_session_menu"),
+                        tint = WsTextMuted,
+                        modifier = Modifier.size(13.dp)
                     )
                 }
             }
@@ -1679,6 +1688,7 @@ private fun SessionControlSheet(
     onRefreshKeyframe: () -> Unit,
     onResizeToViewport: () -> Unit,
     onOpenGestureGuide: () -> Unit,
+    onOpenGlobalSettings: () -> Unit,
     onBackToHosts: () -> Unit,
     onDisconnect: () -> Unit
 ) {
@@ -1702,13 +1712,50 @@ private fun SessionControlSheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column {
-                    Text(hostName, style = MaterialTheme.typography.titleMedium, color = WsTextPrimary)
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(WsOnline))
+                        Text(
+                            hostName,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = WsTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     if (linkBadge.isNotBlank()) {
                         Text(linkBadge, fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, color = WsTextMuted)
                     }
                 }
-                Box(Modifier.size(8.dp).clip(CircleShape).background(WsOnline))
+                Surface(
+                    onClick = onOpenGlobalSettings,
+                    color = WsElevatedBg,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(0.5.dp, WsBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = tr("settings.title"),
+                            tint = WsTextPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = tr("settings.title"),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = WsTextPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
 
             // Stream Quality Selector (Auto / High / Balanced / Smooth / Low)
@@ -2168,6 +2215,8 @@ private fun SessionControlSheet(
                         HorizontalDivider(thickness = 0.5.dp, color = WsDivider)
                         SheetActionRow(Icons.Rounded.Refresh, tr("ws.action_keyframe"), onRefreshKeyframe)
                     }
+                    HorizontalDivider(thickness = 0.5.dp, color = WsDivider)
+                    SheetActionRow(Icons.Rounded.Tune, tr("settings.title"), onOpenGlobalSettings)
                     HorizontalDivider(thickness = 0.5.dp, color = WsDivider)
                     SheetActionRow(Icons.AutoMirrored.Rounded.HelpOutline, tr("ws.action_gestures"), onOpenGestureGuide)
                     HorizontalDivider(thickness = 0.5.dp, color = WsDivider)

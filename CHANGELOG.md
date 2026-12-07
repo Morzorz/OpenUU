@@ -4,6 +4,30 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.9.0-exp.3] - 2026-12-07 (Beta Pre-release / 测试分支 `feat/snug-mobile-interaction`)
+
+### English
+
+#### 🛠️ Mobile Settings Button Overflow Fix & Direct In-Session Global Settings Access (Android & iOS)
+- **Home Top Bar Anti-Overflow Layout (`MainScreen.kt`, `MobileMainView.swift`)**:
+  - Fixed a layout bug on Beta builds where long prerelease version strings (`v0.9.0-exp.x`) combined with the `BETA` tag pushed the right-most Settings button off-screen (`0dp` width) on standard `360–393dp` phone screens.
+  - Stacked the version string and `BETA` badge onto a compact subtitle row beneath `"OpenUU"`, added explicit flex weight / layout priority to reserve full right-side space, and enlarged the Settings button touch target to `36×36`.
+- **Direct Global Settings Entry Inside Remote Workspace (`RemoteWorkspaceView.kt`, `RemoteWorkspaceViews.swift`)**:
+  - Added a settings indicator icon to the portrait top-right status pill (`● 12ms ⚙`) so controls remain obvious even on the App Library screen when the bottom thumb dock is hidden.
+  - Added a direct **Settings & Logs** shortcut in both the header and actions list of the in-session Control Sheet, allowing users to adjust advanced Snug parameters, WAN relay settings, or check updates without disconnecting or leaving the remote session.
+
+### 简体中文
+
+#### 🛠️ 修复移动端测试版「设置」按钮被挤出屏幕及远端会话内直达全局设置（Android & iOS）
+- **首页顶栏防挤压布局修复（`MainScreen.kt`、`MobileMainView.swift`）**：
+  - 修复测试版长版本号（`v0.9.0-exp.x`）叠加 `BETA` 徽标后横向宽度增加，导致在 `360–393dp` 常规手机屏幕上把最右侧「设置」按钮挤出屏幕（宽度变为 `0dp` 无法点击）的问题。
+  - 将版本号与 `BETA` 标签下移至 `"OpenUU"` 下方的紧凑副标题行，通过左侧弹性权重 / 右侧高布局优先级锁定右侧空间，并将设置按钮触控热区扩大至 `36×36`。
+- **远端工作区内直达「设置与日志」（`RemoteWorkspaceView.kt`、`RemoteWorkspaceViews.swift`）**：
+  - 在竖屏顶栏右上角状态胶囊中新增调节图标提示（`● 12ms ⚙`），即使停留在隐藏底部栏的「应用库」页面也能一眼找到控制入口。
+  - 在会话控制抽屉顶部与操作列表中新增 **「设置与日志」** 快捷入口，无需断开远控或退回首页即可直接修改 Snug 进阶参数、自定义中继配置或检查更新。
+
+---
+
 ## [v0.9.0-exp.2] - 2026-12-07 (Beta Pre-release / 测试分支 `feat/snug-mobile-interaction`)
 
 ### English

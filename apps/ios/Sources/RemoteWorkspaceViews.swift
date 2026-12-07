@@ -9,6 +9,7 @@ struct RemoteWorkspaceContainer: View {
     let isLandscape: Bool
     let isImmersive: Bool
     let viewportSize: CGSize
+    var onOpenGlobalSettings: () -> Void = {}
 
     @State private var showKeyboardDock = false
     @State private var imeRequested = false
@@ -478,6 +479,12 @@ struct RemoteWorkspaceContainer: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                         viewModel.showGestureGuide = true
                     }
+                },
+                onOpenGlobalSettings: {
+                    showSessionSheet = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                        onOpenGlobalSettings()
+                    }
                 }
             )
             .presentationDetents([.medium, .large])
@@ -788,9 +795,9 @@ private struct MobilePortraitTopNavBar: View {
                         }
                 )
 
-                // Compact RTT / Health Status Pill
+                // Compact RTT / Health Status & Controls Pill
                 Button(action: onOpenSessionMenu) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 4.5) {
                         Circle()
                             .fill(statusDotColor)
                             .frame(width: 6.5, height: 6.5)
@@ -798,6 +805,9 @@ private struct MobilePortraitTopNavBar: View {
                             .font(.system(size: 11, weight: .medium, design: .monospaced))
                             .foregroundStyle(OpenUUTheme.textPrimary)
                             .lineLimit(1)
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(OpenUUTheme.textSecondary)
                     }
                     .padding(.horizontal, 8)
                     .frame(height: 30)
@@ -1857,6 +1867,7 @@ private struct SessionControlSheet: View {
     let viewportSize: CGSize
     let onPickFile: () -> Void
     let onOpenGestureGuide: () -> Void
+    let onOpenGlobalSettings: () -> Void
 
     @Environment(\.dismiss) private var dismiss
 
@@ -1864,11 +1875,17 @@ private struct SessionControlSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 // Header
-                HStack {
+                HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(hostName)
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(OpenUUTheme.textPrimary)
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(OpenUUTheme.liveDot)
+                                .frame(width: 8, height: 8)
+                            Text(hostName)
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(OpenUUTheme.textPrimary)
+                                .lineLimit(1)
+                        }
                         if !viewModel.linkBadge.isEmpty {
                             Text(viewModel.linkBadge)
                                 .font(.system(size: 11.5, design: .monospaced))
@@ -1876,9 +1893,24 @@ private struct SessionControlSheet: View {
                         }
                     }
                     Spacer()
-                    Circle()
-                        .fill(OpenUUTheme.liveDot)
-                        .frame(width: 8, height: 8)
+                    Button(action: onOpenGlobalSettings) {
+                        HStack(spacing: 5) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 12, weight: .medium))
+                            Text(L10n.t("settings.title"))
+                                .font(.system(size: 12, weight: .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(OpenUUTheme.textPrimary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
+                        )
+                    }
+                    .buttonStyle(.plain)
                 }
 
                 // Stream Quality Selector (Auto / High / Balanced / Smooth / Low)
@@ -2224,6 +2256,8 @@ private struct SessionControlSheet: View {
                             dismiss()
                         }
                     }
+                    sheetDivider
+                    sheetActionRow(icon: "slider.horizontal.3", title: L10n.t("settings.title"), action: onOpenGlobalSettings)
                     sheetDivider
                     sheetActionRow(icon: "questionmark.circle", title: L10n.t("ws.action_gestures"), action: onOpenGestureGuide)
                     sheetDivider

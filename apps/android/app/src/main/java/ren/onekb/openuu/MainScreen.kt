@@ -145,6 +145,8 @@ fun MainScreen(
     val selectedTab by viewModel.selectedTab.collectAsState()
     val connectionPhase by viewModel.connectionPhase.collectAsState()
     val notificationBanner by viewModel.notificationBanner.collectAsState()
+    val showUpdateDialog by viewModel.updater.showUpdateDialog.collectAsState()
+    var showGlobalSettingsSheet by remember { mutableStateOf(false) }
 
     val showRemote = selectedTab == MainTab.REMOTE && connectionPhase.isConnected
 
@@ -158,12 +160,14 @@ fun MainScreen(
                 viewModel = viewModel,
                 isImmersiveFullscreen = isImmersiveFullscreen,
                 isLandscape = isLandscape,
-                onPickFile = onPickFile
+                onPickFile = onPickFile,
+                onOpenGlobalSettings = { showGlobalSettingsSheet = true }
             )
         } else {
             HostsHomeScreen(
                 viewModel = viewModel,
-                onRequestStartHost = onRequestStartHost
+                onRequestStartHost = onRequestStartHost,
+                onOpenGlobalSettings = { showGlobalSettingsSheet = true }
             )
         }
 
@@ -189,6 +193,26 @@ fun MainScreen(
                 )
             }
         }
+    }
+
+    LaunchedEffect(showUpdateDialog) {
+        if (showUpdateDialog && showGlobalSettingsSheet) {
+            showGlobalSettingsSheet = false
+        }
+    }
+
+    if (showGlobalSettingsSheet) {
+        SettingsAndLogsSheet(
+            viewModel = viewModel,
+            onDismiss = { showGlobalSettingsSheet = false }
+        )
+    }
+
+    if (showUpdateDialog) {
+        SoftwareUpdateDialog(
+            updater = viewModel.updater,
+            onDismiss = { viewModel.updater.setShowUpdateDialog(false) }
+        )
     }
 }
 
@@ -258,7 +282,8 @@ private enum class HomeRoleTab(private val labelKey: String) {
 @Composable
 private fun HostsHomeScreen(
     viewModel: OpenUUViewModel,
-    onRequestStartHost: () -> Unit = {}
+    onRequestStartHost: () -> Unit = {},
+    onOpenGlobalSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val connectionPhase by viewModel.connectionPhase.collectAsState()
@@ -269,10 +294,8 @@ private fun HostsHomeScreen(
     val probeResults by viewModel.probeResults.collectAsState()
     val hostState by viewModel.localHostState.collectAsState()
     val releaseInfo by viewModel.updater.releaseInfo.collectAsState()
-    val showUpdateDialog by viewModel.updater.showUpdateDialog.collectAsState()
 
     var activeRoleTab by remember { mutableStateOf(HomeRoleTab.CONTROLLER) }
-    var showSettingsSheet by remember { mutableStateOf(false) }
     var editingEntry by remember { mutableStateOf<DeviceBookEntry?>(null) }
     var showEditDialog by remember { mutableStateOf(false) }
     var pinPromptHost by remember { mutableStateOf<HostRowItem?>(null) }
@@ -287,7 +310,6 @@ private fun HostsHomeScreen(
         when {
             pinPromptHost != null -> pinPromptHost = null
             showEditDialog -> showEditDialog = false
-            showSettingsSheet -> showSettingsSheet = false
             connectionPhase is ConnectionPhase.Connecting -> viewModel.disconnect()
             activeRoleTab != HomeRoleTab.CONTROLLER -> activeRoleTab = HomeRoleTab.CONTROLLER
             else -> {
@@ -343,9 +365,10 @@ private fun HostsHomeScreen(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(9.dp)
                 ) {
@@ -354,26 +377,30 @@ private fun HostsHomeScreen(
                         contentDescription = "OpenUU",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
-                            .size(28.dp)
+                            .size(30.dp)
                             .clip(RoundedCornerShape(7.dp))
                     )
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = "OpenUU",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.4).sp,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
-                                text = "OpenUU",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = (-0.4).sp,
-                                color = TextPrimary
-                            )
-                            Text(
                                 text = AppUpdater.displayVersion,
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 10.5.sp,
-                                color = TextMuted
+                                fontSize = 10.sp,
+                                color = TextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             if (AppUpdater.isBeta) {
                                 BetaVersionTag(compact = true)
@@ -385,6 +412,8 @@ private fun HostsHomeScreen(
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color(0xFFFF9F0A),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.clickable {
                                     viewModel.updater.setShowUpdateDialog(true)
                                 }
@@ -413,26 +442,28 @@ private fun HostsHomeScreen(
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.5.sp,
                                 color = if (copiedLocalCode) StatusOnline else TextPrimary,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp)
                             )
                         }
                     }
 
                     Surface(
-                        onClick = { showSettingsSheet = true },
+                        onClick = onOpenGlobalSettings,
                         color = SurfaceElevated,
                         shape = RoundedCornerShape(8.dp),
                         border = BorderStroke(0.5.dp, BorderHairline)
                     ) {
                         Box(
-                            modifier = Modifier.size(32.dp),
+                            modifier = Modifier.size(36.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Tune,
                                 contentDescription = tr("a11y.settings_logs"),
                                 tint = TextPrimary,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -843,26 +874,6 @@ private fun HostsHomeScreen(
                 viewModel.upsertDeviceBookEntry(updated)
                 showEditDialog = false
             }
-        )
-    }
-
-    LaunchedEffect(showUpdateDialog) {
-        if (showUpdateDialog && showSettingsSheet) {
-            showSettingsSheet = false
-        }
-    }
-
-    if (showSettingsSheet) {
-        SettingsAndLogsSheet(
-            viewModel = viewModel,
-            onDismiss = { showSettingsSheet = false }
-        )
-    }
-
-    if (showUpdateDialog) {
-        SoftwareUpdateDialog(
-            updater = viewModel.updater,
-            onDismiss = { viewModel.updater.setShowUpdateDialog(false) }
         )
     }
 }
