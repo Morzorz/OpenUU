@@ -49,7 +49,7 @@
                                    FontWeight="Bold"
                                    Foreground="{StaticResource TextPrimary}" />
                         <TextBlock x:Name="SidebarVersionText"
-                                   Text="v0.8.1"
+                                   Text="v0.8.3"
                                    FontSize="10"
                                    FontFamily="Consolas"
                                    Foreground="{StaticResource TextSecondary}"
@@ -945,9 +945,17 @@
                                     </StackPanel>
                                 </Grid>
 
+                                <CheckBox x:Name="LaunchAtStartupCheck"
+                                          Style="{StaticResource ModernToggleSwitchStyle}"
+                                          Content="{DynamicResource L_sec_launch_at_startup}"
+                                          Margin="0,0,0,10"
+                                          FontSize="12.5"
+                                          Checked="LaunchAtStartupCheck_Changed"
+                                          Unchecked="LaunchAtStartupCheck_Changed" />
+
                                 <CheckBox x:Name="AutoStartHostCheck"
                                           Style="{StaticResource ModernToggleSwitchStyle}"
-                                          Content="{DynamicResource L_sec_service_autostart}"
+                                          Content="{DynamicResource L_sec_auto_start_host}"
                                           FontSize="12.5"
                                           Checked="AutoStartHostCheck_Changed"
                                           Unchecked="AutoStartHostCheck_Changed" />

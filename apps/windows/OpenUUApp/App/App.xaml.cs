@@ -87,18 +87,27 @@ public partial class OpenUUApplication : System.Windows.Application
         L10n.LanguageChanged += OnAppLanguageChanged;
         _mainWindow.Show();
 
-        if (autoStartHost)
+        if (!isE2E && (autoStartHost || _state.AutoStartHostOnLaunch))
         {
+            bool fromAdminRelaunch = autoStartHost;
             Dispatcher.BeginInvoke(async () =>
             {
                 await _state.RefreshServiceStateAsync(initialSync: true);
-                if (_state.IsServiceModeActive && _state.IsHostRunning)
+                if (_state.IsServiceModeActive)
+                {
+                    if (fromAdminRelaunch && !_state.IsHostRunning)
+                        _state.StartHost();
+                    return;
+                }
+                if (_state.IsHostRunning)
                     return;
                 for (int attempt = 0; attempt < 6; attempt++)
                 {
                     if (_state.StartHost())
                     {
-                        _state.StatusLog = L10n.T("app.log_admin_restored");
+                        _state.StatusLog = fromAdminRelaunch
+                            ? L10n.T("app.log_admin_restored")
+                            : L10n.T("app.log_host_auto_started");
                         break;
                     }
                     await Task.Delay(250);

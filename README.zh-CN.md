@@ -97,8 +97,8 @@ OpenUU 可以只传一个软件窗口。它按原尺寸出现在你的桌面上�
 
 | 平台 | 角色 | 安装包 / 入口 | 系统要求 |
 | :--- | :--- | :--- | :--- |
-| **macOS (Apple Silicon)** | 控制端 & 被控端 | `OpenUU-*-macOS-arm64.dmg` | macOS 14.0+；支持窗口独立远程与整屏桌面 |
-| **Windows (64 位)** | 控制端 & 被控端 | `OpenUU-*-Windows-x64-Setup.exe`（安装版）<br />`OpenUU-*-Windows-x64.zip`（便携版） | Windows 10 / 11 64 位；可选安装 `SYSTEM` 后台服务，支持开机自启、锁屏输密码解锁与 UAC 弹窗控制 |
+| **macOS (Apple Silicon)** | 控制端 & 被控端 | `OpenUU-*-macOS-arm64.dmg` | macOS 14.0+；支持窗口独立远程、整屏桌面、开机自启与启动后自动开启被控 |
+| **Windows (64 位)** | 控制端 & 被控端 | `OpenUU-*-Windows-x64-Setup.exe`（安装版）<br />`OpenUU-*-Windows-x64.zip`（便携版） | Windows 10 / 11 64 位；可选安装 `SYSTEM` 后台服务（锁屏解锁、UAC 控制），服务与便携模式均支持开机自启与启动后自动开启被控 |
 | **Android** | 控制端 & 被控端 | `OpenUU-*-Android-arm64.apk` | Android 8.0+（`arm64-v8a`）；被控端提供基础（整屏）与多窗口（按应用）两种模式 |
 | **iOS / iPadOS** | 控制端 | `OpenUU-*-iOS-unsigned.ipa` | iOS 17.0+；未签名 IPA，需自签安装 |
 | **Web 浏览器** | 控制端 | [openuu.1kb.ren/web](https://openuu.1kb.ren/web/)<br />`OpenUU-*-Web-Client.zip`（自托管包） | Chrome / Edge / Safari 26+ / Firefox；画中画与 PWA 需 Chrome / Edge 116+。被控设备需安装 OpenUU。 |
@@ -125,7 +125,7 @@ OpenUU 可以只传一个软件窗口。它按原尺寸出现在你的桌面上�
 xattr -cr /Applications/OpenUU.app
 ```
 
-也可以打开 **系统设置 → 隐私与安全性**，点击 **「仍要打开」**。首次开启被控模式时，请授予**屏幕录制**与**辅助功能**权限。
+也可以打开 **系统设置 → 隐私与安全性**，点击 **「仍要打开」**。首次开启被控模式时，请授予**屏幕录制**与**辅助功能**权限；如需无人值守，可在**设置**中启用**开机自动启动**与**启动后自动开启被控远程**。
 
 </details>
 

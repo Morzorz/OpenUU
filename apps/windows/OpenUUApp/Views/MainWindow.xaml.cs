@@ -385,8 +385,10 @@ public partial class MainWindow : Window
             StartServiceBtn.IsEnabled = !svcBusy;
             RestartServiceBtn.IsEnabled = !svcBusy;
             UninstallServiceBtn.IsEnabled = !svcBusy;
-            AutoStartHostCheck.IsChecked = _state.AutoStartHostOnBoot;
-            AutoStartHostCheck.IsEnabled = _state.IsServiceModeActive && !svcBusy;
+            LaunchAtStartupCheck.IsChecked = _state.LaunchAtStartup;
+            LaunchAtStartupCheck.IsEnabled = !svcBusy;
+            AutoStartHostCheck.IsChecked = _state.AutoStartHostOnLaunch;
+            AutoStartHostCheck.IsEnabled = !svcBusy;
 
             RebuildTrustedPeersCard();
 
@@ -1772,10 +1774,16 @@ public partial class MainWindow : Window
     private async void UninstallServiceBtn_Click(object sender, RoutedEventArgs e)
         => await _state.UninstallWindowsServiceAsync();
 
+    private async void LaunchAtStartupCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_syncingUi || !IsInitialized) return;
+        await _state.SetLaunchAtStartupAsync(LaunchAtStartupCheck.IsChecked == true);
+    }
+
     private void AutoStartHostCheck_Changed(object sender, RoutedEventArgs e)
     {
         if (_syncingUi || !IsInitialized) return;
-        _state.AutoStartHostOnBoot = AutoStartHostCheck.IsChecked == true;
+        _state.AutoStartHostOnLaunch = AutoStartHostCheck.IsChecked == true;
     }
 
     private void ResetPublicWanBtn_Click(object sender, RoutedEventArgs e)

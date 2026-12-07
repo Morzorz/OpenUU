@@ -30,6 +30,7 @@ let package = Package(
                 .linkedFramework("AppKit"),
                 .linkedFramework("CoreGraphics"),
                 .linkedFramework("Security"),
+                .linkedFramework("ServiceManagement"),
                 .linkedFramework("SystemConfiguration"),
                 .linkedFramework("IOKit"),
             ]

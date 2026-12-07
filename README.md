@@ -97,8 +97,8 @@ Prebuilt packages are on [**GitHub Releases**](https://github.com/onekb/OpenUU/r
 
 | Platform | Role | Package / Link | Requirements |
 | :--- | :--- | :--- | :--- |
-| **macOS (Apple Silicon)** | Client & Host | `OpenUU-*-macOS-arm64.dmg` | macOS 14.0+; Single-App Window and Full Desktop |
-| **Windows (x64)** | Client & Host | `OpenUU-*-Windows-x64-Setup.exe` (installer)<br />`OpenUU-*-Windows-x64.zip` (portable) | Windows 10 / 11 64-bit; optional `SYSTEM` background service for boot auto-start, lock-screen unlock & UAC |
+| **macOS (Apple Silicon)** | Client & Host | `OpenUU-*-macOS-arm64.dmg` | macOS 14.0+; Single-App Window, Full Desktop, Launch at Login & auto-start Host |
+| **Windows (x64)** | Client & Host | `OpenUU-*-Windows-x64-Setup.exe` (installer)<br />`OpenUU-*-Windows-x64.zip` (portable) | Windows 10 / 11 64-bit; optional `SYSTEM` background service for lock-screen unlock & UAC, plus launch-at-startup & auto-start Host in both service and portable modes |
 | **Android** | Client & Host | `OpenUU-*-Android-arm64.apk` | Android 8.0+ (`arm64-v8a`); host offers Basic (full screen) and Multi-Window (per-app) modes |
 | **iOS / iPadOS** | Client | `OpenUU-*-iOS-unsigned.ipa` | iOS 17.0+; unsigned IPA for sideloading |
 | **Web Browser** | Client | [openuu.1kb.ren/web](https://openuu.1kb.ren/web/)<br />`OpenUU-*-Web-Client.zip` (self-host) | Chrome / Edge / Safari 26+ / Firefox; Chrome / Edge 116+ for PiP and PWA. The host must run OpenUU. |
@@ -125,7 +125,7 @@ Open the `.dmg`, drag **OpenUU.app** into `Applications`, then clear the quarant
 xattr -cr /Applications/OpenUU.app
 ```
 
-Or open **System Settings → Privacy & Security** and click **Open Anyway**. The first time you enable Host Mode, grant **Screen Recording** and **Accessibility**.
+Or open **System Settings → Privacy & Security** and click **Open Anyway**. The first time you enable Host Mode, grant **Screen Recording** and **Accessibility**. You can also enable **Launch at Login** and **Auto-Start Host Mode on Launch** in **Settings** for unattended remote access.
 
 </details>
 

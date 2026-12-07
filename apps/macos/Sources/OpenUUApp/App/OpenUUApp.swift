@@ -72,6 +72,7 @@ final class AppState: ObservableObject {
         static let remoteAudioSync = "openuu.host.remoteAudioSync"
         static let muteHostAudio = "openuu.host.muteHostAudio"
         static let suppressAntiFraudWarning = "openuu.host.suppressAntiFraudWarning"
+        static let autoStartHostOnLaunch = "openuu.host.autoStartOnLaunch"
     }
 
     enum CaptureScheme: String, CaseIterable, Identifiable {
@@ -189,6 +190,13 @@ final class AppState: ObservableObject {
     @Published var suppressAntiFraudWarning: Bool = UserDefaults.standard.bool(forKey: PrefKey.suppressAntiFraudWarning) {
         didSet {
             UserDefaults.standard.set(suppressAntiFraudWarning, forKey: PrefKey.suppressAntiFraudWarning)
+        }
+    }
+    @Published var launchAtLogin: Bool = false
+    @Published var launchAtLoginRequiresApproval: Bool = false
+    @Published var autoStartHostOnLaunch: Bool = UserDefaults.standard.bool(forKey: PrefKey.autoStartHostOnLaunch) {
+        didSet {
+            UserDefaults.standard.set(autoStartHostOnLaunch, forKey: PrefKey.autoStartHostOnLaunch)
         }
     }
     @Published var showingPermissionGuideSheet: Bool = false
@@ -317,6 +325,8 @@ final class AppState: ObservableObject {
         AppLanguageManager.shared.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
         }.store(in: &updaterCancellables)
+
+        refreshLaunchAtLoginStatus()
 
         NotificationCenter.default.addObserver(
             forName: .openuuLanguageDidChange,
@@ -1319,12 +1329,59 @@ final class AppState: ObservableObject {
         statusLog = L10n.t("log.host_streams_stopped")
     }
 
+    func refreshLaunchAtLoginStatus() {
+        let st = LaunchAtLoginManager.currentStatus()
+        launchAtLogin = (st == .enabled || st == .requiresApproval)
+        launchAtLoginRequiresApproval = (st == .requiresApproval)
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        let result = LaunchAtLoginManager.setEnabled(enabled)
+        refreshLaunchAtLoginStatus()
+        switch result {
+        case .success(let st):
+            switch st {
+            case .enabled:
+                statusLog = L10n.t("log.launch_at_login_on")
+            case .requiresApproval:
+                statusLog = L10n.t("log.launch_at_login_approval")
+            case .disabled:
+                statusLog = L10n.t("log.launch_at_login_off")
+            }
+        case .failure(let err):
+            statusLog = L10n.f("log.launch_at_login_failed", err.localizedDescription)
+        }
+    }
+
+    func openLoginItemsSettings() {
+        LaunchAtLoginManager.openSystemLoginItemsSettings()
+    }
+
     func handleMainPanelAppear() {
         refreshPermission()
+        refreshLaunchAtLoginStatus()
         guard !didStartBackgroundServices else { return }
         didStartBackgroundServices = true
         startDiscovery()
         updater.startScheduledChecks()
+
+        if autoStartHostOnLaunch && !isHostRunning {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.checkDirectCapturePermission()
+                self.hasAccessibilityPermission = InputInjector.hasAccessibilityPermission(prompt: false)
+                self.hasScreenRecordingPermission = CGPreflightScreenCaptureAccess()
+                guard self.autoStartHostOnLaunch, !self.isHostRunning else { return }
+                if self.hasAllHostPermissions {
+                    self.startHost()
+                    if self.isHostRunning {
+                        self.statusLog = L10n.t("log.host_auto_started_on_launch")
+                    }
+                } else {
+                    self.statusLog = L10n.t("log.host_autostart_need_perm")
+                }
+            }
+        }
     }
 
     func startDiscovery() {

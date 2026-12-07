@@ -11,7 +11,8 @@ public sealed record WindowsServiceStatusInfo(
     bool IsInstalled,
     bool IsRunning,
     uint CurrentState,
-    string? BinaryPath
+    string? BinaryPath,
+    bool IsAutoStart = false
 );
 
 /// <summary>
@@ -25,6 +26,7 @@ public static class WindowsServiceManager
     private const uint SC_MANAGER_ALL_ACCESS = 0xF003F;
 
     private const uint SERVICE_QUERY_CONFIG = 0x0001;
+    private const uint SERVICE_CHANGE_CONFIG = 0x0002;
     private const uint SERVICE_QUERY_STATUS = 0x0004;
     private const uint SERVICE_START = 0x0010;
     private const uint SERVICE_STOP = 0x0020;
@@ -32,8 +34,13 @@ public static class WindowsServiceManager
 
     private const uint SERVICE_WIN32_OWN_PROCESS = 0x00000010;
     private const uint SERVICE_AUTO_START = 0x00000002;
+    private const uint SERVICE_DEMAND_START = 0x00000003;
     private const uint SERVICE_ERROR_NORMAL = 0x00000001;
     private const uint SERVICE_NO_CHANGE = 0xFFFFFFFF;
+
+    private const string StandaloneStartupTaskName = "OpenUUAutoStart";
+    private const string UserRunKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+    private const string UserRunValueName = "OpenUU";
 
     private const uint SERVICE_CONTROL_STOP = 0x00000001;
 
@@ -180,12 +187,13 @@ public static class WindowsServiceManager
                 uint state = 0;
                 if (QueryServiceStatus(svc, out var st))
                     state = st.dwCurrentState;
-                string? binPath = ReadServiceBinaryPath(svc);
+                var (binPath, startType) = ReadServiceConfig(svc);
                 return new WindowsServiceStatusInfo(
                     IsInstalled: true,
                     IsRunning: state == SERVICE_RUNNING,
                     CurrentState: state,
-                    BinaryPath: binPath
+                    BinaryPath: binPath,
+                    IsAutoStart: startType == SERVICE_AUTO_START
                 );
             }
             finally
@@ -259,7 +267,7 @@ public static class WindowsServiceManager
             {
                 if (existed)
                 {
-                    string? curBin = ReadServiceBinaryPath(svc);
+                    var (curBin, _) = ReadServiceConfig(svc);
                     bool pathChanged = !string.Equals(curBin?.Trim(), binaryCmd, StringComparison.OrdinalIgnoreCase);
 
                     if (!ChangeServiceConfigW(
@@ -304,6 +312,8 @@ public static class WindowsServiceManager
                     errorMessage = "Timed out waiting for OpenUUService to enter RUNNING state.";
                     return false;
                 }
+                // Remove any legacy standalone logon startup entry so OpenUUService is the sole boot mechanism.
+                SetUserStartupEnabled(false, null, isAdmin: true, out _);
                 return true;
             }
             finally
@@ -611,21 +621,180 @@ public static class WindowsServiceManager
         }
     }
 
-    private static string? ReadServiceBinaryPath(IntPtr svc)
+    public static bool SetServiceAutoStart(bool enabled, out string? errorMessage)
+    {
+        errorMessage = null;
+        IntPtr scm = OpenSCManagerW(null, null, SC_MANAGER_CONNECT);
+        if (scm == IntPtr.Zero)
+        {
+            errorMessage = FormatWin32Error("OpenSCManager", Marshal.GetLastWin32Error());
+            return false;
+        }
+
+        try
+        {
+            IntPtr svc = OpenServiceW(scm, OpenUUServiceConstants.ServiceName, SERVICE_CHANGE_CONFIG);
+            if (svc == IntPtr.Zero)
+            {
+                errorMessage = FormatWin32Error("OpenService", Marshal.GetLastWin32Error());
+                return false;
+            }
+            try
+            {
+                uint startType = enabled ? SERVICE_AUTO_START : SERVICE_DEMAND_START;
+                if (!ChangeServiceConfigW(
+                        svc,
+                        SERVICE_NO_CHANGE,
+                        startType,
+                        SERVICE_NO_CHANGE,
+                        null,
+                        null,
+                        IntPtr.Zero,
+                        null,
+                        null,
+                        null,
+                        null))
+                {
+                    errorMessage = FormatWin32Error("ChangeServiceConfig(StartType)", Marshal.GetLastWin32Error());
+                    return false;
+                }
+                // Keep standalone startup clean when managing startup via OpenUUService.
+                SetUserStartupEnabled(false, null, isAdmin: true, out _);
+                return true;
+            }
+            finally
+            {
+                CloseServiceHandle(svc);
+            }
+        }
+        finally
+        {
+            CloseServiceHandle(scm);
+        }
+    }
+
+    public static bool IsUserStartupEnabled()
+    {
+        if (RunHiddenProcess("schtasks.exe", $"/Query /TN \"{StandaloneStartupTaskName}\"", 4000) == 0)
+            return true;
+
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(UserRunKeyPath, writable: false);
+            var val = key?.GetValue(UserRunValueName) as string;
+            return !string.IsNullOrWhiteSpace(val);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool SetUserStartupEnabled(bool enabled, string? exePath, bool isAdmin, out string? errorMessage)
+    {
+        errorMessage = null;
+        if (!enabled)
+        {
+            RunHiddenProcess("schtasks.exe", $"/Delete /TN \"{StandaloneStartupTaskName}\" /F", 5000);
+            try
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(UserRunKeyPath, writable: true);
+                key?.DeleteValue(UserRunValueName, throwOnMissingValue: false);
+            }
+            catch
+            {
+            }
+            return true;
+        }
+
+        string resolvedExe = !string.IsNullOrWhiteSpace(exePath)
+            ? exePath.Trim()
+            : (Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "OpenUU.exe"));
+        if (!File.Exists(resolvedExe))
+        {
+            errorMessage = $"Executable not found: {resolvedExe}";
+            return false;
+        }
+
+        // Elevated apps (requireAdministrator manifest) are silently skipped by HKCU\...\Run;
+        // a highest-privilege ONLOGON Scheduled Task launches reliably at Windows logon with zero UAC prompt.
+        if (isAdmin)
+        {
+            string taskArgs = $"/Create /TN \"{StandaloneStartupTaskName}\" /SC ONLOGON /RL HIGHEST /TR \"\\\"{resolvedExe}\\\"\" /F";
+            if (RunHiddenProcess("schtasks.exe", taskArgs, 6000) == 0)
+            {
+                try
+                {
+                    using var key = Registry.CurrentUser.OpenSubKey(UserRunKeyPath, writable: true);
+                    key?.DeleteValue(UserRunValueName, throwOnMissingValue: false);
+                }
+                catch
+                {
+                }
+                return true;
+            }
+        }
+
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(UserRunKeyPath, writable: true);
+            if (key == null)
+            {
+                errorMessage = "Unable to open HKCU Run registry key.";
+                return false;
+            }
+            key.SetValue(UserRunValueName, $"\"{resolvedExe}\"", RegistryValueKind.String);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+            return false;
+        }
+    }
+
+    private static int RunHiddenProcess(string fileName, string arguments, int timeoutMs)
+    {
+        try
+        {
+            using var proc = Process.Start(new ProcessStartInfo
+            {
+                FileName = fileName,
+                Arguments = arguments,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            });
+            if (proc == null) return -1;
+            if (!proc.WaitForExit(timeoutMs))
+            {
+                try { proc.Kill(); } catch { }
+                return -2;
+            }
+            return proc.ExitCode;
+        }
+        catch
+        {
+            return -1;
+        }
+    }
+
+    private static (string? BinaryPath, uint StartType) ReadServiceConfig(IntPtr svc)
     {
         QueryServiceConfigW(svc, IntPtr.Zero, 0, out uint needed);
-        if (needed == 0 || needed > 65536) return null;
+        if (needed == 0 || needed > 65536) return (null, 0);
         IntPtr buf = Marshal.AllocHGlobal((int)needed);
         try
         {
             if (!QueryServiceConfigW(svc, buf, needed, out _))
-                return null;
+                return (null, 0);
             var cfg = Marshal.PtrToStructure<QUERY_SERVICE_CONFIGW>(buf);
-            return cfg.lpBinaryPathName != IntPtr.Zero ? Marshal.PtrToStringUni(cfg.lpBinaryPathName) : null;
+            string? bin = cfg.lpBinaryPathName != IntPtr.Zero ? Marshal.PtrToStringUni(cfg.lpBinaryPathName) : null;
+            return (bin, cfg.dwStartType);
         }
         catch
         {
-            return null;
+            return (null, 0);
         }
         finally
         {

@@ -4,6 +4,34 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.8.3] - 2026-12-07
+
+### English
+
+#### 🚀 Launch at Login & Auto-Start Host Mode on Launch (macOS & Windows)
+- **macOS Launch at Login (`apps/macos/Sources/OpenUUApp/Shared/LaunchAtLoginManager.swift`, `App/OpenUUApp.swift`, `Views/SettingsAndNetworkViews.swift`)**:
+  - Added native **Launch at Login** support in **Settings** powered by `SMAppService.mainApp` (with `.requiresApproval` state detection and a quick shortcut to **System Settings → Login Items**), automatically falling back to `~/Library/LaunchAgents/ren.onekb.openuu.autostart.plist` for unbundled or ad-hoc builds.
+- **Cross-platform "Auto-Start Host Mode on Launch" (macOS & Windows, all 10 languages)**:
+  - Placed a dedicated **Auto-Start Host Mode on Launch** toggle directly beneath **Launch at Startup / Login** on both macOS and Windows.
+  - **macOS**: Automatically enables Host Mode on app launch once required Screen Recording (or Direct Window Capture) and Accessibility permissions are granted, making unattended Macs ready for remote control right after login.
+  - **Windows (System Service & Standalone/Portable modes)**: Works in both modes — controls whether `OpenUUService` automatically brings up the `SYSTEM` Host worker on startup, or automatically starts Host Mode when launching `OpenUU.exe` in standalone/portable mode.
+- **Unified Windows Launch-at-Startup control (`apps/windows/OpenUUApp/Service/WindowsServiceManager.cs`, `App/AppState.cs`, `Views/MainWindow.xaml`)**:
+  - Added an explicit **Launch at Startup** toggle above the auto-host option: switches `OpenUUService` between `SERVICE_AUTO_START` and `SERVICE_DEMAND_START` when System Service is installed, and manages a `HIGHEST`-privilege Task Scheduler logon task (`OpenUUAutoStart`, with `HKCU\Run` fallback for non-admin runs) in standalone/portable mode so elevated apps start cleanly at logon without `HKCU\Run` silently skipping them. Standalone startup entries are automatically cleaned up when installing the System Service.
+
+### 简体中文
+
+#### 🚀 macOS 开机自启与全桌面端「启动后自动开启被控远程」（macOS & Windows）
+- **macOS 开机自动启动（`apps/macos/Sources/OpenUUApp/Shared/LaunchAtLoginManager.swift`、`App/OpenUUApp.swift`、`Views/SettingsAndNetworkViews.swift`）**：
+  - 在 macOS 设置页新增原生 **「开机自动启动」** 开关，优先调用 `SMAppService.mainApp`（原生接入系统登录项，支持检测「待系统批准」状态并提供一键直达 **系统设置 → 登录项** 按钮），并在非正式签名或开发构建环境下自动回退至 `~/Library/LaunchAgents/ren.onekb.openuu.autostart.plist`。
+- **双桌面端新增「启动后自动开启被控远程」（macOS & Windows，同步覆盖全部 10 种语言）**：
+  - 在 macOS 与 Windows 的开机自启开关下方统一新增 **「启动后自动开启被控远程」** 独立开关。
+  - **macOS**：勾选后，应用启动时若已具备屏幕录制（或窗口直采）与辅助功能权限，将自动开启被控远程待机，实现重启登录后免手动介入即可远程连接。
+  - **Windows（同时支持系统服务模式与独立/便携模式）**：无论是否安装 `SYSTEM` 后台系统服务均可勾选——服务模式下控制 `OpenUUService` 启动后是否自动开启被控就绪；独立/便携模式下则在 `OpenUU.exe` 启动时自动开启本机被控模式。
+- **Windows 统一开机自启管理（`apps/windows/OpenUUApp/Service/WindowsServiceManager.cs`、`App/AppState.cs`、`Views/MainWindow.xaml`）**：
+  - 在自动开启被控开关上方新增 **「开机自动启动」** 开关：已安装后台系统服务时直接切换 `OpenUUService` 的启动类型（`SERVICE_AUTO_START` ↔ `SERVICE_DEMAND_START`）；独立/便携模式下使用计划任务（`OpenUUAutoStart` + `/RL HIGHEST`，非管理员回退至 `HKCU\Run`）避免高权限应用被注册表 `Run` 静默跳过，且安装系统服务时会自动清理独立模式自启项。
+
+---
+
 ## [v0.8.1] - 2026-12-07
 
 ### English

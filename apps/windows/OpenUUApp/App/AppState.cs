@@ -37,6 +37,7 @@ public sealed class UserPrefsModel
     public long LastUpdateCheckEpoch { get; set; } = 0;
     public string SkippedUpdateVersion { get; set; } = "";
     public string AppLanguage { get; set; } = "system";
+    public bool? AutoStartHostOnLaunch { get; set; } = null;
 }
 
 /// <summary>
@@ -430,15 +431,27 @@ public sealed class AppState : ObservableBase, IDisposable
         private set => SetField(ref _isServiceBusy, value);
     }
 
-    private bool _autoStartHostOnBoot = true;
-    public bool AutoStartHostOnBoot
+    private bool _launchAtStartup;
+    public bool LaunchAtStartup
     {
-        get => _autoStartHostOnBoot;
+        get => _launchAtStartup;
+        private set => SetField(ref _launchAtStartup, value);
+    }
+
+    private bool _autoStartHostOnLaunch;
+    public bool AutoStartHostOnLaunch
+    {
+        get => _autoStartHostOnLaunch;
         set
         {
-            if (SetField(ref _autoStartHostOnBoot, value))
+            if (SetField(ref _autoStartHostOnLaunch, value))
             {
-                PushServicePatchIfActive(new ServiceHostConfigPatch { AutoStartHost = value });
+                if (!_suppressServicePush)
+                {
+                    _prefs.AutoStartHostOnLaunch = value;
+                    SavePrefs();
+                    PushServicePatchIfActive(new ServiceHostConfigPatch { AutoStartHost = value });
+                }
             }
         }
     }
@@ -446,6 +459,8 @@ public sealed class AppState : ObservableBase, IDisposable
     private bool _suppressServicePush;
     private bool _servicePollInFlight;
     private bool _serviceInitialSyncDone;
+    private bool _userStartupChecked;
+    private bool _cachedUserStartupEnabled;
     private ulong _lastServiceLogId;
     private long _lastLocalPinEditTickMs;
     private CancellationTokenSource? _pinSyncDebounceCts;
@@ -694,6 +709,7 @@ public sealed class AppState : ObservableBase, IDisposable
         _mapCtrlToMacCommand = _prefs.MapCtrlToMacCommand;
         _captureScheme = string.IsNullOrWhiteSpace(_prefs.CaptureScheme) ? "main" : _prefs.CaptureScheme;
         _suppressAntiFraudWarning = _prefs.SuppressAntiFraudWarning;
+        _autoStartHostOnLaunch = _prefs.AutoStartHostOnLaunch ?? false;
         Updater.Policy = UpdateCheckPolicyExtensions.FromCode(_prefs.UpdatePolicy);
         Updater.Channel = UpdateChannelExtensions.FromCode(_prefs.UpdateChannel);
         Updater.LastCheckEpochSeconds = _prefs.LastUpdateCheckEpoch;
@@ -1538,7 +1554,7 @@ public sealed class AppState : ObservableBase, IDisposable
 
     private ServiceHostConfigPatch BuildCurrentServiceConfigPatch() => new()
     {
-        AutoStartHost = _autoStartHostOnBoot,
+        AutoStartHost = _autoStartHostOnLaunch,
         HostPort = _hostPort,
         HostPin = _hostPin.Trim(),
         TargetFps = _targetFps,
@@ -1614,6 +1630,14 @@ public sealed class AppState : ObservableBase, IDisposable
         try
         {
             var svcInfo = await Task.Run(WindowsServiceManager.QueryStatus).ConfigureAwait(false);
+            bool userStartup = _cachedUserStartupEnabled;
+            if (!svcInfo.IsInstalled && (initialSync || !_userStartupChecked))
+            {
+                userStartup = await Task.Run(WindowsServiceManager.IsUserStartupEnabled).ConfigureAwait(false);
+                _cachedUserStartupEnabled = userStartup;
+                _userStartupChecked = true;
+            }
+
             ServiceIpcResponse? ipcResp = null;
             if (svcInfo.IsRunning)
             {
@@ -1624,6 +1648,7 @@ public sealed class AppState : ObservableBase, IDisposable
             {
                 IsServiceInstalled = svcInfo.IsInstalled;
                 IsServiceRunning = svcInfo.IsRunning;
+                LaunchAtStartup = svcInfo.IsInstalled ? svcInfo.IsAutoStart : userStartup;
 
                 if (svcInfo.IsRunning && ipcResp is { Ok: true, Status: { } st })
                 {
@@ -1674,7 +1699,7 @@ public sealed class AppState : ObservableBase, IDisposable
             IsHostRunning = st.IsHostRunning;
             ActiveStreamCount = st.ActiveStreamCount;
             HostPort = st.HostPort > 0 ? st.HostPort : (ushort)39481;
-            AutoStartHostOnBoot = st.AutoStartHost;
+            AutoStartHostOnLaunch = st.AutoStartHost;
 
             bool recentLocalPinEdit = Environment.TickCount64 - _lastLocalPinEditTickMs < 1500;
             if (!recentLocalPinEdit && !string.IsNullOrEmpty(st.HostPin) && st.HostPin != _hostPin)
@@ -1779,7 +1804,7 @@ public sealed class AppState : ObservableBase, IDisposable
             // Pre-seed ProgramData with the user's current identity & Host settings before starting SCM service.
             OpenUUServiceConstants.MigrateUserConfigToProgramDataIfNeeded(userDir);
             var seededCfg = ServiceHostConfigStore.Load(OpenUUServiceConstants.ServiceHostConfigPath);
-            seededCfg.AutoStartHost = _autoStartHostOnBoot;
+            seededCfg.AutoStartHost = _prefs.AutoStartHostOnLaunch ?? true;
             seededCfg.HostPort = _hostPort;
             if (!string.IsNullOrWhiteSpace(_hostPin)) seededCfg.HostPin = _hostPin.Trim();
             seededCfg.TargetFps = _targetFps;
@@ -1808,6 +1833,8 @@ public sealed class AppState : ObservableBase, IDisposable
             }
 
             await WaitForServicePipeReadyAsync(5500).ConfigureAwait(true);
+            _cachedUserStartupEnabled = false;
+            _userStartupChecked = true;
             StatusLog = L10n.T("svc.log_installed");
             OpenUULogger.Shared.Info("SERVICE", "OpenUUService installed and running.");
         }
@@ -1914,8 +1941,66 @@ public sealed class AppState : ObservableBase, IDisposable
             _rawCoordStatus = "";
             CoordStatusText = L10n.T("host.coord_off");
             _serviceInitialSyncDone = false;
+            _userStartupChecked = false;
+            LaunchAtStartup = await Task.Run(WindowsServiceManager.IsUserStartupEnabled).ConfigureAwait(true);
+            _cachedUserStartupEnabled = LaunchAtStartup;
+            _userStartupChecked = true;
             RefreshIdentitySnapshot(syncWanFields: false);
             StatusLog = L10n.T("svc.log_uninstalled");
+        }
+        finally
+        {
+            IsServiceBusy = false;
+            StateMutated?.Invoke();
+        }
+    }
+
+    public async Task SetLaunchAtStartupAsync(bool enabled)
+    {
+        if (IsServiceBusy) return;
+        IsServiceBusy = true;
+        StateMutated?.Invoke();
+        try
+        {
+            string? err = null;
+            bool ok;
+            if (IsServiceInstalled)
+            {
+                if (!IsRunningAsAdministrator)
+                {
+                    RelaunchAsAdministrator();
+                    return;
+                }
+                ok = await Task.Run(() => WindowsServiceManager.SetServiceAutoStart(enabled, out err)).ConfigureAwait(true);
+                if (ok)
+                {
+                    LaunchAtStartup = enabled;
+                    _cachedUserStartupEnabled = false;
+                    _userStartupChecked = true;
+                }
+            }
+            else
+            {
+                bool isAdmin = IsRunningAsAdministrator;
+                ok = await Task.Run(() =>
+                    WindowsServiceManager.SetUserStartupEnabled(enabled, Environment.ProcessPath, isAdmin, out err)
+                ).ConfigureAwait(true);
+                if (ok)
+                {
+                    LaunchAtStartup = enabled;
+                    _cachedUserStartupEnabled = enabled;
+                    _userStartupChecked = true;
+                }
+            }
+
+            if (ok)
+            {
+                StatusLog = enabled ? L10n.T("svc.log_autostart_on") : L10n.T("svc.log_autostart_off");
+            }
+            else
+            {
+                StatusLog = L10n.F("svc.log_autostart_fail", err ?? "Unknown");
+            }
         }
         finally
         {

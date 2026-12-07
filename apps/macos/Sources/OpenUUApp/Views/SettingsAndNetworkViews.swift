@@ -31,6 +31,43 @@ struct SecurityAndQualityView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
+                // 0.5 Startup & Auto-Host
+                GroupBox(L10n.t("settings.startup_group")) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 8) {
+                            Toggle(
+                                L10n.t("settings.launch_at_login"),
+                                isOn: Binding(
+                                    get: { state.launchAtLogin },
+                                    set: { state.setLaunchAtLogin($0) }
+                                )
+                            )
+                            .toggleStyle(.checkbox)
+                            Spacer()
+                            if state.launchAtLoginRequiresApproval {
+                                Button(L10n.t("settings.open_login_items_btn")) {
+                                    state.openLoginItemsSettings()
+                                }
+                                .controlSize(.small)
+                            }
+                        }
+
+                        if state.launchAtLoginRequiresApproval {
+                            Text(L10n.t("settings.launch_at_login_approval_hint"))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.orange)
+                        }
+
+                        Toggle(L10n.t("settings.auto_start_host"), isOn: $state.autoStartHostOnLaunch)
+                            .toggleStyle(.checkbox)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .onAppear {
+                    state.refreshLaunchAtLoginStatus()
+                }
+
                 // 1. Frame Rate & Capture Mode
                 GroupBox(L10n.t("settings.video_group")) {
                     VStack(alignment: .leading, spacing: 12) {
