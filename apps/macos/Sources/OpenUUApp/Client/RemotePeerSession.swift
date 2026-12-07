@@ -901,7 +901,29 @@ final class RemotePeerSession: ObservableObject, Identifiable {
         )
     }
 
-    private func reconcileRemoteWindows(_ remoteWindows: [WindowTopologyItem]) {
+    private func reconcileRemoteWindows(_ rawRemoteWindows: [WindowTopologyItem]) {
+        // Defensively normalize compact floating strips/popovers (e.g. WeChat 4.0 multi-sticker suggestion bar `352x136`)
+        // to `kind = 2` even if an older remote Host misreported them as `kind = 1`, preventing the Client from spawning
+        // a separate Dock proxy process and stealing foreground focus mid-IME composition.
+        let remoteWindows: [WindowTopologyItem] = rawRemoteWindows.map { item in
+            if item.kind == 1,
+               item.parent_window_id != 0,
+               (item.icon_png_b64 ?? "").isEmpty,
+               (item.width < 200 || item.height < 200) {
+                return WindowTopologyItem(
+                    window_id: item.window_id,
+                    parent_window_id: item.parent_window_id,
+                    kind: 2,
+                    rel_x: item.rel_x,
+                    rel_y: item.rel_y,
+                    width: item.width,
+                    height: item.height,
+                    title: item.title,
+                    icon_png_b64: nil
+                )
+            }
+            return item
+        }
         let activeIDs = Set(remoteWindows.map(\.window_id))
         locallyClosedWindows = locallyClosedWindows.intersection(activeIDs)
 

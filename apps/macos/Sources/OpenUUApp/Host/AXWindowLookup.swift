@@ -114,18 +114,46 @@ enum AXWindowLookup {
         return nil
     }
 
-    /// Distinguishes genuine interactive child/preview windows (even when pinned Always-on-Top at `windowLayer == 3`,
-    /// such as WeChat 4.0's pinned Image Viewer or Built-in Browser) from borderless transient popovers/menus.
-    static func isStandardOrDialogWindow(_ element: AXUIElement) -> Bool {
+    /// Returns `true` if `element` exposes native macOS window control buttons (close/minimize/zoom) or `AXDialog` subrole.
+    /// Note: Cross-platform toolkits like Qt (WeChat 4.0) report `kAXStandardWindowSubrole` even on borderless transient
+    /// floating popovers (such as the `352x136` inline sticker suggestion bar), so `AXStandardWindow` alone is NOT
+    /// sufficient to prove a floating-layer (`windowLayer > 0`) window is a standalone application window.
+    static func hasDialogOrWindowControls(_ element: AXUIElement) -> Bool {
         var subroleRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subroleRef) == .success,
            let subrole = subroleRef as? String,
-           (subrole == (kAXStandardWindowSubrole as String) || subrole == (kAXDialogSubrole as String)) {
+           subrole == (kAXDialogSubrole as String) {
             return true
         }
-        var closeRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(element, kAXCloseButtonAttribute as CFString, &closeRef) == .success,
-           closeRef != nil {
+        for attr in [
+            kAXCloseButtonAttribute as CFString,
+            kAXMinimizeButtonAttribute as CFString,
+            kAXZoomButtonAttribute as CFString,
+        ] {
+            var btnRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(element, attr, &btnRef) == .success,
+               btnRef != nil {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Distinguishes genuine interactive child/preview windows (even when pinned Always-on-Top at `windowLayer == 3`,
+    /// such as WeChat 4.0's pinned Image Viewer or Built-in Browser) from borderless transient popovers/menus.
+    static func isStandardOrDialogWindow(_ element: AXUIElement) -> Bool {
+        if hasDialogOrWindowControls(element) {
+            return true
+        }
+        var subroleRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subroleRef) == .success,
+           let subrole = subroleRef as? String,
+           subrole == (kAXStandardWindowSubrole as String) {
+            // Borderless windows reporting `AXStandardWindow` without any close/minimize/zoom controls (e.g. Qt/WeChat 4.0)
+            // must be large enough to be a genuine standalone window rather than a `352x136` sticker strip or `@` popover.
+            if let frame = frame(of: element) {
+                return frame.width >= 460 && frame.height >= 360
+            }
             return true
         }
         return false

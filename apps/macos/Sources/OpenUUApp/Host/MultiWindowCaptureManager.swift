@@ -324,13 +324,13 @@ final class MultiWindowCaptureManager {
         standardAXIDs: Set<UInt32>? = nil,
         offSpaceIDs: Set<UInt32>? = nil
     ) -> Bool {
-        guard win.frame.width >= 140, win.frame.height >= 120 else { return false }
+        guard win.frame.width >= 200, win.frame.height >= 180 else { return false }
         if win.windowLayer == 0 { return true }
         if win.windowLayer > 0 && win.windowLayer <= 25 {
             let axSet = standardAXIDs ?? knownStandardAXWindowIDs
             if axSet.contains(win.windowID) { return true }
             let cgsSet = offSpaceIDs ?? knownOffSpaceCGWindowIDs
-            if cgsSet.contains(win.windowID) { return true }
+            if cgsSet.contains(win.windowID) && win.frame.width >= 260 && win.frame.height >= 200 { return true }
             if win.frame.width >= 520 && win.frame.height >= 480 {
                 return true
             }
@@ -836,7 +836,7 @@ final class MultiWindowCaptureManager {
             guard layer >= 0 && layer <= 25 else { continue }
             guard let dict = info[kCGWindowBounds as String] as? NSDictionary,
                   let rect = CGRect(dictionaryRepresentation: dict),
-                  rect.width >= 140, rect.height >= 120 else {
+                  rect.width >= 200, rect.height >= 180 else {
                 continue
             }
 
@@ -1014,7 +1014,7 @@ final class MultiWindowCaptureManager {
                 }
                 guard let wid = AXWindowLookup.windowID(of: axWin), wid != 0,
                       let frame = AXWindowLookup.frame(of: axWin),
-                      frame.width >= 140, frame.height >= 120 else {
+                      frame.width >= 200, frame.height >= 180 else {
                     continue
                 }
                 let isStd = AXWindowLookup.isStandardOrDialogWindow(axWin)
