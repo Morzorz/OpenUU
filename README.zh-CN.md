@@ -98,7 +98,7 @@ OpenUU 可以只传一个软件窗口。它按原尺寸出现在你的桌面上�
 | 平台 | 角色 | 安装包 / 入口 | 系统要求 |
 | :--- | :--- | :--- | :--- |
 | **macOS (Apple Silicon)** | 控制端 & 被控端 | `OpenUU-*-macOS-arm64.dmg` | macOS 14.0+；支持窗口独立远程与整屏桌面 |
-| **Windows (64 位)** | 控制端 & 被控端 | `OpenUU-*-Windows-x64-Setup.exe`（安装版）<br />`OpenUU-*-Windows-x64.zip`（便携版） | Windows 10 / 11 64 位；安装版以管理员权限运行，被控时可操作管理员窗口 |
+| **Windows (64 位)** | 控制端 & 被控端 | `OpenUU-*-Windows-x64-Setup.exe`（安装版）<br />`OpenUU-*-Windows-x64.zip`（便携版） | Windows 10 / 11 64 位；可选安装 `SYSTEM` 后台服务，支持开机自启、锁屏输密码解锁与 UAC 弹窗控制 |
 | **Android** | 控制端 & 被控端 | `OpenUU-*-Android-arm64.apk` | Android 8.0+（`arm64-v8a`）；被控端提供基础（整屏）与多窗口（按应用）两种模式 |
 | **iOS / iPadOS** | 控制端 | `OpenUU-*-iOS-unsigned.ipa` | iOS 17.0+；未签名 IPA，需自签安装 |
 | **Web 浏览器** | 控制端 | [openuu.1kb.ren/web](https://openuu.1kb.ren/web/)<br />`OpenUU-*-Web-Client.zip`（自托管包） | Chrome / Edge / Safari 26+ / Firefox；画中画与 PWA 需 Chrome / Edge 116+。被控设备需安装 OpenUU。 |
@@ -110,7 +110,7 @@ OpenUU 可以只传一个软件窗口。它按原尺寸出现在你的桌面上�
 
 <br />
 
-运行 `OpenUU-*-Windows-x64-Setup.exe`，或解压 `.zip` 后打开 `OpenUU.exe`。如果出现 SmartScreen，点击 **「更多信息」** → **「仍要运行」**。无需额外安装运行库。被控模式会请求管理员权限，以便捕获并操作管理员权限软件和无边框 Electron 窗口。
+运行 `OpenUU-*-Windows-x64-Setup.exe`，或解压 `.zip` 后打开 `OpenUU.exe`。如果出现 SmartScreen，点击 **「更多信息」** → **「仍要运行」**。无需额外安装运行库。被控模式以管理员权限运行以捕获并操作管理员窗口，并可在安装向导或**设置**中一键启用可选的**后台系统服务（`SYSTEM`）**，支持无人值守开机自启、`Win+L` 锁屏界面输入密码解锁以及 UAC 安全桌面弹窗操作。
 
 </details>
 

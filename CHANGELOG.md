@@ -4,6 +4,42 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.8.1] - 2026-12-07
+
+### English
+
+#### 🛡️ Windows `SYSTEM` Background Service: Lock-Screen Unlock (#12), UAC Secure Desktop & Boot Auto-Start (#9)
+- **Dual-process `LocalSystem` service architecture (`apps/windows/OpenUUApp/Service/`)**:
+  - Added `OpenUUService` (`OpenUU.exe --service`), a pure-Win32 Session 0 SCM supervisor with automatic crash-recovery actions that tracks the active interactive session (`WTSGetActiveConsoleSessionId` + `SERVICE_CONTROL_SESSIONCHANGE`) and spawns a headless `NT AUTHORITY\SYSTEM` Host worker (`OpenUU.exe --service-host`) inside Session 1 (`winsta0\default`).
+  - Exposes an ACL-protected Named Pipe (`\\.\pipe\OpenUU.HostService.v1`) so the user-session WPF GUI seamlessly attaches to, monitors, and configures the background `SYSTEM` Host without port conflicts, displaying a dedicated **`🛡 System Service`** badge on Home and full lifecycle controls (install / start / restart / uninstall + boot auto-start toggle) in **Settings** across all 10 languages.
+- **Lock-screen (`Win+L` / `LogonUI`) password entry & UAC secure desktop control (`apps/windows/native/openuu_win_media.cpp`, `Host/InputInjector.cs`)**:
+  - Added automatic `WinSta0\Default` ↔ `WinSta0\Winlogon` input-desktop tracking (`OpenInputDesktop` + `SetThreadDesktop`) in both the native DXGI/GDI screen capturer and the Win32 `SendInput` worker thread, recreating DXGI Desktop Duplication cleanly across desktop switches with instant single-tick GDI fallback so `LogonUI` and UAC elevation dialogs never turn black (#12).
+  - Enabled `SoftwareSASGeneration` policy and Session 0 `SendSAS(FALSE)` invocation so clicking or waking the Windows lock-screen wallpaper reliably reveals the password/PIN box for remote unlock, while blocking stray Single-App Window clicks while a secure desktop is active.
+- **Zero-friction setup, identity migration & in-app update integration (`apps/windows/installer/OpenUU.iss`, `Shared/AppUpdater.cs`)**:
+  - Added an optional *"Install Windows Service"* task to the Inno Setup installer (`OpenUU-*-Windows-x64-Setup.exe`), automatic one-time migration of `%APPDATA%\OpenUU\identity.json` (preserving the existing 9-digit Device Code, keys, and trusted peers) and `windows_prefs.json` into `C:\ProgramData\OpenUU`, clean UDP `39481` handover on CLI service install, and automatic `sc stop` / `sc start` service handling during in-app updates.
+
+#### ⚡ Coordinator D1 Efficiency & Security Hardening (`deploy/cloudflare-worker`)
+- **~89% lower Cloudflare D1 heartbeat writes**: Optimized heartbeat persistence with non-indexed updates and server-side write throttling while keeping real-time online presence accurate.
+- **Signaling hardening**: Hardened per-IP/device rate limiting, legacy PIN proof fallback compatibility, and race-free background persistence.
+
+### 简体中文
+
+#### 🛡️ Windows `SYSTEM` 后台系统服务：修复锁屏黑屏与输密码解锁 (#12)、支持 UAC 安全桌面与开机自启 (#9)
+- **Session 0 + Session 1 双进程 `SYSTEM` 服务架构（`apps/windows/OpenUUApp/Service/`）**：
+  - 新增纯 Win32 实现的 Windows 系统服务 `OpenUUService`（`OpenUU.exe --service`，含崩溃自动重启恢复策略），在 Session 0 实时跟踪当前活动桌面会话（`WTSGetActiveConsoleSessionId` + `SERVICE_CONTROL_SESSIONCHANGE`），并以 `NT AUTHORITY\SYSTEM` 权限在活动会话（Session 1 `winsta0\default`）拉起无界面被控工作进程（`OpenUU.exe --service-host`）。
+  - 通过受 ACL 保护的本地命名管道（`\\.\pipe\OpenUU.HostService.v1`）与桌面端 WPF 界面无缝联动：GUI 首页实时展示 **「🛡 系统服务」** 状态徽章，设置页（全部 10 种语言）提供一键安装并启用、启动、重启、卸载服务以及「开机自动就绪等待远控」开关。
+- **锁屏壁纸唤醒、密码框输入解锁与 UAC 弹窗控制（`apps/windows/native/openuu_win_media.cpp`、`Host/InputInjector.cs`）**：
+  - 在原生 DXGI/GDI 采集线程与 `SendInput` 注入线程中同步实现 `WinSta0\Default` ↔ `WinSta0\Winlogon` 活动输入桌面自动跟随（`OpenInputDesktop` + `SetThreadDesktop`），桌面切换时自动重建 DXGI 并在首帧无缝衔接 GDI 捕获，彻底解决 `Win+L` 锁屏点击壁纸后黑屏、无法显示密码框及无法输入密码的问题（#12），并原生支持远程点击 UAC 提权确认框。
+  - 自动配置 `SoftwareSASGeneration` 策略并支持由 Session 0 触发 `SendSAS(FALSE)` 唤醒锁屏登录框；同时在锁屏/安全桌面激活期间自动拦截单应用窗口误触并给出明确提示。
+- **平滑安装迁移与在线更新兼容（`apps/windows/installer/OpenUU.iss`、`Shared/AppUpdater.cs`）**：
+  - Inno Setup 安装向导（`OpenUU-*-Windows-x64-Setup.exe`）新增「安装后台系统服务」勾选项；首次启用系统服务时自动将 `%APPDATA%\OpenUU\identity.json` 与 `windows_prefs.json` 迁移至 `C:\ProgramData\OpenUU`（原设备码、密钥、访问密码与信任设备完全不变），CLI 安装前自动通知旧 GUI 释放 `39481` 端口，且应用内自动更新会自动启停 `OpenUUService`。
+
+#### ⚡ 寻址信令服务 D1 写入优化与安全加固（`deploy/cloudflare-worker`）
+- **D1 心跳写入量降低约 89%**：通过非索引列更新与服务端写入节流大幅降低 Cloudflare D1 `rows_written` 消耗，同时保持设备在线状态实时准确。
+- **鉴权与持久化加固**：加固接口限流策略、旧版客户端 PIN 校验兼容回退及无竞态后台异步持久化。
+
+---
+
 ## [v0.8.0] - 2026-12-05
 
 ### English

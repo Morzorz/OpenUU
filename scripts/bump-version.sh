@@ -138,6 +138,24 @@ replace_in("deploy/cloudflare-worker/public/app.js", [
 replace_in("deploy/cloudflare-worker/src/index.js", [
     (r'OpenUU-Coord-Worker/[0-9]+\.[0-9]+\.[0-9]+', f'OpenUU-Coord-Worker/{ver}'),
 ])
+
+# 7. Browser Web Client version badge, Service Worker cache & module query strings
+for web_rel in [
+    "deploy/cloudflare-worker/public/web/index.html",
+    "deploy/cloudflare-worker/public/web/popup.html",
+    "deploy/cloudflare-worker/public/web/app.js",
+    "deploy/cloudflare-worker/public/web/transport.js",
+]:
+    replace_in(web_rel, [
+        (r'(<span class="ver-num">)v[0-9]+\.[0-9]+\.[0-9]+(</span>)', rf'\g<1>v{ver}\2'),
+        (r'(\?v=)[0-9]+\.[0-9]+\.[0-9]+', rf'\g<1>{ver}'),
+    ])
+replace_in("deploy/cloudflare-worker/public/web/i18n.js", [
+    (r'(expBadge:\s*")v[0-9]+\.[0-9]+\.[0-9]+(")', rf'\g<1>v{ver}\2'),
+])
+replace_in("deploy/cloudflare-worker/public/web/sw.js", [
+    (r'(CACHE_NAME\s*=\s*"openuu-web-)v[0-9]+\.[0-9]+\.[0-9]+(")', rf'\g<1>v{ver}\2'),
+])
 PY
 
 if [ -f "$ROOT_DIR/apps/ios/generate_xcodeproj.py" ]; then

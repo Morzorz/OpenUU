@@ -98,7 +98,7 @@ Prebuilt packages are on [**GitHub Releases**](https://github.com/onekb/OpenUU/r
 | Platform | Role | Package / Link | Requirements |
 | :--- | :--- | :--- | :--- |
 | **macOS (Apple Silicon)** | Client & Host | `OpenUU-*-macOS-arm64.dmg` | macOS 14.0+; Single-App Window and Full Desktop |
-| **Windows (x64)** | Client & Host | `OpenUU-*-Windows-x64-Setup.exe` (installer)<br />`OpenUU-*-Windows-x64.zip` (portable) | Windows 10 / 11 64-bit; the installer runs elevated so the host can control admin windows |
+| **Windows (x64)** | Client & Host | `OpenUU-*-Windows-x64-Setup.exe` (installer)<br />`OpenUU-*-Windows-x64.zip` (portable) | Windows 10 / 11 64-bit; optional `SYSTEM` background service for boot auto-start, lock-screen unlock & UAC |
 | **Android** | Client & Host | `OpenUU-*-Android-arm64.apk` | Android 8.0+ (`arm64-v8a`); host offers Basic (full screen) and Multi-Window (per-app) modes |
 | **iOS / iPadOS** | Client | `OpenUU-*-iOS-unsigned.ipa` | iOS 17.0+; unsigned IPA for sideloading |
 | **Web Browser** | Client | [openuu.1kb.ren/web](https://openuu.1kb.ren/web/)<br />`OpenUU-*-Web-Client.zip` (self-host) | Chrome / Edge / Safari 26+ / Firefox; Chrome / Edge 116+ for PiP and PWA. The host must run OpenUU. |
@@ -110,7 +110,7 @@ Prebuilt packages are on [**GitHub Releases**](https://github.com/onekb/OpenUU/r
 
 <br />
 
-Run `OpenUU-*-Windows-x64-Setup.exe`, or extract the `.zip` and launch `OpenUU.exe`. If SmartScreen appears, click **More info** → **Run anyway**. No extra runtime is needed. Host Mode asks for administrator rights so it can capture and control elevated apps and frameless Electron windows.
+Run `OpenUU-*-Windows-x64-Setup.exe`, or extract the `.zip` and launch `OpenUU.exe`. If SmartScreen appears, click **More info** → **Run anyway**. No extra runtime is needed. Host Mode runs elevated to capture and control admin apps, and can install an optional **Windows Background Service (`SYSTEM`)** (during Setup or in **Settings**) for unattended boot auto-start, `Win+L` lock-screen password entry, and UAC secure desktop prompts.
 
 </details>
 
