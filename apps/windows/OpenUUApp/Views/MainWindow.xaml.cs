@@ -318,22 +318,75 @@ public partial class MainWindow : Window
             HoverCursorCheck.IsChecked = _state.HoverCursorSync;
             PreventSleepCheck.IsChecked = _state.PreventDisplaySleep;
 
+            if (_state.IsServiceModeActive)
+            {
+                HomeServiceBadge.Visibility = Visibility.Visible;
+                HomeAdminBadge.Visibility = Visibility.Collapsed;
+                HomeElevateBtn.Visibility = Visibility.Collapsed;
+            }
+            else if (_state.IsRunningAsAdministrator)
+            {
+                HomeServiceBadge.Visibility = Visibility.Collapsed;
+                HomeAdminBadge.Visibility = Visibility.Visible;
+                HomeElevateBtn.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                HomeServiceBadge.Visibility = Visibility.Collapsed;
+                HomeAdminBadge.Visibility = Visibility.Collapsed;
+                HomeElevateBtn.Visibility = Visibility.Visible;
+            }
+
             if (_state.IsRunningAsAdministrator)
             {
                 AdminStatusText.Text = L10n.T("sec.env_uipi_admin");
                 AdminStatusText.Foreground = (SolidColorBrush)FindResource("OnlineGreen");
                 RelaunchAdminBtn.Visibility = Visibility.Collapsed;
-                HomeAdminBadge.Visibility = Visibility.Visible;
-                HomeElevateBtn.Visibility = Visibility.Collapsed;
             }
             else
             {
                 AdminStatusText.Text = L10n.T("sec.env_uipi_std");
                 AdminStatusText.Foreground = (SolidColorBrush)FindResource("TextSecondary");
                 RelaunchAdminBtn.Visibility = Visibility.Visible;
-                HomeAdminBadge.Visibility = Visibility.Collapsed;
-                HomeElevateBtn.Visibility = Visibility.Visible;
             }
+
+            // Windows Background Service (SYSTEM / Lock Screen / UAC / Auto-Start)
+            bool svcBusy = _state.IsServiceBusy;
+            if (_state.IsServiceModeActive)
+            {
+                ServiceStatusText.Text = L10n.T("sec.env_svc_running");
+                ServiceStatusText.Foreground = (SolidColorBrush)FindResource("OnlineGreen");
+                InstallServiceBtn.Visibility = Visibility.Collapsed;
+                StartServiceBtn.Visibility = Visibility.Collapsed;
+                RestartServiceBtn.Visibility = Visibility.Visible;
+                UninstallServiceBtn.Visibility = Visibility.Visible;
+            }
+            else if (_state.IsServiceInstalled)
+            {
+                ServiceStatusText.Text = _state.IsServiceRunning
+                    ? L10n.T("sec.env_svc_connecting")
+                    : L10n.T("sec.env_svc_stopped");
+                ServiceStatusText.Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(217, 119, 6));
+                InstallServiceBtn.Visibility = Visibility.Collapsed;
+                StartServiceBtn.Visibility = _state.IsServiceRunning ? Visibility.Collapsed : Visibility.Visible;
+                RestartServiceBtn.Visibility = _state.IsServiceRunning ? Visibility.Visible : Visibility.Collapsed;
+                UninstallServiceBtn.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                ServiceStatusText.Text = L10n.T("sec.env_svc_not_installed");
+                ServiceStatusText.Foreground = (SolidColorBrush)FindResource("TextSecondary");
+                InstallServiceBtn.Visibility = Visibility.Visible;
+                StartServiceBtn.Visibility = Visibility.Collapsed;
+                RestartServiceBtn.Visibility = Visibility.Collapsed;
+                UninstallServiceBtn.Visibility = Visibility.Collapsed;
+            }
+            InstallServiceBtn.IsEnabled = !svcBusy;
+            StartServiceBtn.IsEnabled = !svcBusy;
+            RestartServiceBtn.IsEnabled = !svcBusy;
+            UninstallServiceBtn.IsEnabled = !svcBusy;
+            AutoStartHostCheck.IsChecked = _state.AutoStartHostOnBoot;
+            AutoStartHostCheck.IsEnabled = _state.IsServiceModeActive && !svcBusy;
 
             RebuildTrustedPeersCard();
 
@@ -1706,6 +1759,24 @@ public partial class MainWindow : Window
     }
 
     private void RelaunchAdminBtn_Click(object sender, RoutedEventArgs e) => _state.RelaunchAsAdministrator();
+
+    private async void InstallServiceBtn_Click(object sender, RoutedEventArgs e)
+        => await _state.InstallAndEnableWindowsServiceAsync();
+
+    private async void StartServiceBtn_Click(object sender, RoutedEventArgs e)
+        => await _state.StartWindowsServiceAsync();
+
+    private async void RestartServiceBtn_Click(object sender, RoutedEventArgs e)
+        => await _state.RestartWindowsServiceAsync();
+
+    private async void UninstallServiceBtn_Click(object sender, RoutedEventArgs e)
+        => await _state.UninstallWindowsServiceAsync();
+
+    private void AutoStartHostCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_syncingUi || !IsInitialized) return;
+        _state.AutoStartHostOnBoot = AutoStartHostCheck.IsChecked == true;
+    }
 
     private void ResetPublicWanBtn_Click(object sender, RoutedEventArgs e)
     {

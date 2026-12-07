@@ -737,7 +737,18 @@ public sealed class AppUpdater : ObservableBase
             script.AppendLine("  timeout /t 1 /nobreak >nul");
             script.AppendLine(")");
             script.AppendLine(":do_copy");
+            script.AppendLine("set \"OPENUU_SVC_WAS_RUNNING=0\"");
+            script.AppendLine("sc query OpenUUService 2>nul | find /I \"RUNNING\" >nul && set \"OPENUU_SVC_WAS_RUNNING=1\"");
+            script.AppendLine("if \"%OPENUU_SVC_WAS_RUNNING%\"==\"1\" (");
+            script.AppendLine("  sc stop OpenUUService >nul 2>&1");
+            script.AppendLine("  for /L %%s in (1,1,20) do (");
+            script.AppendLine("    sc query OpenUUService 2>nul | find /I \"STOPPED\" >nul && goto svc_stopped");
+            script.AppendLine("    timeout /t 1 /nobreak >nul");
+            script.AppendLine("  )");
+            script.AppendLine(")");
+            script.AppendLine(":svc_stopped");
             script.AppendLine($"xcopy /E /Y /I /Q \"{payloadDir}\\*\" \"{targetDir}\\\" >nul");
+            script.AppendLine("if \"%OPENUU_SVC_WAS_RUNNING%\"==\"1\" sc start OpenUUService >nul 2>&1");
             script.AppendLine($"if exist \"{targetExe}\" start \"\" \"{targetExe}\"");
             script.AppendLine($"rmdir /S /Q \"{workDir}\" 2>nul");
             script.AppendLine("del \"%~f0\" 2>nul");

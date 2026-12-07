@@ -1,0 +1,647 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading;
+using Microsoft.Win32;
+
+namespace OpenUU.Service;
+
+public sealed record WindowsServiceStatusInfo(
+    bool IsInstalled,
+    bool IsRunning,
+    uint CurrentState,
+    string? BinaryPath
+);
+
+/// <summary>
+/// Pure Win32 Service Control Manager (SCM) lifecycle manager for <c>OpenUUService</c>,
+/// avoiding extra NuGet packages and supporting install, upgrade, start, stop, restart, uninstall,
+/// crash recovery actions, and Software SAS (Ctrl+Alt+Del) policy registration.
+/// </summary>
+public static class WindowsServiceManager
+{
+    private const uint SC_MANAGER_CONNECT = 0x0001;
+    private const uint SC_MANAGER_ALL_ACCESS = 0xF003F;
+
+    private const uint SERVICE_QUERY_CONFIG = 0x0001;
+    private const uint SERVICE_QUERY_STATUS = 0x0004;
+    private const uint SERVICE_START = 0x0010;
+    private const uint SERVICE_STOP = 0x0020;
+    private const uint SERVICE_ALL_ACCESS = 0xF01FF;
+
+    private const uint SERVICE_WIN32_OWN_PROCESS = 0x00000010;
+    private const uint SERVICE_AUTO_START = 0x00000002;
+    private const uint SERVICE_ERROR_NORMAL = 0x00000001;
+    private const uint SERVICE_NO_CHANGE = 0xFFFFFFFF;
+
+    private const uint SERVICE_CONTROL_STOP = 0x00000001;
+
+    internal const uint SERVICE_STOPPED = 0x00000001;
+    internal const uint SERVICE_START_PENDING = 0x00000002;
+    internal const uint SERVICE_STOP_PENDING = 0x00000003;
+    internal const uint SERVICE_RUNNING = 0x00000004;
+
+    private const uint SERVICE_CONFIG_DESCRIPTION = 1;
+    private const uint SERVICE_CONFIG_FAILURE_ACTIONS = 2;
+    private const int SC_ACTION_RESTART = 1;
+
+    private const int ERROR_SERVICE_ALREADY_RUNNING = 1056;
+    private const int ERROR_SERVICE_DOES_NOT_EXIST = 1060;
+    private const int ERROR_SERVICE_NOT_ACTIVE = 1062;
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct SERVICE_STATUS
+    {
+        public uint dwServiceType;
+        public uint dwCurrentState;
+        public uint dwControlsAccepted;
+        public uint dwWin32ExitCode;
+        public uint dwServiceSpecificExitCode;
+        public uint dwCheckPoint;
+        public uint dwWaitHint;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SERVICE_DESCRIPTIONW
+    {
+        public IntPtr lpDescription;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SC_ACTION
+    {
+        public int Type;
+        public uint Delay;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SERVICE_FAILURE_ACTIONSW
+    {
+        public uint dwResetPeriod;
+        public IntPtr lpRebootMsg;
+        public IntPtr lpCommand;
+        public uint cActions;
+        public IntPtr lpsaActions;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct QUERY_SERVICE_CONFIGW
+    {
+        public uint dwServiceType;
+        public uint dwStartType;
+        public uint dwErrorControl;
+        public IntPtr lpBinaryPathName;
+        public IntPtr lpLoadOrderGroup;
+        public uint dwTagId;
+        public IntPtr lpDependencies;
+        public IntPtr lpServiceStartName;
+        public IntPtr lpDisplayName;
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr OpenSCManagerW(string? lpMachineName, string? lpDatabaseName, uint dwDesiredAccess);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr OpenServiceW(IntPtr hSCManager, string lpServiceName, uint dwDesiredAccess);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateServiceW(
+        IntPtr hSCManager,
+        string lpServiceName,
+        string lpDisplayName,
+        uint dwDesiredAccess,
+        uint dwServiceType,
+        uint dwStartType,
+        uint dwErrorControl,
+        string lpBinaryPathName,
+        string? lpLoadOrderGroup,
+        IntPtr lpdwTagId,
+        string? lpDependencies,
+        string? lpServiceStartName,
+        string? lpPassword
+    );
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool ChangeServiceConfigW(
+        IntPtr hService,
+        uint dwServiceType,
+        uint dwStartType,
+        uint dwErrorControl,
+        string? lpBinaryPathName,
+        string? lpLoadOrderGroup,
+        IntPtr lpdwTagId,
+        string? lpDependencies,
+        string? lpServiceStartName,
+        string? lpPassword,
+        string? lpDisplayName
+    );
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool ChangeServiceConfig2W(IntPtr hService, uint dwInfoLevel, IntPtr lpInfo);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool QueryServiceStatus(IntPtr hService, out SERVICE_STATUS lpServiceStatus);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool QueryServiceConfigW(
+        IntPtr hService,
+        IntPtr lpServiceConfig,
+        uint cbBufSize,
+        out uint pcbBytesNeeded
+    );
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool StartServiceW(IntPtr hService, uint dwNumServiceArgs, IntPtr lpServiceArgVectors);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool ControlService(IntPtr hService, uint dwControl, out SERVICE_STATUS lpServiceStatus);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool DeleteService(IntPtr hService);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool CloseServiceHandle(IntPtr hSCObject);
+
+    public static WindowsServiceStatusInfo QueryStatus()
+    {
+        IntPtr scm = OpenSCManagerW(null, null, SC_MANAGER_CONNECT);
+        if (scm == IntPtr.Zero)
+            return new WindowsServiceStatusInfo(false, false, 0, null);
+
+        try
+        {
+            IntPtr svc = OpenServiceW(scm, OpenUUServiceConstants.ServiceName, SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG);
+            if (svc == IntPtr.Zero)
+                return new WindowsServiceStatusInfo(false, false, 0, null);
+
+            try
+            {
+                uint state = 0;
+                if (QueryServiceStatus(svc, out var st))
+                    state = st.dwCurrentState;
+                string? binPath = ReadServiceBinaryPath(svc);
+                return new WindowsServiceStatusInfo(
+                    IsInstalled: true,
+                    IsRunning: state == SERVICE_RUNNING,
+                    CurrentState: state,
+                    BinaryPath: binPath
+                );
+            }
+            finally
+            {
+                CloseServiceHandle(svc);
+            }
+        }
+        finally
+        {
+            CloseServiceHandle(scm);
+        }
+    }
+
+    public static bool InstallOrUpdateAndStart(
+        string? exePath,
+        string? migrateFromUserDir,
+        out string? errorMessage
+    )
+    {
+        errorMessage = null;
+        string resolvedExe = !string.IsNullOrWhiteSpace(exePath)
+            ? exePath.Trim()
+            : (Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "OpenUU.exe"));
+        if (!File.Exists(resolvedExe))
+        {
+            errorMessage = $"Executable not found: {resolvedExe}";
+            return false;
+        }
+
+        OpenUUServiceConstants.MigrateUserConfigToProgramDataIfNeeded(migrateFromUserDir);
+        EnsureSoftwareSasPolicyEnabled();
+
+        string binaryCmd = $"\"{resolvedExe}\" --service";
+        IntPtr scm = OpenSCManagerW(null, null, SC_MANAGER_ALL_ACCESS);
+        if (scm == IntPtr.Zero)
+        {
+            errorMessage = FormatWin32Error("OpenSCManager", Marshal.GetLastWin32Error());
+            return false;
+        }
+
+        try
+        {
+            IntPtr svc = OpenServiceW(scm, OpenUUServiceConstants.ServiceName, SERVICE_ALL_ACCESS);
+            bool existed = svc != IntPtr.Zero;
+
+            if (!existed)
+            {
+                svc = CreateServiceW(
+                    scm,
+                    OpenUUServiceConstants.ServiceName,
+                    OpenUUServiceConstants.ServiceDisplayName,
+                    SERVICE_ALL_ACCESS,
+                    SERVICE_WIN32_OWN_PROCESS,
+                    SERVICE_AUTO_START,
+                    SERVICE_ERROR_NORMAL,
+                    binaryCmd,
+                    null,
+                    IntPtr.Zero,
+                    null,
+                    null, // LocalSystem (NT AUTHORITY\SYSTEM)
+                    null
+                );
+                if (svc == IntPtr.Zero)
+                {
+                    errorMessage = FormatWin32Error("CreateService", Marshal.GetLastWin32Error());
+                    return false;
+                }
+            }
+
+            try
+            {
+                if (existed)
+                {
+                    string? curBin = ReadServiceBinaryPath(svc);
+                    bool pathChanged = !string.Equals(curBin?.Trim(), binaryCmd, StringComparison.OrdinalIgnoreCase);
+
+                    if (!ChangeServiceConfigW(
+                            svc,
+                            SERVICE_WIN32_OWN_PROCESS,
+                            SERVICE_AUTO_START,
+                            SERVICE_ERROR_NORMAL,
+                            binaryCmd,
+                            null,
+                            IntPtr.Zero,
+                            null,
+                            "LocalSystem",
+                            null,
+                            OpenUUServiceConstants.ServiceDisplayName))
+                    {
+                        errorMessage = FormatWin32Error("ChangeServiceConfig", Marshal.GetLastWin32Error());
+                        return false;
+                    }
+
+                    // If binary location changed while already running, restart cleanly onto the new path.
+                    if (pathChanged && QueryServiceStatus(svc, out var curSt) && curSt.dwCurrentState != SERVICE_STOPPED)
+                    {
+                        ControlService(svc, SERVICE_CONTROL_STOP, out _);
+                        WaitForState(svc, SERVICE_STOPPED, 6000);
+                    }
+                }
+
+                ConfigureServiceMetadata(svc);
+
+                if (!StartServiceW(svc, 0, IntPtr.Zero))
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    if (err != ERROR_SERVICE_ALREADY_RUNNING)
+                    {
+                        errorMessage = FormatWin32Error("StartService", err);
+                        return false;
+                    }
+                }
+
+                if (!WaitForState(svc, SERVICE_RUNNING, 9000))
+                {
+                    errorMessage = "Timed out waiting for OpenUUService to enter RUNNING state.";
+                    return false;
+                }
+                return true;
+            }
+            finally
+            {
+                CloseServiceHandle(svc);
+            }
+        }
+        finally
+        {
+            CloseServiceHandle(scm);
+        }
+    }
+
+    public static bool StartExistingService(out string? errorMessage)
+    {
+        errorMessage = null;
+        EnsureSoftwareSasPolicyEnabled();
+
+        IntPtr scm = OpenSCManagerW(null, null, SC_MANAGER_CONNECT);
+        if (scm == IntPtr.Zero)
+        {
+            errorMessage = FormatWin32Error("OpenSCManager", Marshal.GetLastWin32Error());
+            return false;
+        }
+
+        try
+        {
+            IntPtr svc = OpenServiceW(scm, OpenUUServiceConstants.ServiceName, SERVICE_START | SERVICE_QUERY_STATUS);
+            if (svc == IntPtr.Zero)
+            {
+                errorMessage = FormatWin32Error("OpenService", Marshal.GetLastWin32Error());
+                return false;
+            }
+            try
+            {
+                if (!StartServiceW(svc, 0, IntPtr.Zero))
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    if (err != ERROR_SERVICE_ALREADY_RUNNING)
+                    {
+                        errorMessage = FormatWin32Error("StartService", err);
+                        return false;
+                    }
+                }
+                if (!WaitForState(svc, SERVICE_RUNNING, 9000))
+                {
+                    errorMessage = "Timed out waiting for OpenUUService to start.";
+                    return false;
+                }
+                return true;
+            }
+            finally
+            {
+                CloseServiceHandle(svc);
+            }
+        }
+        finally
+        {
+            CloseServiceHandle(scm);
+        }
+    }
+
+    public static bool StopService(int timeoutMs, out string? errorMessage)
+    {
+        errorMessage = null;
+        IntPtr scm = OpenSCManagerW(null, null, SC_MANAGER_CONNECT);
+        if (scm == IntPtr.Zero)
+        {
+            errorMessage = FormatWin32Error("OpenSCManager", Marshal.GetLastWin32Error());
+            return false;
+        }
+
+        try
+        {
+            IntPtr svc = OpenServiceW(scm, OpenUUServiceConstants.ServiceName, SERVICE_STOP | SERVICE_QUERY_STATUS);
+            if (svc == IntPtr.Zero)
+            {
+                int err = Marshal.GetLastWin32Error();
+                if (err == ERROR_SERVICE_DOES_NOT_EXIST)
+                    return true;
+                errorMessage = FormatWin32Error("OpenService", err);
+                return false;
+            }
+            try
+            {
+                if (QueryServiceStatus(svc, out var st) && st.dwCurrentState == SERVICE_STOPPED)
+                    return true;
+
+                if (!ControlService(svc, SERVICE_CONTROL_STOP, out _))
+                {
+                    int err = Marshal.GetLastWin32Error();
+                    if (err != ERROR_SERVICE_NOT_ACTIVE)
+                    {
+                        errorMessage = FormatWin32Error("ControlService(STOP)", err);
+                        return false;
+                    }
+                }
+
+                if (!WaitForState(svc, SERVICE_STOPPED, timeoutMs))
+                {
+                    errorMessage = "Timed out waiting for OpenUUService to stop.";
+                    return false;
+                }
+                return true;
+            }
+            finally
+            {
+                CloseServiceHandle(svc);
+            }
+        }
+        finally
+        {
+            CloseServiceHandle(scm);
+        }
+    }
+
+    public static bool RestartService(out string? errorMessage)
+    {
+        if (!StopService(7000, out errorMessage))
+            return false;
+        Thread.Sleep(250);
+        return StartExistingService(out errorMessage);
+    }
+
+    public static bool UninstallService(out string? errorMessage)
+    {
+        errorMessage = null;
+        IntPtr scm = OpenSCManagerW(null, null, SC_MANAGER_ALL_ACCESS);
+        if (scm == IntPtr.Zero)
+        {
+            errorMessage = FormatWin32Error("OpenSCManager", Marshal.GetLastWin32Error());
+            return false;
+        }
+
+        try
+        {
+            IntPtr svc = OpenServiceW(scm, OpenUUServiceConstants.ServiceName, SERVICE_ALL_ACCESS);
+            if (svc == IntPtr.Zero)
+            {
+                int err = Marshal.GetLastWin32Error();
+                if (err == ERROR_SERVICE_DOES_NOT_EXIST)
+                    return true;
+                errorMessage = FormatWin32Error("OpenService", err);
+                return false;
+            }
+
+            try
+            {
+                if (QueryServiceStatus(svc, out var st) && st.dwCurrentState != SERVICE_STOPPED)
+                {
+                    ControlService(svc, SERVICE_CONTROL_STOP, out _);
+                    WaitForState(svc, SERVICE_STOPPED, 7000);
+                }
+
+                if (!DeleteService(svc))
+                {
+                    errorMessage = FormatWin32Error("DeleteService", Marshal.GetLastWin32Error());
+                    return false;
+                }
+                return true;
+            }
+            finally
+            {
+                CloseServiceHandle(svc);
+            }
+        }
+        finally
+        {
+            CloseServiceHandle(scm);
+        }
+    }
+
+    /// <summary>
+    /// Ensures <c>HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\SoftwareSASGeneration</c>
+    /// includes bit 0 (<c>1</c> = Services), allowing <c>SendSAS(FALSE)</c> from <c>OpenUUService</c>.
+    /// </summary>
+    public static void EnsureSoftwareSasPolicyEnabled()
+    {
+        try
+        {
+            const string keyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
+            using var key = Registry.LocalMachine.CreateSubKey(keyPath, writable: true);
+            if (key == null) return;
+            int current = 0;
+            if (key.GetValue("SoftwareSASGeneration") is int existing)
+                current = existing;
+            int desired = current | 1;
+            if (desired != current || key.GetValue("SoftwareSASGeneration") == null)
+                key.SetValue("SoftwareSASGeneration", desired, RegistryValueKind.DWord);
+        }
+        catch
+        {
+        }
+    }
+
+    public static int RunCliInstall(string[] args)
+    {
+        string? migrateFrom = null;
+        for (int i = 0; i + 1 < args.Length; i++)
+        {
+            if (string.Equals(args[i], "--migrate-from", StringComparison.OrdinalIgnoreCase))
+                migrateFrom = args[i + 1];
+        }
+        bool ok = InstallOrUpdateAndStart(Environment.ProcessPath, migrateFrom, out string? err);
+        OpenUUServiceConstants.AppendSupervisorLog(ok
+            ? "CLI --install-service succeeded."
+            : $"CLI --install-service failed: {err}");
+        return ok ? 0 : 1;
+    }
+
+    public static int RunCliUninstall()
+    {
+        bool ok = UninstallService(out string? err);
+        OpenUUServiceConstants.AppendSupervisorLog(ok
+            ? "CLI --uninstall-service succeeded."
+            : $"CLI --uninstall-service failed: {err}");
+        return ok ? 0 : 1;
+    }
+
+    public static int RunCliStop()
+    {
+        bool ok = StopService(8000, out string? err);
+        OpenUUServiceConstants.AppendSupervisorLog(ok
+            ? "CLI --stop-service succeeded."
+            : $"CLI --stop-service failed: {err}");
+        return ok ? 0 : 1;
+    }
+
+    public static int RunCliStart()
+    {
+        bool ok = StartExistingService(out string? err);
+        OpenUUServiceConstants.AppendSupervisorLog(ok
+            ? "CLI --start-service succeeded."
+            : $"CLI --start-service failed: {err}");
+        return ok ? 0 : 1;
+    }
+
+    private static void ConfigureServiceMetadata(IntPtr svc)
+    {
+        IntPtr descPtr = IntPtr.Zero;
+        IntPtr descStructPtr = IntPtr.Zero;
+        try
+        {
+            descPtr = Marshal.StringToHGlobalUni(OpenUUServiceConstants.ServiceDescription);
+            var desc = new SERVICE_DESCRIPTIONW { lpDescription = descPtr };
+            descStructPtr = Marshal.AllocHGlobal(Marshal.SizeOf<SERVICE_DESCRIPTIONW>());
+            Marshal.StructureToPtr(desc, descStructPtr, false);
+            ChangeServiceConfig2W(svc, SERVICE_CONFIG_DESCRIPTION, descStructPtr);
+        }
+        catch
+        {
+        }
+        finally
+        {
+            if (descStructPtr != IntPtr.Zero) Marshal.FreeHGlobal(descStructPtr);
+            if (descPtr != IntPtr.Zero) Marshal.FreeHGlobal(descPtr);
+        }
+
+        IntPtr actionsPtr = IntPtr.Zero;
+        IntPtr failStructPtr = IntPtr.Zero;
+        try
+        {
+            var actions = new[]
+            {
+                new SC_ACTION { Type = SC_ACTION_RESTART, Delay = 3000 },
+                new SC_ACTION { Type = SC_ACTION_RESTART, Delay = 5000 },
+                new SC_ACTION { Type = SC_ACTION_RESTART, Delay = 10000 }
+            };
+            int actSize = Marshal.SizeOf<SC_ACTION>();
+            actionsPtr = Marshal.AllocHGlobal(actSize * actions.Length);
+            for (int i = 0; i < actions.Length; i++)
+                Marshal.StructureToPtr(actions[i], IntPtr.Add(actionsPtr, i * actSize), false);
+
+            var fa = new SERVICE_FAILURE_ACTIONSW
+            {
+                dwResetPeriod = 86400,
+                lpRebootMsg = IntPtr.Zero,
+                lpCommand = IntPtr.Zero,
+                cActions = (uint)actions.Length,
+                lpsaActions = actionsPtr
+            };
+            failStructPtr = Marshal.AllocHGlobal(Marshal.SizeOf<SERVICE_FAILURE_ACTIONSW>());
+            Marshal.StructureToPtr(fa, failStructPtr, false);
+            ChangeServiceConfig2W(svc, SERVICE_CONFIG_FAILURE_ACTIONS, failStructPtr);
+        }
+        catch
+        {
+        }
+        finally
+        {
+            if (failStructPtr != IntPtr.Zero) Marshal.FreeHGlobal(failStructPtr);
+            if (actionsPtr != IntPtr.Zero) Marshal.FreeHGlobal(actionsPtr);
+        }
+    }
+
+    private static string? ReadServiceBinaryPath(IntPtr svc)
+    {
+        QueryServiceConfigW(svc, IntPtr.Zero, 0, out uint needed);
+        if (needed == 0 || needed > 65536) return null;
+        IntPtr buf = Marshal.AllocHGlobal((int)needed);
+        try
+        {
+            if (!QueryServiceConfigW(svc, buf, needed, out _))
+                return null;
+            var cfg = Marshal.PtrToStructure<QUERY_SERVICE_CONFIGW>(buf);
+            return cfg.lpBinaryPathName != IntPtr.Zero ? Marshal.PtrToStringUni(cfg.lpBinaryPathName) : null;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buf);
+        }
+    }
+
+    private static bool WaitForState(IntPtr svc, uint targetState, int timeoutMs)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < timeoutMs)
+        {
+            if (QueryServiceStatus(svc, out var st) && st.dwCurrentState == targetState)
+                return true;
+            Thread.Sleep(150);
+        }
+        return QueryServiceStatus(svc, out var finalSt) && finalSt.dwCurrentState == targetState;
+    }
+
+    private static string FormatWin32Error(string op, int err)
+    {
+        try
+        {
+            return $"{op} failed (Win32={err}: {new Win32Exception(err).Message})";
+        }
+        catch
+        {
+            return $"{op} failed (Win32={err})";
+        }
+    }
+}

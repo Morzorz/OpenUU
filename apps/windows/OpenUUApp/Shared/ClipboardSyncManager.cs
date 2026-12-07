@@ -19,6 +19,7 @@ namespace OpenUU.Shared;
 public sealed class ClipboardSyncManager
 {
     public bool IsEnabled { get; set; } = true;
+    public Dispatcher? UiDispatcher { get; set; }
     public Action<string, string>? OnSendText { get; set; }
     public Action<string, string, byte[]>? OnSendImage { get; set; }
     public Action<IReadOnlyList<string>>? OnSendFiles { get; set; }
@@ -49,11 +50,13 @@ public sealed class ClipboardSyncManager
         _isRunning = true;
         _lastSequenceNumber = Win32Interop.GetClipboardSequenceNumber();
         _pollTimer?.Stop();
-        _pollTimer = new DispatcherTimer(DispatcherPriority.Background)
-        {
-            Interval = TimeSpan.FromMilliseconds(300)
-        };
-        _pollTimer.Tick += (_, _) => CheckLocalClipboardIfChanged();
+        var disp = UiDispatcher ?? System.Windows.Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
+        _pollTimer = new DispatcherTimer(
+            TimeSpan.FromMilliseconds(300),
+            DispatcherPriority.Background,
+            (_, _) => CheckLocalClipboardIfChanged(),
+            disp
+        );
         _pollTimer.Start();
     }
 
@@ -488,12 +491,12 @@ public sealed class ClipboardSyncManager
         return pngBytes.Length <= MaxImageBytes ? ("image/png", pngBytes) : null;
     }
 
-    private static void RunOnStaClipboard(Action action)
+    private void RunOnStaClipboard(Action action)
     {
-        var app = System.Windows.Application.Current;
-        if (app?.Dispatcher != null && !app.Dispatcher.CheckAccess())
+        var disp = UiDispatcher ?? System.Windows.Application.Current?.Dispatcher;
+        if (disp != null && !disp.CheckAccess())
         {
-            app.Dispatcher.Invoke(action);
+            disp.Invoke(action);
             return;
         }
         try

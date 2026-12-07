@@ -824,4 +824,107 @@ public static class Win32Interop
         }
         return result;
     }
+
+    // ========================================================================
+    // Secure Desktop (Winlogon / UAC) & Process Identity Helpers
+    // ========================================================================
+
+    internal static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new(-4);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+    [DllImport("sas.dll", SetLastError = true)]
+    private static extern void SendSAS([MarshalAs(UnmanagedType.Bool)] bool asUser);
+
+    internal static bool TrySendSoftwareSas()
+    {
+        try
+        {
+            SendSAS(false);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Attaches the calling worker thread (which must own no windows or hooks) to the currently active
+    /// Windows input desktop (<c>Default</c> or <c>Winlogon</c>).
+    /// Returns: 2 = switched desktop, 1 = already synced, -5 = access denied (Winlogon without SYSTEM), &lt;0 = error.
+    /// </summary>
+    internal static unsafe int SyncCurrentThreadToInputDesktop(out string desktopName)
+    {
+        byte* nameBuf = stackalloc byte[128];
+        nameBuf[0] = 0;
+        int rc = OpenUUNativeMethods.openuu_sync_thread_to_input_desktop(nameBuf, 128);
+        desktopName = ReadNullTerminatedUtf8(nameBuf, 128);
+        return rc;
+    }
+
+    /// <summary>
+    /// Non-mutating check of the active input desktop (safe from any thread including WPF UI threads).
+    /// Returns: 0 = Default desktop, 1 = Secure/non-default desktop (accessible), 2 = Secure desktop (access denied), -1 = error.
+    /// </summary>
+    internal static unsafe int GetInputDesktopState(out string desktopName)
+    {
+        byte* nameBuf = stackalloc byte[128];
+        nameBuf[0] = 0;
+        int rc = OpenUUNativeMethods.openuu_get_input_desktop_state(nameBuf, 128);
+        desktopName = ReadNullTerminatedUtf8(nameBuf, 128);
+        return rc;
+    }
+
+    internal static bool IsCurrentProcessSystem()
+    {
+        try
+        {
+            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+            return identity.IsSystem;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal static bool IsProcessOwnedBySystem(uint pid)
+    {
+        if (pid == 0) return false;
+        IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (hProc == IntPtr.Zero) return false;
+        try
+        {
+            if (!OpenProcessToken(hProc, TOKEN_QUERY, out IntPtr hTok))
+                return false;
+            try
+            {
+                using var id = new System.Security.Principal.WindowsIdentity(hTok);
+                return id.IsSystem;
+            }
+            finally
+            {
+                CloseHandle(hTok);
+            }
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            CloseHandle(hProc);
+        }
+    }
+
+    private static unsafe string ReadNullTerminatedUtf8(byte* buf, int maxLen)
+    {
+        if (buf == null || maxLen <= 0) return "";
+        int len = 0;
+        while (len < maxLen && buf[len] != 0) len++;
+        if (len == 0) return "";
+        return Encoding.UTF8.GetString(buf, len);
+    }
 }

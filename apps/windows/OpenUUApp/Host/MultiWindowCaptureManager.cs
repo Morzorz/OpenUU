@@ -48,6 +48,7 @@ public sealed class MultiWindowCaptureManager : IDisposable
     private ClientStreamQualityConfig _clientQuality = new();
 
     public HostAudioStreamer AudioStreamer { get; } = new();
+    public Dispatcher? UiDispatcher { get; set; }
     public ScreenCaptureEngine.EncodedFrameHandler? OnEncodedFrame { get; set; }
     public HostAudioStreamer.EncodedAudioHandler? OnEncodedAudio
     {
@@ -56,6 +57,7 @@ public sealed class MultiWindowCaptureManager : IDisposable
     }
     public Action<IReadOnlyList<WindowTopologyItem>>? OnTopologyChanged { get; set; }
     public Action<string>? OnStatus { get; set; }
+    public Action? OnSecureDesktopBlocked { get; set; }
 
     public int ActiveStreamCount => _engines.Count;
 
@@ -178,7 +180,12 @@ public sealed class MultiWindowCaptureManager : IDisposable
             LinkRttMs = _linkRttMs,
             ClientQuality = _clientQuality,
             OnEncodedFrame = (codec, flags, wid, pts, rw, rh, data) =>
-                OnEncodedFrame?.Invoke(codec, flags, wid, pts, rw, rh, data)
+                OnEncodedFrame?.Invoke(codec, flags, wid, pts, rw, rh, data),
+            OnSecureDesktopBlocked = () =>
+            {
+                OnSecureDesktopBlocked?.Invoke();
+                OnStatus?.Invoke(L10n.T("host.secure_desktop_blocked"));
+            }
         };
         _fullDesktopLogicalSize = eng.StartDesktopCapture(FullDesktopWindowId, _targetFps);
         _isSharingFullDesktop = true;
@@ -292,7 +299,8 @@ public sealed class MultiWindowCaptureManager : IDisposable
             try
             {
                 await Task.Delay(110, ct);
-                System.Windows.Application.Current?.Dispatcher.Invoke(() => SyncAppWindows(forcePublish: false));
+                var disp = UiDispatcher ?? System.Windows.Application.Current?.Dispatcher;
+                disp?.Invoke(() => SyncAppWindows(forcePublish: false));
             }
             catch
             {
@@ -326,11 +334,13 @@ public sealed class MultiWindowCaptureManager : IDisposable
     private void EnsurePolling()
     {
         if (_pollTimer != null) return;
-        _pollTimer = new DispatcherTimer(DispatcherPriority.Background)
-        {
-            Interval = TimeSpan.FromMilliseconds(650)
-        };
-        _pollTimer.Tick += (_, _) => SyncAppWindows(forcePublish: false);
+        var disp = UiDispatcher ?? System.Windows.Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
+        _pollTimer = new DispatcherTimer(
+            TimeSpan.FromMilliseconds(650),
+            DispatcherPriority.Background,
+            (_, _) => SyncAppWindows(forcePublish: false),
+            disp
+        );
         _pollTimer.Start();
     }
 

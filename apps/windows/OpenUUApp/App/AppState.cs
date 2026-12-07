@@ -9,6 +9,7 @@ namespace OpenUU.App;
 
 using OpenUU.Client;
 using OpenUU.Host;
+using OpenUU.Service;
 using OpenUU.Shared;
 
 public sealed class UserPrefsModel
@@ -148,6 +149,11 @@ public sealed class AppState : ObservableBase, IDisposable
             {
                 _prefs.HostPin = value;
                 SavePrefs();
+                if (!_suppressServicePush)
+                {
+                    _lastLocalPinEditTickMs = Environment.TickCount64;
+                    SchedulePinPushToService(value);
+                }
             }
         }
     }
@@ -184,6 +190,7 @@ public sealed class AppState : ObservableBase, IDisposable
                 CaptureManager.TargetFps = value;
                 _prefs.TargetFps = value;
                 SavePrefs();
+                PushServicePatchIfActive(new ServiceHostConfigPatch { TargetFps = value });
             }
         }
     }
@@ -213,6 +220,7 @@ public sealed class AppState : ObservableBase, IDisposable
                 CaptureManager.DynamicResolutionEnabled = value;
                 _prefs.DynamicRes = value;
                 SavePrefs();
+                PushServicePatchIfActive(new ServiceHostConfigPatch { DynamicResolutionBoost = value });
             }
         }
     }
@@ -244,6 +252,7 @@ public sealed class AppState : ObservableBase, IDisposable
                 ClipboardSync.IsEnabled = value;
                 _prefs.ClipboardSync = value;
                 SavePrefs();
+                PushServicePatchIfActive(new ServiceHostConfigPatch { ClipboardSyncEnabled = value });
             }
         }
     }
@@ -260,6 +269,7 @@ public sealed class AppState : ObservableBase, IDisposable
                 ClientNotificationManager.IsEnabled = value;
                 _prefs.NotificationSync = value;
                 SavePrefs();
+                PushServicePatchIfActive(new ServiceHostConfigPatch { NotificationSyncEnabled = value });
             }
         }
     }
@@ -275,6 +285,7 @@ public sealed class AppState : ObservableBase, IDisposable
                 _prefs.RemoteAudioSync = value;
                 SavePrefs();
                 SyncHostAudioPreferences();
+                PushServicePatchIfActive(new ServiceHostConfigPatch { RemoteAudioEnabled = value });
             }
         }
     }
@@ -291,6 +302,7 @@ public sealed class AppState : ObservableBase, IDisposable
                 SavePrefs();
                 _clientRequestedMuteHost = null;
                 SyncHostAudioPreferences();
+                PushServicePatchIfActive(new ServiceHostConfigPatch { MuteHostAudioDuringRemote = value });
             }
         }
     }
@@ -309,6 +321,7 @@ public sealed class AppState : ObservableBase, IDisposable
                 InputInjector.SilentMode = value;
                 _prefs.SilentClick = value;
                 SavePrefs();
+                PushServicePatchIfActive(new ServiceHostConfigPatch { SilentClickMode = value });
             }
         }
     }
@@ -324,6 +337,7 @@ public sealed class AppState : ObservableBase, IDisposable
                 InputInjector.HoverCursorSync = value;
                 _prefs.HoverCursor = value;
                 SavePrefs();
+                PushServicePatchIfActive(new ServiceHostConfigPatch { HoverCursorSync = value });
             }
         }
     }
@@ -336,10 +350,11 @@ public sealed class AppState : ObservableBase, IDisposable
         {
             if (SetField(ref _preventDisplaySleep, value))
             {
-                if (IsHostRunning)
+                if (IsHostRunning && !IsServiceModeActive)
                     SleepPreventer.SetEnabled(value);
                 _prefs.PreventSleep = value;
                 SavePrefs();
+                PushServicePatchIfActive(new ServiceHostConfigPatch { PreventDisplaySleep = value });
             }
         }
     }
@@ -385,6 +400,55 @@ public sealed class AppState : ObservableBase, IDisposable
     }
 
     public bool IsRunningAsAdministrator { get; } = CheckIsAdmin();
+
+    // Windows Background Service Mode (NT AUTHORITY\SYSTEM for Lock Screen / UAC / Auto-Start)
+    private bool _isServiceInstalled;
+    public bool IsServiceInstalled
+    {
+        get => _isServiceInstalled;
+        private set => SetField(ref _isServiceInstalled, value);
+    }
+
+    private bool _isServiceRunning;
+    public bool IsServiceRunning
+    {
+        get => _isServiceRunning;
+        private set => SetField(ref _isServiceRunning, value);
+    }
+
+    private bool _isServiceModeActive;
+    public bool IsServiceModeActive
+    {
+        get => _isServiceModeActive;
+        private set => SetField(ref _isServiceModeActive, value);
+    }
+
+    private bool _isServiceBusy;
+    public bool IsServiceBusy
+    {
+        get => _isServiceBusy;
+        private set => SetField(ref _isServiceBusy, value);
+    }
+
+    private bool _autoStartHostOnBoot = true;
+    public bool AutoStartHostOnBoot
+    {
+        get => _autoStartHostOnBoot;
+        set
+        {
+            if (SetField(ref _autoStartHostOnBoot, value))
+            {
+                PushServicePatchIfActive(new ServiceHostConfigPatch { AutoStartHost = value });
+            }
+        }
+    }
+
+    private bool _suppressServicePush;
+    private bool _servicePollInFlight;
+    private bool _serviceInitialSyncDone;
+    private ulong _lastServiceLogId;
+    private long _lastLocalPinEditTickMs;
+    private CancellationTokenSource? _pinSyncDebounceCts;
 
     // Quick Connect Fields
     private string _quickConnectTarget = "";
@@ -532,6 +596,7 @@ public sealed class AppState : ObservableBase, IDisposable
             L10n.SetSelection(value);
             _prefs.AppLanguage = value.ToCode();
             SavePrefs();
+            PushServicePatchIfActive(new ServiceHostConfigPatch { AppLanguage = value.ToCode() });
         }
     }
 
@@ -897,13 +962,13 @@ public sealed class AppState : ObservableBase, IDisposable
         ClipboardSync.IsEnabled = _clipboardSyncEnabled;
         ClipboardSync.OnSendText = (hash, text) =>
         {
-            if (IsHostRunning) HostBridge.SendClipboardText(hash, text);
+            if (IsHostRunning && !IsServiceModeActive) HostBridge.SendClipboardText(hash, text);
             foreach (var s in _sessions.Values.Where(s => s.IsConnected))
                 s.Bridge.SendClipboardText(hash, text);
         };
         ClipboardSync.OnSendImage = (hash, mime, data) =>
         {
-            if (IsHostRunning) HostBridge.SendClipboardImage(hash, mime, data);
+            if (IsHostRunning && !IsServiceModeActive) HostBridge.SendClipboardImage(hash, mime, data);
             foreach (var s in _sessions.Values.Where(s => s.IsConnected))
                 s.Bridge.SendClipboardImage(hash, mime, data);
         };
@@ -911,7 +976,7 @@ public sealed class AppState : ObservableBase, IDisposable
         {
             foreach (var p in paths)
             {
-                if (IsHostRunning) HostBridge.SendFileBlob(0, 0, 0, p);
+                if (IsHostRunning && !IsServiceModeActive) HostBridge.SendFileBlob(0, 0, 0, p);
                 foreach (var s in _sessions.Values.Where(s => s.IsConnected))
                     s.Bridge.SendFileBlob(0, 0, 0, p);
             }
@@ -1210,6 +1275,12 @@ public sealed class AppState : ObservableBase, IDisposable
 
     public void RefreshIdentitySnapshot(bool syncWanFields = false)
     {
+        if (IsServiceModeActive)
+        {
+            _ = RefreshServiceStateAsync(initialSync: syncWanFields);
+            return;
+        }
+
         var snap = HostBridge.GetIdentitySnapshot();
         if (snap == null) return;
 
@@ -1279,7 +1350,11 @@ public sealed class AppState : ObservableBase, IDisposable
         ProbeBridge.SetWanConfig(cfg);
         foreach (var s in _sessions.Values)
             s.Bridge.SetWanConfig(cfg);
-        RefreshIdentitySnapshot(syncWanFields: true);
+        if (IsServiceModeActive)
+        {
+            PushServicePatchIfActive(new ServiceHostConfigPatch { WanConfig = cfg });
+        }
+        RefreshIdentitySnapshot(syncWanFields: !IsServiceModeActive);
         ProbeAllSavedDevicesNow();
         StatusLog = IsHostRunning
             ? L10n.T("state.wan_saved_restart")
@@ -1288,6 +1363,20 @@ public sealed class AppState : ObservableBase, IDisposable
 
     public void RegenerateHostPin(bool strong = false)
     {
+        if (IsServiceModeActive)
+        {
+            var resp = ServiceIpcClient.SendSync(new ServiceIpcRequest
+            {
+                Cmd = "regenerate_pin",
+                Strong = strong,
+                SinceLogId = _lastServiceLogId
+            }, 2500);
+            if (resp is { Ok: true, Status: { } st })
+            {
+                ApplyServiceStatus(st, syncWanFields: false);
+                return;
+            }
+        }
         HostPin = HostBridge.GenerateAccessCode(strong);
         OnPropertyChanged(nameof(MaskedHostPin));
     }
@@ -1302,6 +1391,25 @@ public sealed class AppState : ObservableBase, IDisposable
 
     public bool StartHost()
     {
+        if (IsServiceModeActive)
+        {
+            var resp = ServiceIpcClient.SendSync(new ServiceIpcRequest
+            {
+                Cmd = "start_host",
+                Port = HostPort,
+                Pin = HostPin.Trim(),
+                SinceLogId = _lastServiceLogId,
+                Config = BuildCurrentServiceConfigPatch()
+            }, 3000);
+            if (resp is { Ok: true, Status: { } st })
+            {
+                ApplyServiceStatus(st, syncWanFields: false);
+                return true;
+            }
+            StatusLog = resp?.Error ?? L10n.T("state.host_start_fail");
+            return false;
+        }
+
         string preferred = HostPin.Trim();
         HostBridge.SetWanConfig(CurrentWanConfigModel());
         var res = HostBridge.StartHost(HostPort, string.IsNullOrEmpty(preferred) ? null : preferred);
@@ -1323,6 +1431,30 @@ public sealed class AppState : ObservableBase, IDisposable
 
     public void StopHostService()
     {
+        if (IsServiceModeActive)
+        {
+            var resp = ServiceIpcClient.SendSync(new ServiceIpcRequest
+            {
+                Cmd = "stop_host",
+                SinceLogId = _lastServiceLogId
+            }, 2500);
+            if (resp is { Status: { } st })
+            {
+                ApplyServiceStatus(st, syncWanFields: false);
+            }
+            else
+            {
+                IsHostRunning = false;
+                ActiveStreamCount = 0;
+                HostLinkBadge = "";
+                _rawCoordStatus = "";
+                CoordStatusText = L10n.T("host.coord_off");
+                StatusLog = L10n.T("state.host_stopped");
+                StateMutated?.Invoke();
+            }
+            return;
+        }
+
         CaptureManager.StopAll();
         ActiveStreamCount = 0;
         HostLinkBadge = "";
@@ -1347,6 +1479,7 @@ public sealed class AppState : ObservableBase, IDisposable
     public void StartDiscovery()
     {
         RefreshIdentitySnapshot(syncWanFields: true);
+        _ = RefreshServiceStateAsync(initialSync: true);
         ProbeBridge.StartDiscovery();
         ProbeAllSavedDevicesNow();
 
@@ -1362,7 +1495,12 @@ public sealed class AppState : ObservableBase, IDisposable
             foreach (var p in peers)
                 DiscoveredPeers.Add(p);
 
-            if (IsHostRunning)
+            if (string.IsNullOrWhiteSpace(_customConfigDir))
+            {
+                _ = RefreshServiceStateAsync(initialSync: !_serviceInitialSyncDone);
+            }
+
+            if (IsHostRunning && !IsServiceModeActive)
                 RefreshIdentitySnapshot(syncWanFields: false);
 
             _presenceTickCounter++;
@@ -1381,9 +1519,422 @@ public sealed class AppState : ObservableBase, IDisposable
         ProbeBridge.RemoveTrustedPeer(peer.DeviceId);
         foreach (var s in _sessions.Values)
             s.Bridge.RemoveTrustedPeer(peer.DeviceId);
+        if (IsServiceModeActive)
+        {
+            _ = ServiceIpcClient.SendAsync(new ServiceIpcRequest
+            {
+                Cmd = "revoke_trusted_peer",
+                DeviceId = peer.DeviceId
+            });
+        }
         RefreshIdentitySnapshot();
         StatusLog = L10n.F("state.trust_revoked", peer.DeviceName);
         StateMutated?.Invoke();
+    }
+
+    // ========================================================================
+    // Windows Background Service Mode (OpenUUService + Session-1 SYSTEM Host)
+    // ========================================================================
+
+    private ServiceHostConfigPatch BuildCurrentServiceConfigPatch() => new()
+    {
+        AutoStartHost = _autoStartHostOnBoot,
+        HostPort = _hostPort,
+        HostPin = _hostPin.Trim(),
+        TargetFps = _targetFps,
+        DynamicResolutionBoost = _dynamicResolutionBoost,
+        RemoteAudioEnabled = _remoteAudioEnabled,
+        MuteHostAudioDuringRemote = _muteHostAudioDuringRemote,
+        ClipboardSyncEnabled = _clipboardSyncEnabled,
+        NotificationSyncEnabled = _notificationSyncEnabled,
+        SilentClickMode = _silentClickMode,
+        HoverCursorSync = _hoverCursorSync,
+        PreventDisplaySleep = _preventDisplaySleep,
+        AppLanguage = L10n.Selection.ToCode(),
+        WanConfig = CurrentWanConfigModel()
+    };
+
+    private void PushServicePatchIfActive(ServiceHostConfigPatch patch)
+    {
+        if (!IsServiceModeActive || _suppressServicePush)
+            return;
+        _ = Task.Run(async () =>
+        {
+            var resp = await ServiceIpcClient.SendAsync(new ServiceIpcRequest
+            {
+                Cmd = "update_config",
+                Config = patch,
+                SinceLogId = _lastServiceLogId
+            }, 2000).ConfigureAwait(false);
+            if (resp is { Ok: true, Status: { } st })
+            {
+                System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+                    ApplyServiceStatus(st, syncWanFields: false));
+            }
+        });
+    }
+
+    private void SchedulePinPushToService(string pin)
+    {
+        if (!IsServiceModeActive || _suppressServicePush)
+            return;
+        string trimmed = pin.Trim();
+        if (trimmed.Length < 4)
+            return;
+
+        _pinSyncDebounceCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _pinSyncDebounceCts = cts;
+        var ct = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(550, ct).ConfigureAwait(false);
+                if (!ct.IsCancellationRequested && IsServiceModeActive)
+                {
+                    await ServiceIpcClient.SendAsync(new ServiceIpcRequest
+                    {
+                        Cmd = "update_config",
+                        Config = new ServiceHostConfigPatch { HostPin = trimmed }
+                    }, 2000, ct).ConfigureAwait(false);
+                }
+            }
+            catch
+            {
+            }
+        }, ct);
+    }
+
+    public async Task RefreshServiceStateAsync(bool initialSync = false)
+    {
+        if (!string.IsNullOrWhiteSpace(_customConfigDir) || _servicePollInFlight)
+            return;
+        _servicePollInFlight = true;
+        try
+        {
+            var svcInfo = await Task.Run(WindowsServiceManager.QueryStatus).ConfigureAwait(false);
+            ServiceIpcResponse? ipcResp = null;
+            if (svcInfo.IsRunning)
+            {
+                ipcResp = await ServiceIpcClient.GetStatusAsync(_lastServiceLogId, 1000).ConfigureAwait(false);
+            }
+
+            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+            {
+                IsServiceInstalled = svcInfo.IsInstalled;
+                IsServiceRunning = svcInfo.IsRunning;
+
+                if (svcInfo.IsRunning && ipcResp is { Ok: true, Status: { } st })
+                {
+                    bool enteredServiceMode = !IsServiceModeActive;
+                    if (enteredServiceMode && IsHostRunning)
+                    {
+                        // Stop any redundant in-process Host so the SYSTEM service exclusively owns Host networking.
+                        CaptureManager.StopAll();
+                        HostBridge.StopHost();
+                        SleepPreventer.SetEnabled(false);
+                    }
+                    IsServiceModeActive = true;
+                    bool shouldSyncWan = initialSync || !_serviceInitialSyncDone || enteredServiceMode;
+                    _serviceInitialSyncDone = true;
+                    ApplyServiceStatus(st, syncWanFields: shouldSyncWan);
+                }
+                else
+                {
+                    bool leftServiceMode = IsServiceModeActive;
+                    IsServiceModeActive = false;
+                    if (leftServiceMode)
+                    {
+                        IsHostRunning = false;
+                        ActiveStreamCount = 0;
+                        HostLinkBadge = "";
+                        _rawCoordStatus = "";
+                        CoordStatusText = L10n.T("host.coord_off");
+                        RefreshIdentitySnapshot(syncWanFields: false);
+                    }
+                    StateMutated?.Invoke();
+                }
+            });
+        }
+        catch
+        {
+        }
+        finally
+        {
+            _servicePollInFlight = false;
+        }
+    }
+
+    private void ApplyServiceStatus(ServiceHostStatusDto st, bool syncWanFields)
+    {
+        _suppressServicePush = true;
+        try
+        {
+            IsHostRunning = st.IsHostRunning;
+            ActiveStreamCount = st.ActiveStreamCount;
+            HostPort = st.HostPort > 0 ? st.HostPort : (ushort)39481;
+            AutoStartHostOnBoot = st.AutoStartHost;
+
+            bool recentLocalPinEdit = Environment.TickCount64 - _lastLocalPinEditTickMs < 1500;
+            if (!recentLocalPinEdit && !string.IsNullOrEmpty(st.HostPin) && st.HostPin != _hostPin)
+            {
+                HostPin = st.HostPin;
+                OnPropertyChanged(nameof(MaskedHostPin));
+            }
+
+            if (!string.IsNullOrEmpty(st.FormattedCode))
+                MyFormattedDeviceCode = st.FormattedCode;
+            if (!string.IsNullOrEmpty(st.DeviceCode))
+                MyRawDeviceCode = st.DeviceCode;
+            MyHostTicket = st.HostTicket ?? "";
+
+            if (st.IsHostRunning && !string.IsNullOrEmpty(st.RawCoordStatus))
+            {
+                _rawCoordStatus = st.RawCoordStatus;
+                CoordStatusText = L10n.TranslateCoreMessage(st.RawCoordStatus);
+            }
+            else if (!st.IsHostRunning)
+            {
+                _rawCoordStatus = "";
+                CoordStatusText = L10n.T("host.coord_off");
+            }
+
+            HostLinkBadge = st.HostLinkBadge ?? "";
+
+            var merged = new Dictionary<string, TrustedPeerModel>();
+            foreach (var p in st.TrustedPeers)
+                merged[p.DeviceId] = p;
+            foreach (var s in _sessions.Values)
+            {
+                var sSnap = s.Bridge.GetIdentitySnapshot();
+                if (sSnap == null) continue;
+                foreach (var p in sSnap.TrustedPeers)
+                {
+                    if (!merged.TryGetValue(p.DeviceId, out var ex) || p.LastConnectedMs >= ex.LastConnectedMs)
+                        merged[p.DeviceId] = p;
+                }
+            }
+
+            var sortedTrusted = merged.Values.OrderByDescending(p => p.LastConnectedMs).ToList();
+            TrustedPeers.Clear();
+            foreach (var tp in sortedTrusted)
+                TrustedPeers.Add(tp);
+            DeviceBook.SyncFromTrustedPeers(sortedTrusted);
+
+            if (syncWanFields && st.WanConfig != null)
+            {
+                WanCoordUrl = st.WanConfig.CoordUrl;
+                WanRelayUrl = st.WanConfig.RelayUrl;
+                WanRelayAuthToken = st.WanConfig.RelayAuthToken ?? "";
+                WanEnablePublicFallback = st.WanConfig.EnablePublicFallback;
+                WanAllowInsecureTls = st.WanConfig.AllowInsecureTls;
+            }
+
+            if (st.RecentLogs is { Count: > 0 })
+            {
+                foreach (var log in st.RecentLogs)
+                {
+                    if (log.Id <= _lastServiceLogId) continue;
+                    _lastServiceLogId = log.Id;
+                    var level = Enum.IsDefined(typeof(OpenUULogLevel), log.Level)
+                        ? (OpenUULogLevel)log.Level
+                        : OpenUULogLevel.Info;
+                    LogEntries.Add(new OpenUULogEntry(log.Id + 1_000_000_000UL, level, $"SVC/{log.Category}", log.Formatted));
+                    while (LogEntries.Count > 400)
+                        LogEntries.RemoveAt(0);
+                }
+            }
+
+            StateMutated?.Invoke();
+        }
+        finally
+        {
+            _suppressServicePush = false;
+        }
+    }
+
+    public async Task InstallAndEnableWindowsServiceAsync()
+    {
+        if (IsServiceBusy) return;
+        if (!IsRunningAsAdministrator)
+        {
+            RelaunchAsAdministrator();
+            return;
+        }
+
+        IsServiceBusy = true;
+        StatusLog = L10n.T("svc.log_installing");
+        StateMutated?.Invoke();
+        try
+        {
+            // Free UDP port 39481 before starting OpenUUService so the SYSTEM worker binds cleanly.
+            if (!IsServiceModeActive && IsHostRunning)
+                StopHostService();
+
+            string userDir = !string.IsNullOrWhiteSpace(_customConfigDir)
+                ? _customConfigDir.Trim()
+                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "OpenUU");
+
+            // Pre-seed ProgramData with the user's current identity & Host settings before starting SCM service.
+            OpenUUServiceConstants.MigrateUserConfigToProgramDataIfNeeded(userDir);
+            var seededCfg = ServiceHostConfigStore.Load(OpenUUServiceConstants.ServiceHostConfigPath);
+            seededCfg.AutoStartHost = _autoStartHostOnBoot;
+            seededCfg.HostPort = _hostPort;
+            if (!string.IsNullOrWhiteSpace(_hostPin)) seededCfg.HostPin = _hostPin.Trim();
+            seededCfg.TargetFps = _targetFps;
+            seededCfg.DynamicResolutionBoost = _dynamicResolutionBoost;
+            seededCfg.RemoteAudioEnabled = _remoteAudioEnabled;
+            seededCfg.MuteHostAudioDuringRemote = _muteHostAudioDuringRemote;
+            seededCfg.ClipboardSyncEnabled = _clipboardSyncEnabled;
+            seededCfg.NotificationSyncEnabled = _notificationSyncEnabled;
+            seededCfg.SilentClickMode = _silentClickMode;
+            seededCfg.HoverCursorSync = _hoverCursorSync;
+            seededCfg.PreventDisplaySleep = _preventDisplaySleep;
+            seededCfg.AppLanguage = L10n.Selection.ToCode();
+            seededCfg.WanConfig = CurrentWanConfigModel();
+            ServiceHostConfigStore.Save(OpenUUServiceConstants.ServiceHostConfigPath, seededCfg);
+
+            string? err = null;
+            bool ok = await Task.Run(() =>
+                WindowsServiceManager.InstallOrUpdateAndStart(Environment.ProcessPath, userDir, out err)
+            ).ConfigureAwait(true);
+
+            if (!ok)
+            {
+                StatusLog = L10n.F("svc.log_install_fail", err ?? "Unknown");
+                OpenUULogger.Shared.Error("SERVICE", $"InstallAndEnableWindowsService failed: {err}");
+                return;
+            }
+
+            await WaitForServicePipeReadyAsync(5500).ConfigureAwait(true);
+            StatusLog = L10n.T("svc.log_installed");
+            OpenUULogger.Shared.Info("SERVICE", "OpenUUService installed and running.");
+        }
+        finally
+        {
+            IsServiceBusy = false;
+            StateMutated?.Invoke();
+        }
+    }
+
+    public async Task StartWindowsServiceAsync()
+    {
+        if (IsServiceBusy) return;
+        if (!IsRunningAsAdministrator)
+        {
+            RelaunchAsAdministrator();
+            return;
+        }
+
+        IsServiceBusy = true;
+        StatusLog = L10n.T("svc.log_starting");
+        StateMutated?.Invoke();
+        try
+        {
+            if (!IsServiceModeActive && IsHostRunning)
+                StopHostService();
+
+            string? err = null;
+            bool ok = await Task.Run(() => WindowsServiceManager.StartExistingService(out err)).ConfigureAwait(true);
+            if (!ok)
+            {
+                StatusLog = L10n.F("svc.log_start_fail", err ?? "Unknown");
+                return;
+            }
+            await WaitForServicePipeReadyAsync(5500).ConfigureAwait(true);
+            StatusLog = L10n.T("svc.log_started");
+        }
+        finally
+        {
+            IsServiceBusy = false;
+            StateMutated?.Invoke();
+        }
+    }
+
+    public async Task RestartWindowsServiceAsync()
+    {
+        if (IsServiceBusy) return;
+        if (!IsRunningAsAdministrator)
+        {
+            RelaunchAsAdministrator();
+            return;
+        }
+
+        IsServiceBusy = true;
+        StatusLog = L10n.T("svc.log_restarting");
+        StateMutated?.Invoke();
+        try
+        {
+            string? err = null;
+            bool ok = await Task.Run(() => WindowsServiceManager.RestartService(out err)).ConfigureAwait(true);
+            if (!ok)
+            {
+                StatusLog = L10n.F("svc.log_start_fail", err ?? "Unknown");
+                return;
+            }
+            _lastServiceLogId = 0;
+            await WaitForServicePipeReadyAsync(5500).ConfigureAwait(true);
+            StatusLog = L10n.T("svc.log_restarted");
+        }
+        finally
+        {
+            IsServiceBusy = false;
+            StateMutated?.Invoke();
+        }
+    }
+
+    public async Task UninstallWindowsServiceAsync()
+    {
+        if (IsServiceBusy) return;
+        if (!IsRunningAsAdministrator)
+        {
+            RelaunchAsAdministrator();
+            return;
+        }
+
+        IsServiceBusy = true;
+        StatusLog = L10n.T("svc.log_uninstalling");
+        StateMutated?.Invoke();
+        try
+        {
+            string? err = null;
+            bool ok = await Task.Run(() => WindowsServiceManager.UninstallService(out err)).ConfigureAwait(true);
+            if (!ok)
+            {
+                StatusLog = L10n.F("svc.log_uninstall_fail", err ?? "Unknown");
+                return;
+            }
+            IsServiceInstalled = false;
+            IsServiceRunning = false;
+            IsServiceModeActive = false;
+            IsHostRunning = false;
+            ActiveStreamCount = 0;
+            HostLinkBadge = "";
+            _rawCoordStatus = "";
+            CoordStatusText = L10n.T("host.coord_off");
+            _serviceInitialSyncDone = false;
+            RefreshIdentitySnapshot(syncWanFields: false);
+            StatusLog = L10n.T("svc.log_uninstalled");
+        }
+        finally
+        {
+            IsServiceBusy = false;
+            StateMutated?.Invoke();
+        }
+    }
+
+    private async Task WaitForServicePipeReadyAsync(int maxWaitMs)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < maxWaitMs)
+        {
+            await RefreshServiceStateAsync(initialSync: true).ConfigureAwait(true);
+            if (IsServiceModeActive)
+                return;
+            await Task.Delay(300).ConfigureAwait(true);
+        }
+        await RefreshServiceStateAsync(initialSync: true).ConfigureAwait(true);
     }
 
     private readonly SemaphoreSlim _appListPushGate = new(1, 1);
@@ -1538,7 +2089,7 @@ public sealed class AppState : ObservableBase, IDisposable
         if (IsHostRunning) roles.Add($"Host(port={HostPort}, streams={ActiveStreamCount})");
         if (!string.IsNullOrEmpty(connDesc)) roles.Add($"MultiClient[{connDesc}]");
         string role = roles.Count > 0 ? string.Join(" + ", roles) : "Idle";
-        string caps = $"Admin={IsRunningAsAdministrator}, Silent={SilentClickMode}, DynRes={DynamicResolutionBoost}";
+        string caps = $"Admin={IsRunningAsAdministrator}, ServiceInstalled={IsServiceInstalled}, ServiceActive={IsServiceModeActive}, Silent={SilentClickMode}, DynRes={DynamicResolutionBoost}";
         string snap = $"savedDevices={DeviceBook.Devices.Count} activeSessions={ConnectedHostCount} totalWindows={TotalOpenRemoteWindows}";
 
         string report = OpenUULogger.Shared.BuildDiagnosticReport(
@@ -1613,6 +2164,9 @@ public sealed class AppState : ObservableBase, IDisposable
     public void Dispose()
     {
         L10n.LanguageChanged -= OnLanguageChanged;
+        try { _pinSyncDebounceCts?.Cancel(); } catch { }
+        try { _pinSyncDebounceCts?.Dispose(); } catch { }
+        _pinSyncDebounceCts = null;
         _discoveryTimer?.Stop();
         ClipboardSync.Stop();
         NotificationMonitor.Dispose();

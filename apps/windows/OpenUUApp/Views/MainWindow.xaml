@@ -305,6 +305,16 @@
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,6,0">
                                             <TextBlock Text="{DynamicResource L_home_allow_host_title}" FontSize="14.5" FontWeight="SemiBold" Foreground="{StaticResource TextPrimary}" VerticalAlignment="Center" />
+                                            <Border x:Name="HomeServiceBadge"
+                                                    Margin="8,0,0,0"
+                                                    Padding="6,2"
+                                                    CornerRadius="6"
+                                                    Background="{StaticResource OnlineGreenSoft}"
+                                                    ToolTip="{DynamicResource L_home_service_badge_tip}"
+                                                    VerticalAlignment="Center"
+                                                    Visibility="Collapsed">
+                                                <TextBlock Text="{DynamicResource L_home_service_badge}" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource OnlineGreen}" />
+                                            </Border>
                                             <Border x:Name="HomeAdminBadge"
                                                     Margin="8,0,0,0"
                                                     Padding="6,2"
@@ -874,7 +884,7 @@
                                            Foreground="{StaticResource OnlineGreen}"
                                            Margin="0,0,0,8" />
 
-                                <Grid>
+                                <Grid Margin="0,0,0,12">
                                     <TextBlock x:Name="AdminStatusText"
                                                Text="{DynamicResource L_sec_env_uipi_std}"
                                                FontSize="12.5"
@@ -891,6 +901,56 @@
                                             Style="{StaticResource SecondaryButtonStyle}"
                                             Click="RelaunchAdminBtn_Click" />
                                 </Grid>
+
+                                <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,0,0,12" />
+
+                                <Grid Margin="0,0,0,10">
+                                    <TextBlock x:Name="ServiceStatusText"
+                                               Text="{DynamicResource L_sec_env_svc_not_installed}"
+                                               FontSize="12.5"
+                                               Foreground="{StaticResource TextSecondary}"
+                                               VerticalAlignment="Center"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,220,0" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <Button x:Name="InstallServiceBtn"
+                                                Content="{DynamicResource L_sec_svc_install_btn}"
+                                                Padding="12,5"
+                                                FontSize="11.5"
+                                                Style="{StaticResource PrimaryButtonStyle}"
+                                                Click="InstallServiceBtn_Click" />
+                                        <Button x:Name="StartServiceBtn"
+                                                Content="{DynamicResource L_sec_svc_start_btn}"
+                                                Visibility="Collapsed"
+                                                Margin="0,0,8,0"
+                                                Padding="12,5"
+                                                FontSize="11.5"
+                                                Style="{StaticResource PrimaryButtonStyle}"
+                                                Click="StartServiceBtn_Click" />
+                                        <Button x:Name="RestartServiceBtn"
+                                                Content="{DynamicResource L_sec_svc_restart_btn}"
+                                                Visibility="Collapsed"
+                                                Margin="0,0,8,0"
+                                                Padding="12,5"
+                                                FontSize="11.5"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                Click="RestartServiceBtn_Click" />
+                                        <Button x:Name="UninstallServiceBtn"
+                                                Content="{DynamicResource L_sec_svc_uninstall_btn}"
+                                                Visibility="Collapsed"
+                                                Padding="12,5"
+                                                FontSize="11.5"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                Click="UninstallServiceBtn_Click" />
+                                    </StackPanel>
+                                </Grid>
+
+                                <CheckBox x:Name="AutoStartHostCheck"
+                                          Style="{StaticResource ModernToggleSwitchStyle}"
+                                          Content="{DynamicResource L_sec_service_autostart}"
+                                          FontSize="12.5"
+                                          Checked="AutoStartHostCheck_Changed"
+                                          Unchecked="AutoStartHostCheck_Changed" />
                             </StackPanel>
                         </Border>
 

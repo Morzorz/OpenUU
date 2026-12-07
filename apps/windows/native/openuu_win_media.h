@@ -106,7 +106,7 @@ OPENUU_MEDIA_API OpenUUDxgiCapturer *openuu_dxgi_capturer_create(int32_t *out_sc
 OPENUU_MEDIA_API void openuu_dxgi_capturer_destroy(OpenUUDxgiCapturer *cap);
 
 /// Capture the desktop scaled into `dst_width x dst_height` top-down BGRA32.
-/// Returns 1 on frame captured, 0 on unchanged/timeout, <0 on error.
+/// Returns 1 on frame captured, 0 on unchanged/timeout, -10 on secure desktop access denied, <0 on error.
 OPENUU_MEDIA_API int32_t openuu_dxgi_capturer_grab_bgra(
     OpenUUDxgiCapturer *cap,
     int32_t dst_width,
@@ -114,6 +114,30 @@ OPENUU_MEDIA_API int32_t openuu_dxgi_capturer_grab_bgra(
     uint8_t *out_bgra,
     int32_t out_stride,
     uint64_t *out_frame_hash
+);
+
+/// Attach the calling thread (which must own no windows or hooks) to the currently active input desktop
+/// (e.g. `Default`, `Winlogon`, `Screen-saver`).
+/// Returns:
+///   2  = switched calling thread to a different input desktop
+///   1  = calling thread is already attached to the active input desktop
+///  -5  = ERROR_ACCESS_DENIED (secure desktop active, caller lacks NT AUTHORITY\SYSTEM privilege)
+///  -2  = SetThreadDesktop failed (e.g. ERROR_BUSY)
+///  -1  = OpenInputDesktop failed for another reason
+OPENUU_MEDIA_API int32_t openuu_sync_thread_to_input_desktop(
+    char *out_name_utf8,
+    int32_t name_cap
+);
+
+/// Non-mutating probe of the active input desktop (safe from any thread including UI threads).
+/// Returns:
+///   0  = normal `Default` desktop active
+///   1  = non-default/secure desktop active and accessible (e.g. `Winlogon` as SYSTEM)
+///   2  = secure desktop active and inaccessible (ERROR_ACCESS_DENIED)
+///  -1  = probe failed
+OPENUU_MEDIA_API int32_t openuu_get_input_desktop_state(
+    char *out_name_utf8,
+    int32_t name_cap
 );
 
 // ============================================================================

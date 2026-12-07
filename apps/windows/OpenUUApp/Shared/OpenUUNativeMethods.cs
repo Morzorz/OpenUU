@@ -374,6 +374,18 @@ internal static unsafe class OpenUUNativeMethods
     );
 
     [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int openuu_sync_thread_to_input_desktop(
+        byte* outNameUtf8,
+        int nameCap
+    );
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int openuu_get_input_desktop_state(
+        byte* outNameUtf8,
+        int nameCap
+    );
+
+    [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern IntPtr openuu_aac_encoder_create(int sampleRate, int channels, int bitrateBps);
 
     [DllImport(MediaDll, CallingConvention = CallingConvention.Cdecl)]

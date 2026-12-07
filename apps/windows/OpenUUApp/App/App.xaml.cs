@@ -91,6 +91,9 @@ public partial class OpenUUApplication : System.Windows.Application
         {
             Dispatcher.BeginInvoke(async () =>
             {
+                await _state.RefreshServiceStateAsync(initialSync: true);
+                if (_state.IsServiceModeActive && _state.IsHostRunning)
+                    return;
                 for (int attempt = 0; attempt < 6; attempt++)
                 {
                     if (_state.StartHost())
@@ -173,9 +176,28 @@ public partial class OpenUUApplication : System.Windows.Application
                         p.Dispose();
                         continue;
                     }
+
+                    // Never touch the background Windows Service supervisor (--service) or Session-1 SYSTEM Host (--service-host).
+                    if (Win32Interop.IsProcessOwnedBySystem((uint)p.Id))
+                    {
+                        p.Dispose();
+                        continue;
+                    }
+
+                    var cmdArgs = Win32Interop.TryGetProcessCommandLineArgs((uint)p.Id);
+                    if (cmdArgs.Any(a =>
+                            string.Equals(a, "--service", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(a, "--service-host", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        p.Dispose();
+                        continue;
+                    }
                 }
                 catch
                 {
+                    // If we cannot inspect a higher-privileged OpenUU process (e.g. SYSTEM service-host), skip it safely.
+                    p.Dispose();
+                    continue;
                 }
                 list.Add(p);
             }

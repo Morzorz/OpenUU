@@ -12,6 +12,7 @@ using OpenUU.Shared;
 /// </summary>
 public sealed partial class NotificationBadgeMonitor : IDisposable
 {
+    public Dispatcher? UiDispatcher { get; set; }
     public Action<string, string, string, string>? OnNotification { get; set; }
     public Action<string, string>? OnBadgeChanged { get; set; }
 
@@ -44,11 +45,13 @@ public sealed partial class NotificationBadgeMonitor : IDisposable
         _isRunning = true;
         _lastBadges.Clear();
         _timer?.Stop();
-        _timer = new DispatcherTimer(DispatcherPriority.Background)
-        {
-            Interval = TimeSpan.FromSeconds(2.0)
-        };
-        _timer.Tick += (_, _) => PollAppWindowBadges();
+        var disp = UiDispatcher ?? System.Windows.Application.Current?.Dispatcher ?? Dispatcher.CurrentDispatcher;
+        _timer = new DispatcherTimer(
+            TimeSpan.FromSeconds(2.0),
+            DispatcherPriority.Background,
+            (_, _) => PollAppWindowBadges(),
+            disp
+        );
         _timer.Start();
     }
 

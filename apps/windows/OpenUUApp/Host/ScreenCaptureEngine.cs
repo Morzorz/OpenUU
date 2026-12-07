@@ -31,6 +31,7 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
     );
 
     public EncodedFrameHandler? OnEncodedFrame { get; set; }
+    public Action? OnSecureDesktopBlocked { get; set; }
 
     private readonly object _sync = new();
     private CancellationTokenSource? _cts;
@@ -373,6 +374,8 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
         long sentFramesAfterStart = 0;
         var sw = Stopwatch.StartNew();
         long lastSentTickMs = 0;
+        long lastSecureDeskWarnMs = -60_000;
+        bool wasCaptureBlocked = false;
         bool needsIdleRefine = false;
 
         try
@@ -524,6 +527,33 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
                             out curHash
                         );
                     }
+                }
+
+                // Handle Secure Desktop (Winlogon / UAC) access denied cleanly when running without SYSTEM service:
+                // never encode/transmit an all-black frame, and immediately recover once unlocked.
+                if (capRc == -10)
+                {
+                    wasCaptureBlocked = true;
+                    if (frameStartMs - lastSecureDeskWarnMs >= 8000)
+                    {
+                        lastSecureDeskWarnMs = frameStartMs;
+                        OpenUULogger.Shared.Warn("CAPTURE", "Secure desktop (Winlogon/UAC) blocked desktop capture; install OpenUU Windows Service for lock-screen unlock support");
+                        OnSecureDesktopBlocked?.Invoke();
+                    }
+                    ct.WaitHandle.WaitOne(120);
+                    continue;
+                }
+                if (capRc < 0)
+                {
+                    wasCaptureBlocked = true;
+                    ct.WaitHandle.WaitOne(50);
+                    continue;
+                }
+                if (wasCaptureBlocked && capRc == 1)
+                {
+                    wasCaptureBlocked = false;
+                    wantForceIdr = true;
+                    lastHash = 0;
                 }
 
                 // Always emit an initial burst of 14 frames on stream start / keyframe request so any H.264/HEVC

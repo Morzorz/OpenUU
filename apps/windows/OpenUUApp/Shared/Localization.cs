@@ -949,6 +949,32 @@ public static class L10n
         ["host.cat_wechat"] = ("微信", "微信", "WeChat"),
         ["host.notif_unread"] = ("收到新消息（当前未读: {0}）", "收到新訊息（目前未讀: {0}）", "New message (unread: {0})"),
         ["client.notif_default"] = ("收到新消息", "收到新訊息", "New message"),
-        ["video.hevc_missing"] = ("系统缺少 HEVC 解码器扩展，建议在 Microsoft Store 安装 HEVC 视频扩展或使用 H.264 链路", "系統缺少 HEVC 解碼器擴充功能，建議從 Microsoft Store 安裝 HEVC 視訊延伸模組或改用 H.264", "HEVC Video Extensions missing; install from Microsoft Store or switch to H.264")
+        ["video.hevc_missing"] = ("系统缺少 HEVC 解码器扩展，建议在 Microsoft Store 安装 HEVC 视频扩展或使用 H.264 链路", "系統缺少 HEVC 解碼器擴充功能，建議從 Microsoft Store 安裝 HEVC 視訊延伸模組或改用 H.264", "HEVC Video Extensions missing; install from Microsoft Store or switch to H.264"),
+
+        // Windows Background Service Mode (SYSTEM / Lock Screen / UAC / Auto-Start)
+        ["home.service_badge"] = ("🛡 系统服务", "🛡 系統服務", "🛡 Service"),
+        ["home.service_badge_tip"] = ("OpenUU 正以后台系统服务 (SYSTEM) 运行：支持开机未登录直连、锁屏输入密码解锁与 UAC 安全桌面控制", "OpenUU 正以後台系統服務 (SYSTEM) 執行：支援開機未登入直連、鎖定畫面輸入密碼解鎖與 UAC 安全桌面控制", "OpenUU is running as a SYSTEM background service: supports unattended boot, lock-screen unlock, and UAC prompts."),
+        ["sec.env_svc_running"] = ("✅  后台系统服务 (SYSTEM)：已运行（支持开机自启、锁屏界面输入密码解锁与 UAC 弹窗操作）", "✅  後台系統服務 (SYSTEM)：執行中（支援開機自啟、鎖定畫面輸入密碼解鎖與 UAC 彈窗操作）", "✅  Background System Service (SYSTEM): Running (supports boot auto-start, lock-screen unlock & UAC)"),
+        ["sec.env_svc_connecting"] = ("⏳  后台系统服务 (SYSTEM)：正在连接会话被控进程，请稍候...", "⏳  後台系統服務 (SYSTEM)：正在連線工作階段被控處理程序，請稍候...", "⏳  Background System Service (SYSTEM): Connecting to session host worker..."),
+        ["sec.env_svc_stopped"] = ("⚠  后台系统服务 (SYSTEM)：已安装但未运行（启动后可支持锁屏输入密码解锁与开机自启）", "⚠  後台系統服務 (SYSTEM)：已安裝但未執行（啟動後可支援鎖定畫面解鎖與開機自啟）", "⚠  Background System Service (SYSTEM): Installed but stopped (start to enable lock-screen unlock & boot auto-start)"),
+        ["sec.env_svc_not_installed"] = ("ℹ  后台系统服务 (SYSTEM)：未安装（锁屏点击进入密码框及 UAC 安全桌面会被系统拦截；建议安装服务）", "ℹ  後台系統服務 (SYSTEM)：未安裝（鎖定畫面點擊進入密碼框及 UAC 安全桌面會被系統攔截；建議安裝服務）", "ℹ  Background System Service (SYSTEM): Not installed (lock-screen password UI & UAC are blocked by Windows; install recommended)"),
+        ["sec.svc_install_btn"] = ("安装系统服务", "安裝系統服務", "Install Service"),
+        ["sec.svc_start_btn"] = ("启动服务", "啟動服務", "Start Service"),
+        ["sec.svc_restart_btn"] = ("重启服务", "重啟服務", "Restart Service"),
+        ["sec.svc_uninstall_btn"] = ("卸载服务", "解除安裝服務", "Uninstall Service"),
+        ["sec.service_autostart"] = ("开机自动启动被控服务（重启后无需登录桌面即可远程连接与解锁）", "開機自動啟動被控服務（重啟後無需登入桌面即可遠端連線與解鎖）", "Auto-start Host at boot (connect & unlock remotely before Windows login)"),
+        ["host.secure_desktop_blocked"] = ("当前处于 Windows 锁屏/UAC 安全桌面，非系统服务模式无法访问；请在「安全与画质」安装后台系统服务", "目前處於 Windows 鎖定畫面/UAC 安全桌面，非系統服務模式無法存取；請在「安全與畫質」安裝後台系統服務", "Windows Secure Desktop (Lock Screen/UAC) blocked access; install OpenUU Background Service in Settings."),
+        ["host.input_locked_single_win"] = ("Windows 当前处于锁屏/安全桌面，后台单窗口无法点击，请先切到「整台电脑桌面」解锁", "Windows 目前處於鎖定畫面/安全桌面，後台單視窗無法點擊，請先切到「整台電腦桌面」解鎖", "Windows is locked on Secure Desktop; switch to Full Desktop to unlock before interacting with single windows."),
+        ["svc.log_installing"] = ("[服务] 正在迁移设备配置并安装 OpenUU 后台系统服务...", "[服務] 正在移轉裝置設定並安裝 OpenUU 後台系統服務...", "[Service] Migrating config and installing OpenUU Windows Service..."),
+        ["svc.log_installed"] = ("[服务] 已安装并启动后台系统服务（现已支持锁屏解锁、UAC 与开机自启）", "[服務] 已安裝並啟動後台系統服務（現已支援鎖定畫面解鎖、UAC 與開機自啟）", "[Service] OpenUU Windows Service installed and running (lock screen, UAC & boot auto-start enabled)"),
+        ["svc.log_install_fail"] = ("[服务] 安装系统服务失败: {0}", "[服務] 安裝系統服務失敗: {0}", "[Service] Failed to install service: {0}"),
+        ["svc.log_starting"] = ("[服务] 正在启动 OpenUU 后台系统服务...", "[服務] 正在啟動 OpenUU 後台系統服務...", "[Service] Starting OpenUU Windows Service..."),
+        ["svc.log_started"] = ("[服务] 后台系统服务已启动", "[服務] 後台系統服務已啟動", "[Service] OpenUU Windows Service started"),
+        ["svc.log_start_fail"] = ("[服务] 启动系统服务失败: {0}", "[服務] 啟動系統服務失敗: {0}", "[Service] Failed to start service: {0}"),
+        ["svc.log_restarting"] = ("[服务] 正在重启 OpenUU 后台系统服务...", "[服務] 正在重啟 OpenUU 後台系統服務...", "[Service] Restarting OpenUU Windows Service..."),
+        ["svc.log_restarted"] = ("[服务] 后台系统服务已重启", "[服務] 後台系統服務已重啟", "[Service] OpenUU Windows Service restarted"),
+        ["svc.log_uninstalling"] = ("[服务] 正在停止并卸载 OpenUU 后台系统服务...", "[服務] 正在停止並解除安裝 OpenUU 後台系統服務...", "[Service] Stopping and uninstalling OpenUU Windows Service..."),
+        ["svc.log_uninstalled"] = ("[服务] 已卸载后台系统服务（已切回普通模式）", "[服務] 已解除安裝後台系統服務（已切回一般模式）", "[Service] OpenUU Windows Service uninstalled (switched back to standalone mode)"),
+        ["svc.log_uninstall_fail"] = ("[服务] 卸载系统服务失败: {0}", "[服務] 解除安裝系統服務失敗: {0}", "[Service] Failed to uninstall service: {0}")
     };
 }

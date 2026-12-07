@@ -20,15 +20,19 @@ public sealed class InputInjector : IDisposable
     private bool _isRemoteButtonDown;
     private long _lastHoverTickMs;
     private long _lastUipiWarnTickMs;
+    private long _lastSecureDesktopWarnTickMs;
+    private long _lastDesktopSyncTickMs;
     private string _lastCursorKind = "";
 
     public bool IsCurrentProcessAdmin { get; set; }
+    public bool IsRunningAsSystem { get; set; }
     public bool SilentMode { get; set; } = true;
     public bool HoverCursorSync { get; set; } = true;
 
     public Action<string>? OnDebugLog { get; set; }
     public Action<string>? OnCursorKindChanged { get; set; }
     public Action<uint>? OnNormalWindowInteracted { get; set; }
+    public Action? OnRequestSas { get; set; }
 
     private static readonly Lazy<Dictionary<IntPtr, string>> SystemCursorHandles = new(BuildCursorMap);
 
@@ -98,6 +102,20 @@ public sealed class InputInjector : IDisposable
             return;
         }
 
+        // Single-window HWNDs live on WinSta0\Default. If Windows is currently on WinSta0\Winlogon
+        // (Lock Screen / LogonUI / UAC), never inject stray single-window clicks onto the secure desktop.
+        int deskState = Win32Interop.GetInputDesktopState(out string activeDeskName);
+        if (deskState == 1 || deskState == 2)
+        {
+            if ((msg.Type == "mouse" && msg.EventType == 1) || msg.Type is "key" or "text_commit" or "scroll")
+            {
+                WarnSecureDesktopSingleWindow(activeDeskName);
+            }
+            return;
+        }
+
+        EnsureInputThreadSyncedToDesktop(forceNow: msg.Type != "mouse" || (msg.EventType ?? 0) != 0);
+
         IntPtr hwnd = ResolveHwnd(winId);
         if (hwnd == IntPtr.Zero)
         {
@@ -107,7 +125,7 @@ public sealed class InputInjector : IDisposable
 
         bool isPopup = Win32Interop.IsFloatingMenuOrPopup(hwnd);
 
-        if (!IsCurrentProcessAdmin &&
+        if (!IsCurrentProcessAdmin && !IsRunningAsSystem &&
             ((msg.Type == "mouse" && msg.EventType == 1) || msg.Type is "key" or "text_commit" or "scroll"))
         {
             Win32Interop.GetWindowThreadProcessId(hwnd, out uint targetPid);
@@ -231,6 +249,15 @@ public sealed class InputInjector : IDisposable
 
     private void ProcessFullDesktopEvent(ControlEventMessage msg)
     {
+        bool isHighPriority = msg.Type != "mouse" || (msg.EventType ?? 0) != 0;
+        int syncRc = EnsureInputThreadSyncedToDesktop(forceNow: isHighPriority);
+        if (syncRc == -5)
+        {
+            if (isHighPriority)
+                WarnSecureDesktopInputBlocked();
+            return;
+        }
+
         double dpi = Win32Interop.GetDpiScale(IntPtr.Zero);
         if (dpi <= 0.1) dpi = 1.0;
 
@@ -254,7 +281,7 @@ public sealed class InputInjector : IDisposable
                     uint downFlag = button == 1
                         ? Win32Interop.MOUSEEVENTF_RIGHTDOWN
                         : (button == 2 ? Win32Interop.MOUSEEVENTF_MIDDLEDOWN : Win32Interop.MOUSEEVENTF_LEFTDOWN);
-                    if (SendMouseAbsolute(px, py, downFlag, 0) == 0 && !IsCurrentProcessAdmin)
+                    if (SendMouseAbsolute(px, py, downFlag, 0) == 0 && !IsCurrentProcessAdmin && !IsRunningAsSystem)
                     {
                         WarnUipiBlocked(Win32Interop.GetForegroundWindow(), 0);
                     }
@@ -279,7 +306,24 @@ public sealed class InputInjector : IDisposable
             }
             case "key":
             {
-                HandleKeyEvent(IntPtr.Zero, msg.KeyCode ?? 0, msg.IsDown ?? true, msg.Modifiers ?? 0);
+                uint keyCode = msg.KeyCode ?? 0;
+                bool isDown = msg.IsDown ?? true;
+                uint mods = msg.Modifiers ?? 0;
+                // Remote Ctrl+Alt+Del (or RDP-standard Ctrl+Alt+End) triggers Windows Software SAS when running via Service
+                if (isDown &&
+                    (mods & KeyCodeMapper.ModCtrl) != 0 &&
+                    (mods & KeyCodeMapper.ModAlt) != 0 &&
+                    KeyCodeMapper.TryMapCgKeyCodeToVk(keyCode, out ushort sasVk) &&
+                    (sasVk == 0x2E /* VK_DELETE */ || sasVk == 0x23 /* VK_END */))
+                {
+                    if (OnRequestSas != null)
+                    {
+                        OpenUULogger.Shared.Info("INPUT", "Forwarding remote Ctrl+Alt+Del/End as Windows Software SAS");
+                        OnRequestSas.Invoke();
+                        return;
+                    }
+                }
+                HandleKeyEvent(IntPtr.Zero, keyCode, isDown, mods);
                 break;
             }
             case "text_commit":
@@ -289,6 +333,38 @@ public sealed class InputInjector : IDisposable
                 break;
             }
         }
+    }
+
+    private int EnsureInputThreadSyncedToDesktop(bool forceNow)
+    {
+        long now = Environment.TickCount64;
+        if (!forceNow && now - _lastDesktopSyncTickMs < 80)
+            return 1;
+        _lastDesktopSyncTickMs = now;
+        int rc = Win32Interop.SyncCurrentThreadToInputDesktop(out string deskName);
+        if (rc == 2)
+        {
+            OpenUULogger.Shared.Info("INPUT", $"Input worker switched thread desktop to '{deskName}'");
+        }
+        return rc;
+    }
+
+    private void WarnSecureDesktopInputBlocked()
+    {
+        long now = Environment.TickCount64;
+        if (now - _lastSecureDesktopWarnTickMs < 4000) return;
+        _lastSecureDesktopWarnTickMs = now;
+        OpenUULogger.Shared.Warn("INPUT", "Windows Secure Desktop (Winlogon/UAC) blocked input because OpenUU Service is not active");
+        OnDebugLog?.Invoke(L10n.T("host.secure_desktop_blocked"));
+    }
+
+    private void WarnSecureDesktopSingleWindow(string desktopName)
+    {
+        long now = Environment.TickCount64;
+        if (now - _lastSecureDesktopWarnTickMs < 4000) return;
+        _lastSecureDesktopWarnTickMs = now;
+        OpenUULogger.Shared.Warn("INPUT", $"Single-window input ignored while Windows is on '{desktopName}' desktop; switch to Full Desktop to unlock");
+        OnDebugLog?.Invoke(L10n.T("host.input_locked_single_win"));
     }
 
     private void WarnUipiBlocked(IntPtr hwnd, uint pid)
@@ -597,15 +673,21 @@ public sealed class InputInjector : IDisposable
 
     private void InspectAndEmitCursor()
     {
-        var ci = new Win32Interop.CURSORINFO { cbSize = Marshal.SizeOf<Win32Interop.CURSORINFO>() };
-        if (!Win32Interop.GetCursorInfo(ref ci) || ci.hCursor == IntPtr.Zero)
-            return;
-
-        string kind = SystemCursorHandles.Value.TryGetValue(ci.hCursor, out var mapped) ? mapped : "arrow";
-        if (kind != _lastCursorKind)
+        try
         {
-            _lastCursorKind = kind;
-            OnCursorKindChanged?.Invoke(kind);
+            var ci = new Win32Interop.CURSORINFO { cbSize = Marshal.SizeOf<Win32Interop.CURSORINFO>() };
+            if (!Win32Interop.GetCursorInfo(ref ci) || ci.hCursor == IntPtr.Zero)
+                return;
+
+            string kind = SystemCursorHandles.Value.TryGetValue(ci.hCursor, out var mapped) ? mapped : "arrow";
+            if (kind != _lastCursorKind)
+            {
+                _lastCursorKind = kind;
+                OnCursorKindChanged?.Invoke(kind);
+            }
+        }
+        catch
+        {
         }
     }
 
