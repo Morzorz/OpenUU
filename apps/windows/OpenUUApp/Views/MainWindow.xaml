@@ -90,7 +90,7 @@
                 </StackPanel>
             </StackPanel>
 
-            <!-- 4 Navigation Tabs -->
+            <!-- 6 Navigation Tabs (Usage | Divider | Configuration) -->
             <StackPanel Grid.Row="1" Margin="10,0,10,0">
                 <Button x:Name="NavRemoteBtn" Click="NavRemoteBtn_Click" FocusVisualStyle="{x:Null}" Margin="0,0,0,4" Cursor="Hand" BorderThickness="0" Padding="12,10">
                     <Button.Template>
@@ -142,6 +142,27 @@
                     </Button.Template>
                 </Button>
 
+                <Button x:Name="NavDiagnosticsBtn" Click="NavDiagnosticsBtn_Click" FocusVisualStyle="{x:Null}" Margin="0,0,0,4" Cursor="Hand" BorderThickness="0" Padding="12,10">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="TabBd" Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
+                                <TextBlock Text="{DynamicResource L_nav_diagnostics_icon}" FontSize="13.5" Foreground="{TemplateBinding Foreground}" FontWeight="{TemplateBinding FontWeight}" />
+                            </Border>
+                            <ControlTemplate.Triggers>
+                                <MultiTrigger>
+                                    <MultiTrigger.Conditions>
+                                        <Condition Property="IsMouseOver" Value="True" />
+                                        <Condition Property="FontWeight" Value="Normal" />
+                                    </MultiTrigger.Conditions>
+                                    <Setter TargetName="TabBd" Property="Background" Value="#E2E8F0" />
+                                </MultiTrigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
+
+                <Border Height="1" Background="{StaticResource DividerBrush}" Margin="10,6,10,10" />
+
                 <Button x:Name="NavSecurityBtn" Click="NavSecurityBtn_Click" FocusVisualStyle="{x:Null}" Margin="0,0,0,4" Cursor="Hand" BorderThickness="0" Padding="12,10">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
@@ -180,11 +201,11 @@
                     </Button.Template>
                 </Button>
 
-                <Button x:Name="NavDiagnosticsBtn" Click="NavDiagnosticsBtn_Click" FocusVisualStyle="{x:Null}" Margin="0,0,0,4" Cursor="Hand" BorderThickness="0" Padding="12,10">
+                <Button x:Name="NavSettingsBtn" Click="NavSettingsBtn_Click" FocusVisualStyle="{x:Null}" Margin="0,0,0,4" Cursor="Hand" BorderThickness="0" Padding="12,10">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
                             <Border x:Name="TabBd" Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
-                                <TextBlock Text="{DynamicResource L_nav_diagnostics_icon}" FontSize="13.5" Foreground="{TemplateBinding Foreground}" FontWeight="{TemplateBinding FontWeight}" />
+                                <TextBlock Text="{DynamicResource L_nav_settings_icon}" FontSize="13.5" Foreground="{TemplateBinding Foreground}" FontWeight="{TemplateBinding FontWeight}" />
                             </Border>
                             <ControlTemplate.Triggers>
                                 <MultiTrigger>
@@ -1123,11 +1144,109 @@
                 </Grid>
 
                 <!-- ======================================================== -->
-                <!-- PAGE 3: 安全与画质 (FPS / Mode / Clipboard / Permissions) -->
+                <!-- PAGE 4: 安全与权限 (Host Capabilities, Service & Trust)    -->
                 <!-- ======================================================== -->
-                <ScrollViewer x:Name="PageSecurityQuality" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="PageSecurityPermissions" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="22">
-                        <!-- 0. Language -->
+                        <!-- 1. Windows Host System Capabilities & Service -->
+                        <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,16">
+                            <StackPanel>
+                                <TextBlock Text="{DynamicResource L_sec_env_title}" FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,12" />
+
+                                <TextBlock Text="{DynamicResource L_sec_env_dwm}"
+                                           FontSize="12.5"
+                                           Foreground="{StaticResource OnlineGreen}"
+                                           Margin="0,0,0,8" />
+
+                                <TextBlock Text="{DynamicResource L_sec_env_mf}"
+                                           FontSize="12.5"
+                                           Foreground="{StaticResource OnlineGreen}"
+                                           Margin="0,0,0,8" />
+
+                                <Grid Margin="0,0,0,12">
+                                    <TextBlock x:Name="AdminStatusText"
+                                               Text="{DynamicResource L_sec_env_uipi_std}"
+                                               FontSize="12.5"
+                                               Foreground="{StaticResource TextSecondary}"
+                                               VerticalAlignment="Center"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,165,0" />
+                                    <Button x:Name="RelaunchAdminBtn"
+                                            Content="{DynamicResource L_sec_relaunch_admin_btn}"
+                                            HorizontalAlignment="Right"
+                                            VerticalAlignment="Center"
+                                            Padding="12,5"
+                                            FontSize="11.5"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Click="RelaunchAdminBtn_Click" />
+                                </Grid>
+
+                                <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,0,0,12" />
+
+                                <Grid>
+                                    <TextBlock x:Name="ServiceStatusText"
+                                               Text="{DynamicResource L_sec_env_svc_not_installed}"
+                                               FontSize="12.5"
+                                               Foreground="{StaticResource TextSecondary}"
+                                               VerticalAlignment="Center"
+                                               TextWrapping="Wrap"
+                                               Margin="0,0,220,0" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <Button x:Name="InstallServiceBtn"
+                                                Content="{DynamicResource L_sec_svc_install_btn}"
+                                                Padding="12,5"
+                                                FontSize="11.5"
+                                                Style="{StaticResource PrimaryButtonStyle}"
+                                                Click="InstallServiceBtn_Click" />
+                                        <Button x:Name="StartServiceBtn"
+                                                Content="{DynamicResource L_sec_svc_start_btn}"
+                                                Visibility="Collapsed"
+                                                Margin="0,0,8,0"
+                                                Padding="12,5"
+                                                FontSize="11.5"
+                                                Style="{StaticResource PrimaryButtonStyle}"
+                                                Click="StartServiceBtn_Click" />
+                                        <Button x:Name="RestartServiceBtn"
+                                                Content="{DynamicResource L_sec_svc_restart_btn}"
+                                                Visibility="Collapsed"
+                                                Margin="0,0,8,0"
+                                                Padding="12,5"
+                                                FontSize="11.5"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                Click="RestartServiceBtn_Click" />
+                                        <Button x:Name="UninstallServiceBtn"
+                                                Content="{DynamicResource L_sec_svc_uninstall_btn}"
+                                                Visibility="Collapsed"
+                                                Padding="12,5"
+                                                FontSize="11.5"
+                                                Style="{StaticResource SecondaryButtonStyle}"
+                                                Click="UninstallServiceBtn_Click" />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 2. Trusted Peers Whitelist -->
+                        <Border x:Name="TrustedPeersCard" Style="{StaticResource CardBorderStyle}" Visibility="Collapsed" Margin="0,0,0,16">
+                            <StackPanel>
+                                <TextBlock x:Name="TrustedPeersHeading"
+                                           Text=""
+                                           FontSize="14.5"
+                                           FontWeight="Bold"
+                                           Foreground="{StaticResource TextPrimary}"
+                                           Margin="0,0,0,10" />
+                                <StackPanel x:Name="TrustedPeersListPanel" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- ======================================================== -->
+                <!-- PAGE 6: 设置 (Language / Startup / FPS / Synergy / Update) -->
+                <!-- ======================================================== -->
+                <ScrollViewer x:Name="PageGeneralSettings" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="22">
+                        <!-- 1. Language -->
                         <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,16">
                             <StackPanel>
                                 <TextBlock Text="{DynamicResource L_lang_card_title}" FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,12" />
@@ -1138,7 +1257,28 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- 1. Frame Rate & Capture -->
+                        <!-- 2. Startup & Auto-Host -->
+                        <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,16">
+                            <StackPanel>
+                                <TextBlock Text="{DynamicResource L_sec_startup_title}" FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,12" />
+                                <CheckBox x:Name="LaunchAtStartupCheck"
+                                          Style="{StaticResource ModernToggleSwitchStyle}"
+                                          Content="{DynamicResource L_sec_launch_at_startup}"
+                                          Margin="0,0,0,10"
+                                          FontSize="12.5"
+                                          Checked="LaunchAtStartupCheck_Changed"
+                                          Unchecked="LaunchAtStartupCheck_Changed" />
+
+                                <CheckBox x:Name="AutoStartHostCheck"
+                                          Style="{StaticResource ModernToggleSwitchStyle}"
+                                          Content="{DynamicResource L_sec_auto_start_host}"
+                                          FontSize="12.5"
+                                          Checked="AutoStartHostCheck_Changed"
+                                          Unchecked="AutoStartHostCheck_Changed" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 3. Frame Rate & Capture -->
                         <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,16">
                             <StackPanel>
                                 <TextBlock Text="{DynamicResource L_sec_capture_title}" FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,14" />
@@ -1167,7 +1307,7 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- 2. Multi-Host Synergy, Remote Audio & Keyboard -->
+                        <!-- 4. Multi-Host Synergy, Remote Audio & Keyboard -->
                         <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,16">
                             <StackPanel>
                                 <TextBlock Text="{DynamicResource L_sec_synergy_title}" FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,14" />
@@ -1237,112 +1377,6 @@
                                               Checked="QualityCheck_Changed"
                                               Unchecked="QualityCheck_Changed" />
                                 </WrapPanel>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- 3. Windows Host System Capabilities -->
-                        <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,16">
-                            <StackPanel>
-                                <TextBlock Text="{DynamicResource L_sec_env_title}" FontSize="14.5" FontWeight="Bold" Foreground="{StaticResource TextPrimary}" Margin="0,0,0,12" />
-
-                                <TextBlock Text="{DynamicResource L_sec_env_dwm}"
-                                           FontSize="12.5"
-                                           Foreground="{StaticResource OnlineGreen}"
-                                           Margin="0,0,0,8" />
-
-                                <TextBlock Text="{DynamicResource L_sec_env_mf}"
-                                           FontSize="12.5"
-                                           Foreground="{StaticResource OnlineGreen}"
-                                           Margin="0,0,0,8" />
-
-                                <Grid Margin="0,0,0,12">
-                                    <TextBlock x:Name="AdminStatusText"
-                                               Text="{DynamicResource L_sec_env_uipi_std}"
-                                               FontSize="12.5"
-                                               Foreground="{StaticResource TextSecondary}"
-                                               VerticalAlignment="Center"
-                                               TextWrapping="Wrap"
-                                               Margin="0,0,165,0" />
-                                    <Button x:Name="RelaunchAdminBtn"
-                                            Content="{DynamicResource L_sec_relaunch_admin_btn}"
-                                            HorizontalAlignment="Right"
-                                            VerticalAlignment="Center"
-                                            Padding="12,5"
-                                            FontSize="11.5"
-                                            Style="{StaticResource SecondaryButtonStyle}"
-                                            Click="RelaunchAdminBtn_Click" />
-                                </Grid>
-
-                                <Border Height="1" Background="{StaticResource DividerBrush}" Margin="0,0,0,12" />
-
-                                <Grid Margin="0,0,0,10">
-                                    <TextBlock x:Name="ServiceStatusText"
-                                               Text="{DynamicResource L_sec_env_svc_not_installed}"
-                                               FontSize="12.5"
-                                               Foreground="{StaticResource TextSecondary}"
-                                               VerticalAlignment="Center"
-                                               TextWrapping="Wrap"
-                                               Margin="0,0,220,0" />
-                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                        <Button x:Name="InstallServiceBtn"
-                                                Content="{DynamicResource L_sec_svc_install_btn}"
-                                                Padding="12,5"
-                                                FontSize="11.5"
-                                                Style="{StaticResource PrimaryButtonStyle}"
-                                                Click="InstallServiceBtn_Click" />
-                                        <Button x:Name="StartServiceBtn"
-                                                Content="{DynamicResource L_sec_svc_start_btn}"
-                                                Visibility="Collapsed"
-                                                Margin="0,0,8,0"
-                                                Padding="12,5"
-                                                FontSize="11.5"
-                                                Style="{StaticResource PrimaryButtonStyle}"
-                                                Click="StartServiceBtn_Click" />
-                                        <Button x:Name="RestartServiceBtn"
-                                                Content="{DynamicResource L_sec_svc_restart_btn}"
-                                                Visibility="Collapsed"
-                                                Margin="0,0,8,0"
-                                                Padding="12,5"
-                                                FontSize="11.5"
-                                                Style="{StaticResource SecondaryButtonStyle}"
-                                                Click="RestartServiceBtn_Click" />
-                                        <Button x:Name="UninstallServiceBtn"
-                                                Content="{DynamicResource L_sec_svc_uninstall_btn}"
-                                                Visibility="Collapsed"
-                                                Padding="12,5"
-                                                FontSize="11.5"
-                                                Style="{StaticResource SecondaryButtonStyle}"
-                                                Click="UninstallServiceBtn_Click" />
-                                    </StackPanel>
-                                </Grid>
-
-                                <CheckBox x:Name="LaunchAtStartupCheck"
-                                          Style="{StaticResource ModernToggleSwitchStyle}"
-                                          Content="{DynamicResource L_sec_launch_at_startup}"
-                                          Margin="0,0,0,10"
-                                          FontSize="12.5"
-                                          Checked="LaunchAtStartupCheck_Changed"
-                                          Unchecked="LaunchAtStartupCheck_Changed" />
-
-                                <CheckBox x:Name="AutoStartHostCheck"
-                                          Style="{StaticResource ModernToggleSwitchStyle}"
-                                          Content="{DynamicResource L_sec_auto_start_host}"
-                                          FontSize="12.5"
-                                          Checked="AutoStartHostCheck_Changed"
-                                          Unchecked="AutoStartHostCheck_Changed" />
-                            </StackPanel>
-                        </Border>
-
-                        <!-- 4. Trusted Peers Whitelist -->
-                        <Border x:Name="TrustedPeersCard" Style="{StaticResource CardBorderStyle}" Visibility="Collapsed" Margin="0,0,0,16">
-                            <StackPanel>
-                                <TextBlock x:Name="TrustedPeersHeading"
-                                           Text=""
-                                           FontSize="14.5"
-                                           FontWeight="Bold"
-                                           Foreground="{StaticResource TextPrimary}"
-                                           Margin="0,0,0,10" />
-                                <StackPanel x:Name="TrustedPeersListPanel" />
                             </StackPanel>
                         </Border>
 

@@ -4,6 +4,40 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.9.0-exp.4] - 2026-12-07 (Beta Pre-release / 测试分支 `feat/snug-mobile-interaction`)
+
+### English
+
+#### 🧭 Redesigned 6-Tab Desktop Sidebar Navigation (macOS & Windows, all 10 languages)
+- **Clearer grouping & dedicated Settings page (`OpenUUApp.swift`, `WorkspaceMainView.swift`, `SettingsAndNetworkViews.swift`, `MainWindow.xaml`, `MainWindow.xaml.cs`)**:
+  - Reorganized the desktop left sidebar into two clearly separated groups across macOS and Windows:
+    - **Daily Use**: **Remote Control**, **Devices**, **Link Check**
+    - **Configuration & Management**: **Security & Access** (system permissions / Windows capabilities & service status + trusted devices whitelist), **Network & Logs**, and **Settings** (language, launch at login & auto-host, video quality & capture scheme, synergy/audio, and software updates / Beta channel).
+  - Replaced the outdated **Security & Quality** label so language, startup, and update controls are immediately discoverable in **Settings**.
+
+#### 📱 Snug Interaction Enabled by Default on Mobile + README Acknowledgment (Android, iOS & Mobile Web)
+- **Default Mobile Snug Experience (`OpenUUModels.kt`, `OpenUUViewModel.kt`, `MobileSessionViewModel.swift`, `web/app.js`)**:
+  - Set **Snug Adaptive Window Fit** (in-place physical-screen fitting paired with 60/120Hz one-finger inertial **Touch Scroll**) as the out-of-the-box default on Android, iOS, and touch-capable mobile browsers, while preserving one-tap switching to **Original Window Layout** anytime.
+- **Bilingual README Acknowledgment (`README.md`, `README.zh-CN.md`)**:
+  - Added an **Acknowledgments** section thanking **Snug** for inspiring OpenUU's mobile interaction design.
+
+### 简体中文
+
+#### 🧭 桌面端左侧导航栏重构为 6 项分区菜单（macOS & Windows，覆盖全部 10 种语言）
+- **更清晰的分区与独立「设置」页（`OpenUUApp.swift`、`WorkspaceMainView.swift`、`SettingsAndNetworkViews.swift`、`MainWindow.xaml`、`MainWindow.xaml.cs`）**：
+  - 将 macOS 与 Windows 桌面端左侧菜单统一调整为上下两组（中间以轻分割线隔开）：
+    - **日常使用区**：**远程控制**、**设备列表**、**链路检测**
+    - **配置与管理区**：**安全与权限**（系统权限检查 / Windows 系统能力与后台服务 + 已信任设备白名单）、**网络与日志**、**设置**（界面语言、开机自启与自动被控、画质帧率与采集方案、键鼠音频协同、软件更新与测试版通道）。
+  - 移除原先笼统的「安全与画质」命名，让语言、开机自启和检查更新一目了然。
+
+#### 📱 手机端默认启用 Snug 交互方式 + 双语 README 致谢（Android、iOS & 手机网页端）
+- **开箱即用 Snug 手机交互（`OpenUUModels.kt`、`OpenUUViewModel.kt`、`MobileSessionViewModel.swift`、`web/app.js`）**：
+  - Android、iOS 与触控手机浏览器默认启用 **「Snug 自适应手机窗口」+「单指 60/120 Hz 惯性滚动」**（原物理屏就地适配，不挪动窗口到虚拟屏），同时保留一键切换回「保持原窗口布局」的开关。
+- **双语 README 补充致谢（`README.md`、`README.zh-CN.md`）**：
+  - 新增「致谢」章节，明确致谢并说明 OpenUU 手机端交互参考了 Snug 的交互方式。
+
+---
+
 ## [v0.9.0-exp.3] - 2026-12-07 (Beta Pre-release / 测试分支 `feat/snug-mobile-interaction`)
 
 ### English

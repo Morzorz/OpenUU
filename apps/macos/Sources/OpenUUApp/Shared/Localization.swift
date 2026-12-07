@@ -614,27 +614,38 @@ enum L10n {
         // Sidebar Tabs & Subtitles
         "tab.remote_home": Entry(zhHans: "远程控制", zhHant: "遠端控制", en: "Remote Control"),
         "tab.device_list": Entry(zhHans: "设备列表", zhHant: "裝置清單", en: "Devices"),
-        "tab.security_quality": Entry(zhHans: "安全与画质", zhHant: "安全與畫質", en: "Security & Quality"),
+        "tab.security_permissions": Entry(zhHans: "安全与权限", zhHant: "安全與權限", en: "Security & Access"),
         "tab.network_logs": Entry(zhHans: "网络与日志", zhHant: "網路與日誌", en: "Network & Logs"),
+        "tab.general_settings": Entry(zhHans: "设置", zhHant: "設定", en: "Settings"),
         "tab.remote_home.sub": Entry(
             zhHans: "局域网与异地自动直连 · 支持单应用无缝窗口与整屏远程桌面",
             zhHant: "區域網路與異地自動直連 · 支援單應用程式無縫視窗與全螢幕遠端桌面",
             en: "Auto LAN & WAN direct connect · Seamless single-app windows & full desktop"
         ),
         "tab.device_list.sub": Entry(
-            zhHans: "集中维护所有受控端设备与密码，支持同时连接并操控多台远端 Mac",
+            zhHans: "集中维护所有受控端设备与密码，支持同时连接并操控多台远端电脑",
             zhHant: "集中管理所有受控端裝置與密碼，支援同時連線並操控多台遠端電腦",
             en: "Manage all remote devices and saved passwords · Control multiple hosts simultaneously"
         ),
-        "tab.security_quality.sub": Entry(
-            zhHans: "配置界面语言、编码帧率、虚拟副屏隔离、跨多机剪贴板同步及系统权限",
-            zhHant: "設定介面語言、編碼幀率、虛擬副螢幕隔離、跨多機剪貼簿同步與系統權限",
-            en: "Configure language, frame rate, virtual display isolation, clipboard sync & permissions"
+        "tab.security_permissions.sub": Entry(
+            zhHans: "检查屏幕录制与辅助功能等系统权限，管理已信任的免密设备列表",
+            zhHant: "檢查螢幕錄製與輔助使用等系統權限，管理已信任的免密裝置清單",
+            en: "Check Screen Recording & Accessibility permissions and manage trusted devices"
         ),
         "tab.network_logs.sub": Entry(
             zhHans: "配置跨网寻址与中继服务域名，查看实时分级诊断日志",
             zhHant: "設定跨網尋址與中繼服務網域，檢視即時分級診斷日誌",
             en: "Configure signaling & relay servers and inspect live diagnostic logs"
+        ),
+        "tab.general_settings.sub": Entry(
+            zhHans: "配置界面语言、开机自启、编码帧率、键鼠协同及软件更新通道",
+            zhHant: "設定介面語言、開機自啟、編碼幀率、鍵鼠協同與軟體更新通道",
+            en: "Configure language, launch at login, video quality, synergy & software updates"
+        ),
+        "settings.trusted_empty": Entry(
+            zhHans: "暂无已信任设备。当其他设备通过访问密码首次连接并信任本机后，会显示在这里。",
+            zhHant: "尚無已信任裝置。當其他裝置透過存取密碼首次連線並信任本機後，會顯示在這裡。",
+            en: "No trusted devices yet. Devices that connect and are trusted will appear here."
         ),
 
         // Sidebar Status & Header

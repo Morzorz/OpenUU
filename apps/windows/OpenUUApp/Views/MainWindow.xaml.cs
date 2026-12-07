@@ -189,14 +189,16 @@ public partial class MainWindow : Window
             ApplyNavButtonStyle(NavRemoteBtn, _state.SelectedTab == SidebarTab.RemoteHome);
             ApplyNavButtonStyle(NavDevicesBtn, _state.SelectedTab == SidebarTab.DeviceList);
             ApplyNavButtonStyle(NavDiagnosticsBtn, _state.SelectedTab == SidebarTab.LinkDiagnostics);
-            ApplyNavButtonStyle(NavSecurityBtn, _state.SelectedTab == SidebarTab.SecurityQuality);
+            ApplyNavButtonStyle(NavSecurityBtn, _state.SelectedTab == SidebarTab.SecurityPermissions);
             ApplyNavButtonStyle(NavNetworkBtn, _state.SelectedTab == SidebarTab.NetworkLogs);
+            ApplyNavButtonStyle(NavSettingsBtn, _state.SelectedTab == SidebarTab.GeneralSettings);
 
             PageRemoteHome.Visibility = _state.SelectedTab == SidebarTab.RemoteHome ? Visibility.Visible : Visibility.Collapsed;
             PageDeviceList.Visibility = _state.SelectedTab == SidebarTab.DeviceList ? Visibility.Visible : Visibility.Collapsed;
             PageLinkDiagnostics.Visibility = _state.SelectedTab == SidebarTab.LinkDiagnostics ? Visibility.Visible : Visibility.Collapsed;
-            PageSecurityQuality.Visibility = _state.SelectedTab == SidebarTab.SecurityQuality ? Visibility.Visible : Visibility.Collapsed;
+            PageSecurityPermissions.Visibility = _state.SelectedTab == SidebarTab.SecurityPermissions ? Visibility.Visible : Visibility.Collapsed;
             PageNetworkLogs.Visibility = _state.SelectedTab == SidebarTab.NetworkLogs ? Visibility.Visible : Visibility.Collapsed;
+            PageGeneralSettings.Visibility = _state.SelectedTab == SidebarTab.GeneralSettings ? Visibility.Visible : Visibility.Collapsed;
 
             PageHeaderTitle.Text = _state.HeaderTitle;
             PageHeaderSubtitle.Text = _state.HeaderSubtitle;
@@ -1531,8 +1533,9 @@ public partial class MainWindow : Window
         }
         _state.SelectedTab = SidebarTab.LinkDiagnostics;
     }
-    private void NavSecurityBtn_Click(object sender, RoutedEventArgs e) => _state.SelectedTab = SidebarTab.SecurityQuality;
+    private void NavSecurityBtn_Click(object sender, RoutedEventArgs e) => _state.SelectedTab = SidebarTab.SecurityPermissions;
     private void NavNetworkBtn_Click(object sender, RoutedEventArgs e) => _state.SelectedTab = SidebarTab.NetworkLogs;
+    private void NavSettingsBtn_Click(object sender, RoutedEventArgs e) => _state.SelectedTab = SidebarTab.GeneralSettings;
 
     private void ToggleHostBtn_Click(object sender, RoutedEventArgs e) => ToggleHostWithAntiFraudCheck();
     private void StartHostBtn_Click(object sender, RoutedEventArgs e) => StartHostWithAntiFraudCheck();

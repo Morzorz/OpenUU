@@ -166,7 +166,7 @@ Install `OpenUU-*-iOS-unsigned.ipa` with **AltStore**, **SideStore**, **Sideload
 
 - **60 FPS hardware video and remote audio.** H.264 / HEVC hardware encode and decode up to **60 FPS**, with no paid tiers. 48 kHz stereo audio without a virtual audio driver.
 - **Direct Connection Racing.** Hosts on the same LAN are discovered automatically. Over the internet OpenUU races **LAN QUIC → public IPv6 / port-forward → P2P NAT traversal (WebRTC P2P in the browser) → encrypted relay**. It reads LAN addresses straight from the OS network interfaces, so a TUN/VPN proxy such as Clash or Surge doesn't hide them.
-- **Orthogonal mobile window layout & touch gestures.** On iOS, Android and mobile browsers, choose freely between **Original Window Layout** (never alters host window sizes) and **Snug Adaptive Window Fit** (resizes the active macOS or Windows window **in place on its original physical display** without moving open windows onto a virtual screen, supports configurable `75%–150%` view density, short-screen proportional/width policy, `A−/A+` font zoom, per-app exclusions, and crash-safely restores every desktop window's original frame and font size on switch or disconnect). Portrait phones separate a clean **top window-capsule bar** (tap for unified window + App Library switcher, swipe left/right to cycle windows) from a **bottom thumb input dock**. Pair either layout mode with **Touch Scroll** (60/120 Hz one-finger inertia with tap-to-brake), **Virtual Trackpad**, or **Direct Touch**, and launch or manage running and installed apps via the App Library (pinned apps, MRU order, per-app windows, and Pinyin search).
+- **Orthogonal mobile window layout & touch gestures.** On iOS, Android and mobile browsers, OpenUU defaults to **Snug Adaptive Window Fit** paired with **Touch Scroll** (resizing the active macOS or Windows window **in place on its original physical display** without moving open windows onto a virtual screen, supporting configurable `75%–150%` view density, short-screen proportional/width policy, `A−/A+` font zoom, per-app exclusions, and crash-safely restoring every desktop window's original frame and font size on switch or disconnect), and lets you switch anytime to **Original Window Layout** (never alters host window sizes). Portrait phones separate a clean **top window-capsule bar** (tap for unified window + App Library switcher, swipe left/right to cycle windows) from a **bottom thumb input dock**. Pair either layout mode with **Touch Scroll** (60/120 Hz one-finger inertia with tap-to-brake), **Virtual Trackpad**, or **Direct Touch**, and launch or manage running and installed apps via the App Library (pinned apps, MRU order, per-app windows, and Pinyin search).
 - **Cross-OS shortcuts.** `Ctrl` and `⌘ Command` map automatically between macOS and Windows.
 - **10 languages, Stable and Beta channels.** The four native clients and the website speak Simplified Chinese, Traditional Chinese, English, Japanese, Korean, German, Spanish, French, Portuguese (Brazil) and Russian, switchable without a restart. The Web Client is in Simplified Chinese and English. Pick the **Stable** or **Beta** update channel in Settings.
 - **End-to-end security.** TLS 1.3 with Ed25519 channel-bound authentication, a zero-knowledge PIN proof (WebRTC DTLS in the browser), lockout after repeated wrong passwords, trusted-device lists, and optional virtual display isolation.
@@ -262,6 +262,12 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
 - `deploy/`: Docker Compose, Cloudflare Workers, the website, and the static Web Client (`deploy/cloudflare-worker/public/web/`)
 
 </details>
+
+---
+
+## Acknowledgments
+
+Special thanks to **Snug** — OpenUU's mobile interaction design (including adaptive mobile window fitting, one-finger inertial touch scrolling, and mobile-first remote app navigation) drew direct inspiration from Snug's interaction model.
 
 ---
 

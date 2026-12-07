@@ -76,10 +76,12 @@ private struct WorkspaceBodyView: View {
                             deviceBook: deviceBook,
                             onAddDevice: { showingAddDeviceSheet = true }
                         )
-                    case .securityQuality:
-                        SecurityAndQualityView(state: state)
+                    case .securityPermissions:
+                        SecurityAndPermissionsView(state: state)
                     case .networkLogs:
                         NetworkAndLogsView(state: state)
+                    case .generalSettings:
+                        GeneralSettingsView(state: state)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -204,6 +206,11 @@ private struct WorkspaceBodyView: View {
             .padding(.bottom, 14)
 
             ForEach(SidebarTab.allCases) { tab in
+                if tab == .securityPermissions {
+                    Divider()
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 4)
+                }
                 let isSelected = (state.selectedTab == tab)
                 Button {
                     state.selectedTab = tab
@@ -328,10 +335,12 @@ private struct WorkspaceBodyView: View {
             return L10n.t("tab.device_list.sub")
         case .linkDiagnostics:
             return L10n.t("tab.link_diagnostics.sub")
-        case .securityQuality:
-            return L10n.t("tab.security_quality.sub")
+        case .securityPermissions:
+            return L10n.t("tab.security_permissions.sub")
         case .networkLogs:
             return L10n.t("tab.network_logs.sub")
+        case .generalSettings:
+            return L10n.t("tab.general_settings.sub")
         }
     }
 

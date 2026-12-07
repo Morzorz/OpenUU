@@ -188,7 +188,7 @@ enum class RemoteWindowLayoutMode(
 
     companion object {
         fun fromPref(raw: String?): RemoteWindowLayoutMode =
-            entries.firstOrNull { it.prefValue == raw } ?: PRESERVE
+            entries.firstOrNull { it.prefValue == raw } ?: SNUG_ADAPTIVE
     }
 }
 

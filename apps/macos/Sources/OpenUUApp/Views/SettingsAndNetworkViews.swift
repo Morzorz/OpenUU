@@ -2,17 +2,120 @@ import AppKit
 import SwiftUI
 
 // ============================================================================
-// TAB 3: 安全与画质 (Codec / FPS / Virtual Display / Clipboard / Permissions)
+// TAB 4: 安全与权限 (System Permissions + Trusted Devices)
 // ============================================================================
 
-struct SecurityAndQualityView: View {
+struct SecurityAndPermissionsView: View {
     @ObservedObject var state: AppState
     @ObservedObject private var lang = AppLanguageManager.shared
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                // 0. Display Language
+                // 1. System Permissions
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 8) {
+                        permissionRow(
+                            ok: state.hasEffectiveScreenRecordingPermission,
+                            title: L10n.t("settings.perm_screen"),
+                            onGrant: {
+                                state.openScreenRecordingSettings()
+                            }
+                        )
+                        Divider()
+                        permissionRow(
+                            ok: state.hasDirectCapturePermission,
+                            title: L10n.t("settings.perm_direct"),
+                            onGrant: {
+                                Task { await state.checkDirectCapturePermission() }
+                            }
+                        )
+                        Divider()
+                        permissionRow(
+                            ok: state.hasAccessibilityPermission,
+                            title: L10n.t("settings.perm_ax"),
+                            onGrant: {
+                                state.openAccessibilitySettings()
+                            }
+                        )
+                    }
+                    .padding(10)
+                } label: {
+                    HStack {
+                        Text(L10n.t("settings.perms_group"))
+                        Spacer()
+                        Button(L10n.t("settings.recheck_btn")) {
+                            state.refreshPermission()
+                        }
+                        .controlSize(.mini)
+                    }
+                }
+
+                // 2. Trusted Devices Whitelist
+                GroupBox(L10n.f("settings.trusted_group", state.trustedPeers.count)) {
+                    if state.trustedPeers.isEmpty {
+                        Text(L10n.t("settings.trusted_empty"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(state.trustedPeers) { peer in
+                                HStack {
+                                    Image(systemName: "checkmark.seal.fill")
+                                        .foregroundStyle(.green)
+                                    Text(peer.device_name)
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                    if !peer.device_code.isEmpty {
+                                        Text("(\(peer.formattedCode))")
+                                            .font(.system(size: 11.5, design: .monospaced))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    Button(L10n.t("settings.revoke_trust")) {
+                                        state.revokeTrustedPeer(peer)
+                                    }
+                                    .controlSize(.mini)
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        }
+                        .padding(10)
+                    }
+                }
+            }
+            .padding(22)
+        }
+    }
+
+    private func permissionRow(ok: Bool, title: String, onGrant: @escaping () -> Void) -> some View {
+        HStack {
+            Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(ok ? .green : .orange)
+            Text(L10n.f("settings.perm_status_row", title, ok ? L10n.t("settings.perm_authorized") : L10n.t("settings.perm_unauthorized")))
+                .font(.system(size: 12.5))
+            Spacer()
+            if !ok {
+                Button(L10n.t("settings.grant_btn"), action: onGrant)
+                    .controlSize(.small)
+            }
+        }
+    }
+}
+
+// ============================================================================
+// TAB 6: 设置 (Language / Startup / Video Quality / Synergy / Software Update)
+// ============================================================================
+
+struct GeneralSettingsView: View {
+    @ObservedObject var state: AppState
+    @ObservedObject private var lang = AppLanguageManager.shared
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                // 1. Display Language
                 GroupBox(L10n.t("lang.section_title")) {
                     HStack {
                         Text(L10n.t("lang.label"))
@@ -31,7 +134,7 @@ struct SecurityAndQualityView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                // 0.5 Startup & Auto-Host
+                // 2. Startup & Auto-Host
                 GroupBox(L10n.t("settings.startup_group")) {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack(spacing: 8) {
@@ -68,7 +171,7 @@ struct SecurityAndQualityView: View {
                     state.refreshLaunchAtLoginStatus()
                 }
 
-                // 1. Frame Rate & Capture Mode
+                // 3. Frame Rate & Capture Mode
                 GroupBox(L10n.t("settings.video_group")) {
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
@@ -110,7 +213,7 @@ struct SecurityAndQualityView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                // 2. Interaction, Audio & Multi-Host Sync
+                // 4. Interaction, Audio & Multi-Host Sync
                 GroupBox(L10n.t("settings.synergy_group")) {
                     VStack(alignment: .leading, spacing: 10) {
                         Toggle(L10n.t("settings.remote_audio"), isOn: $state.remoteAudioEnabled)
@@ -135,72 +238,6 @@ struct SecurityAndQualityView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                // 3. System Permissions
-                GroupBox {
-                    VStack(alignment: .leading, spacing: 8) {
-                        permissionRow(
-                            ok: state.hasEffectiveScreenRecordingPermission,
-                            title: L10n.t("settings.perm_screen"),
-                            onGrant: {
-                                state.openScreenRecordingSettings()
-                            }
-                        )
-                        Divider()
-                        permissionRow(
-                            ok: state.hasDirectCapturePermission,
-                            title: L10n.t("settings.perm_direct"),
-                            onGrant: {
-                                Task { await state.checkDirectCapturePermission() }
-                            }
-                        )
-                        Divider()
-                        permissionRow(
-                            ok: state.hasAccessibilityPermission,
-                            title: L10n.t("settings.perm_ax"),
-                            onGrant: {
-                                state.openAccessibilitySettings()
-                            }
-                        )
-                    }
-                    .padding(10)
-                } label: {
-                    HStack {
-                        Text(L10n.t("settings.perms_group"))
-                        Spacer()
-                        Button(L10n.t("settings.recheck_btn")) {
-                            state.refreshPermission()
-                        }
-                        .controlSize(.mini)
-                    }
-                }
-
-                // 4. Trusted Devices Whitelist
-                if !state.trustedPeers.isEmpty {
-                    GroupBox(L10n.f("settings.trusted_group", state.trustedPeers.count)) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(state.trustedPeers) { peer in
-                                HStack {
-                                    Image(systemName: "checkmark.seal.fill")
-                                        .foregroundStyle(.green)
-                                    Text(peer.device_name)
-                                        .font(.system(size: 12.5, weight: .semibold))
-                                    if !peer.device_code.isEmpty {
-                                        Text("(\(peer.formattedCode))")
-                                            .font(.system(size: 11.5, design: .monospaced))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Button(L10n.t("settings.revoke_trust")) {
-                                        state.revokeTrustedPeer(peer)
-                                    }
-                                    .controlSize(.mini)
-                                }
-                                .padding(.vertical, 2)
-                            }
-                        }
-                        .padding(10)
-                    }
-                }
                 // 5. Software Version & Auto-Update
                 GroupBox(L10n.t("settings.update_group")) {
                     VStack(alignment: .leading, spacing: 10) {
@@ -260,20 +297,6 @@ struct SecurityAndQualityView: View {
                 }
             }
             .padding(22)
-        }
-    }
-
-    private func permissionRow(ok: Bool, title: String, onGrant: @escaping () -> Void) -> some View {
-        HStack {
-            Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(ok ? .green : .orange)
-            Text(L10n.f("settings.perm_status_row", title, ok ? L10n.t("settings.perm_authorized") : L10n.t("settings.perm_unauthorized")))
-                .font(.system(size: 12.5))
-            Spacer()
-            if !ok {
-                Button(L10n.t("settings.grant_btn"), action: onGrant)
-                    .controlSize(.small)
-            }
         }
     }
 }

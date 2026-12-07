@@ -6,19 +6,19 @@
 // - Always-on-top Document Picture-in-Picture (Chrome/Edge 116+)
 // - Native CJK IME input, cross-OS shortcut translation, clipboard sync, drag-drop file transfer
 
-import { detectLang, setLang, t } from "./i18n.js?v=0.9.0-exp.3";
-import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.9.0-exp.3";
+import { detectLang, setLang, t } from "./i18n.js?v=0.9.0-exp.4";
+import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.9.0-exp.4";
 import {
   probeHevcWebCodecsSupport,
   WindowVideoDecoder,
   RemoteAudioPlayer,
-} from "./media.js?v=0.9.0-exp.3";
+} from "./media.js?v=0.9.0-exp.4";
 import {
   OpenUUHybridClient,
   DEFAULT_COORD_URL,
   DEFAULT_RELAY_URL,
   DEFAULT_RELAY_AUTH_TOKEN,
-} from "./transport.js?v=0.9.0-exp.3";
+} from "./transport.js?v=0.9.0-exp.4";
 
 // Tag the master workbench window so child pop-outs spawned by other pop-outs can resolve it directly.
 window.__openuuMaster = true;
@@ -40,7 +40,12 @@ const state = {
   remoteName: "",
   hevcSupported: false,
   touchFitMode: IS_TOUCH_CAPABLE,
-  windowLayoutAdaptive: localStorage.getItem("openuu_web_snug_layout") === "1",
+  windowLayoutAdaptive: (() => {
+    const saved = localStorage.getItem("openuu_web_snug_layout");
+    if (saved === "1") return true;
+    if (saved === "0") return false;
+    return IS_TOUCH_CAPABLE;
+  })(),
   snugDensityPct: Number(localStorage.getItem("openuu_web_snug_density")) || 100,
   stableTouchCanvas: { portrait: null, landscape: null },
   lastViewportKey: "",

@@ -206,7 +206,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
     val touchMode: StateFlow<TouchMode> = _touchMode.asStateFlow()
 
     private val _windowLayoutMode = MutableStateFlow(
-        RemoteWindowLayoutMode.fromPref(audioPrefs.getString("window_layout_mode", RemoteWindowLayoutMode.PRESERVE.prefValue))
+        RemoteWindowLayoutMode.fromPref(audioPrefs.getString("window_layout_mode", RemoteWindowLayoutMode.SNUG_ADAPTIVE.prefValue))
     )
     val windowLayoutMode: StateFlow<RemoteWindowLayoutMode> = _windowLayoutMode.asStateFlow()
 

@@ -25,9 +25,10 @@ public enum SidebarTab
 {
     RemoteHome,
     DeviceList,
-    SecurityQuality,
+    LinkDiagnostics,
+    SecurityPermissions,
     NetworkLogs,
-    LinkDiagnostics
+    GeneralSettings
 }
 
 public static class SidebarTabExtensions
@@ -37,8 +38,9 @@ public static class SidebarTabExtensions
         SidebarTab.RemoteHome => L10n.T("nav.remote"),
         SidebarTab.DeviceList => L10n.T("nav.devices"),
         SidebarTab.LinkDiagnostics => L10n.T("nav.diagnostics"),
-        SidebarTab.SecurityQuality => L10n.T("nav.security"),
+        SidebarTab.SecurityPermissions => L10n.T("nav.security"),
         SidebarTab.NetworkLogs => L10n.T("nav.network"),
+        SidebarTab.GeneralSettings => L10n.T("nav.settings"),
         _ => L10n.T("nav.remote")
     };
 
@@ -47,8 +49,9 @@ public static class SidebarTabExtensions
         SidebarTab.RemoteHome => L10n.T("nav.remote_sub"),
         SidebarTab.DeviceList => L10n.T("nav.devices_sub"),
         SidebarTab.LinkDiagnostics => L10n.T("nav.diagnostics_sub"),
-        SidebarTab.SecurityQuality => L10n.T("nav.security_sub"),
+        SidebarTab.SecurityPermissions => L10n.T("nav.security_sub"),
         SidebarTab.NetworkLogs => L10n.T("nav.network_sub"),
+        SidebarTab.GeneralSettings => L10n.T("nav.settings_sub"),
         _ => ""
     };
 }

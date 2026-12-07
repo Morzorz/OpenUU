@@ -5,9 +5,10 @@ import SwiftUI
 enum SidebarTab: String, CaseIterable, Identifiable {
     case remoteHome = "remote"
     case deviceList = "devices"
-    case securityQuality = "security"
-    case networkLogs = "network"
     case linkDiagnostics = "diagnostics"
+    case securityPermissions = "security"
+    case networkLogs = "network"
+    case generalSettings = "settings"
 
     var id: String { rawValue }
 
@@ -16,8 +17,9 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         case .remoteHome: return L10n.t("tab.remote_home")
         case .deviceList: return L10n.t("tab.device_list")
         case .linkDiagnostics: return L10n.t("tab.link_diagnostics")
-        case .securityQuality: return L10n.t("tab.security_quality")
+        case .securityPermissions: return L10n.t("tab.security_permissions")
         case .networkLogs: return L10n.t("tab.network_logs")
+        case .generalSettings: return L10n.t("tab.general_settings")
         }
     }
 
@@ -26,8 +28,9 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         case .remoteHome: return "desktopcomputer.and.arrow.down"
         case .deviceList: return "laptopcomputer.and.iphone"
         case .linkDiagnostics: return "waveform.path.ecg"
-        case .securityQuality: return "shield.lefthalf.filled"
+        case .securityPermissions: return "shield.lefthalf.filled"
         case .networkLogs: return "antenna.radiowaves.left.and.right"
+        case .generalSettings: return "gearshape"
         }
     }
 }

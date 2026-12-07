@@ -271,8 +271,8 @@ final class MobileSessionViewModel: ObservableObject {
         rawValue: UserDefaults.standard.string(forKey: "openuu.ios.defaultTouchMode") ?? TouchControlMode.snugTouch.rawValue
     ) ?? .snugTouch
     @Published var windowLayoutMode: RemoteWindowLayoutMode = RemoteWindowLayoutMode(
-        rawValue: UserDefaults.standard.string(forKey: "openuu.ios.windowLayoutMode") ?? RemoteWindowLayoutMode.preserve.rawValue
-    ) ?? .preserve {
+        rawValue: UserDefaults.standard.string(forKey: "openuu.ios.windowLayoutMode") ?? RemoteWindowLayoutMode.snugAdaptive.rawValue
+    ) ?? .snugAdaptive {
         didSet {
             guard windowLayoutMode != oldValue else { return }
             UserDefaults.standard.set(windowLayoutMode.rawValue, forKey: "openuu.ios.windowLayoutMode")
