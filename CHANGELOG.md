@@ -4,6 +4,64 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.9.0] - 2026-12-07
+
+### English
+
+#### 📱 Snug-Style Mobile Experience (Default on Mobile), Layered Nav Dock & App Library (iOS, Android, Mobile Web, macOS & Windows)
+- **Layered Portrait Navigation Capsule (40pt) + Bottom Thumb Input Dock (44pt) (`RemoteWorkspaceViews.swift`, `RemoteWorkspaceView.kt`)**:
+  - Redesigned mobile portrait workspaces (`< 600pt/dp`) into a clean **40pt top window-capsule bar** (`‹ Back` + full-width active window capsule with app icon & multi-window count badge + `● RTT ⚙` status/controls pill; tap opens the unified **Opened Windows + App Library** switcher, swipe left/right cycles windows with haptic feedback, eliminating accidental per-tab `✕` closes) and a **44pt bottom thumb input dock** (`Touch Gesture`, `Window Layout`, `Keyboard`, `Right-Click`, `More`).
+  - Tablets and wide screens (`≥ 600pt/dp`) use a 3-zone divided bar (`Navigation | Window Tabs | Tools`) showing `✕` only on the active tab.
+- **In-Place Physical-Screen Window Fitting — Never Moves Open Windows to a Virtual Display (`MobileViewportCoordinator.swift`, `MobileViewportCoordinator.cs`)**:
+  - Both macOS and Windows Hosts now resize focused windows **in place on their existing physical monitor (`visibleFrame`)** with horizontal-center + top-edge anchoring, skipping macOS native Full Screen Spaces safely, yielding automatically whenever the host user manually drags/resizes a window, and persisting original frames & `⌘+`/`⌘-` font-zoom deltas to a crash-safe restoration ledger (`mobile_viewport_restore.json`).
+- **Orthogonal Window Layout Mode × Touch Gesture Mode (Default: Snug Mode on Mobile, all 10 languages)**:
+  - Mobile clients (Android, iOS, touch-capable Mobile Web) default to **Snug Adaptive Window Fit** paired with **Touch Scroll** (60/120Hz phased pixel inertial scrolling with tap-to-brake), while allowing one-tap switching anytime to **Original Window Layout** (zero host window changes), **Virtual Trackpad**, or **Direct Touch**.
+  - Added configurable Snug parameters in both the in-session Control Sheet and Global Settings: `75%–150%` **View Density** (`85% / 100% / 125%` presets + `5%` fine stepper with live logical-width preview), **Short-Screen Policy** (`Proportional Fit` vs `Preserve Width`), **1.5s Debounced Restore on Window Switch** vs **Restore on Disconnect**, **Follow Device Rotation**, **Disconnect Grace Period** (`Immediate / 15s / 60s`), per-app **Keep Original Layout** exclusions, `A− / 100% / A+` font zoom, and one-tap **Restore All Host Windows Now**.
+- **Mobile App Library & Chinese Pinyin Search (`HostAppLibraryCatalog.swift`, `WindowCatalog.cs`)**:
+  - Full **Running** (live MRU order, pinned favorites, per-app multi-window list including minimized/fullscreen/other-Space windows + New Window / Close / Quit / Force Quit) and **All Apps** (macOS app bundles & Windows Start Menu `.lnk` cold-launch) switcher with built-in **Chinese Pinyin full + initials search** (e.g. `wx` → 微信).
+- **Mobile Settings & Update UX Polish (`MainScreen.kt`, `MobileMainView.swift`, `AppUpdater.kt`)**:
+  - Fixed top-bar horizontal overflow on narrow phone screens, enlarged the Settings touch target to `36×36`, added a direct **Settings & Logs** shortcut inside the remote workspace Control Sheet, and improved Android in-app update cache bypass (`refresh=1`).
+
+#### 🧭 Redesigned 6-Tab Desktop Sidebar Navigation (macOS & Windows, all 10 languages)
+- **Clearer grouping & dedicated Settings page (`OpenUUApp.swift`, `WorkspaceMainView.swift`, `SettingsAndNetworkViews.swift`, `MainWindow.xaml`, `MainWindow.xaml.cs`)**:
+  - Reorganized the desktop left sidebar into two clean groups: **Daily Use** (`Remote Control`, `Devices`, `Link Check`) and **Configuration & Management** (`Security & Access`, `Network & Logs`, `Settings`), splitting the former **Security & Quality** tab so language, launch at login, video quality, synergy, and software updates live in a dedicated **Settings** page.
+
+#### 🩺 Plain-Language Link Health Diagnostics & AI Tuning Prompts (macOS, Windows & Rust Core)
+- **End-to-end link health inspection (`crates/openuu-core/src/ffi.rs`, `LinkDiagnosticsView.swift`, `LinkDiagnosisEvaluator.cs`)**:
+  - Added `DiagProbeRequest` / `DiagProbeResponse` non-evicting link telemetry probing with per-device report caching, dual-end **NAT Type (`Cone NAT` / `Symmetric NAT4` / `UDP Blocked`) + Public IPv6 readiness** badges, plain-language explanations for stutter/latency/blur, and one-click **Copy AI Optimization Prompt** templates for router IPv6/UPnP hole-punching and proxy (`Clash / Mihomo / Surge / Sing-box / v2rayN`) `DIRECT` + Fake-IP bypass rules across all 10 languages.
+
+#### 🐛 Stability & macOS Popover Fix
+- Classified WeChat multi-sticker popovers on macOS as non-activating `kind=2` overlays to prevent focus stealing.
+
+### 简体中文
+
+#### 📱 Snug 风格手机交互（手机端默认启用）、分层导航 Dock 与应用资源库（iOS、Android、手机网页端、macOS & Windows）
+- **竖屏分层「顶栏 40pt 窗口胶囊 + 底部 44pt 拇指输入 Dock」（`RemoteWorkspaceViews.swift`、`RemoteWorkspaceView.kt`）**：
+  - 彻底重构手机竖屏工作台（`< 600pt/dp`）：**顶部 40pt 导航栏**保留 `‹ 返回` + **全宽窗口胶囊**（展示应用图标、窗口标题与多窗口角标，移除易误触的小 `✕`；点击展开「当前打开窗口 + 应用资源库」统一面板，**左右轻扫直接快速切窗**）+ 右侧 `● 延迟 ⚙` 控制胶囊；**底部 44pt 拇指输入 Dock** 集中放置 `触控手势`、`原布局/自适应`、`键盘`、`右键`、`更多`。
+  - 平板与宽屏（`≥ 600pt/dp`）采用竖线分隔的三段式导航栏（导航区 `|` 窗口 Tab 区 `|` 工具区），仅在当前激活 Tab 显示关闭 `✕`。
+- **原物理屏就地缩放——绝不把打开的窗口挪到虚拟屏（`MobileViewportCoordinator.swift`、`MobileViewportCoordinator.cs`）**：
+  - macOS 与 Windows 被控端统一在**窗口当前所在的原物理屏幕 `visibleFrame` 内就地适配手机比例**（水平中心 + 顶边锚定），安全跳过 macOS 原生全屏空间，检测到电脑前用户手动拖拽窗口时自动礼让，并通过防崩溃账本（`mobile_viewport_restore.json`）在切窗、关闭、断开或异常重启后无损还原原尺寸与字号。
+- **正交双模式（窗口布局 × 触控手势，手机端默认启用 Snug 模式，覆盖 10 种语言）**：
+  - Android、iOS 与触控手机浏览器开箱默认启用 **「Snug 自适应手机窗口」+「单指 60/120 Hz 惯性滚动」**（滑行中轻点急停不误触），并可随时一键切换为 **「保持原窗口布局」**（完全不改动被控端窗口）、**「虚拟触控板」** 或 **「直接触控」**。
+  - 会话控制面板与全局设置均支持细调 Snug 参数：`75%–150%` **视野密度**（`85% / 100% / 125%` 预设 + `5%` 步进与实时逻辑宽度预览）、**电脑屏幕高度不足策略**（`等比缩放铺满` vs `优先保持宽度`）、**切窗 1.5s 防抖还原 / 断开统一还原**、**横竖屏旋转跟随**、**断线还原宽限期**（`立即 / 15s / 60s`）、单应用「保持原布局」白名单、`A− / 100% / A+` 远端字号缩放以及一键 **「立即还原被控端所有窗口」**。
+- **手机端「应用资源库」与中文拼音搜索（`HostAppLibraryCatalog.swift`、`WindowCatalog.cs`）**：
+  - 内置 **「运行中」**（实时 MRU 排序、常用置顶、单应用多窗口含最小化/全屏/跨桌面空间管理及新建/关闭/退出/强退）与 **「全部应用」**（macOS 应用目录与 Windows 开始菜单 `.lnk` 一键冷启动），支持**中文全拼与首字母搜索**（如 `wx` → 微信）。
+- **移动端设置入口与更新体验优化（`MainScreen.kt`、`MobileMainView.swift`、`AppUpdater.kt`）**：
+  - 修复窄屏首页顶栏挤压问题并将设置按钮热区扩大至 `36×36`，在远端会话控制抽屉中新增直达 **「设置与日志」** 的快捷入口，优化 Android 检查更新缓存绕过体验。
+
+#### 🧭 桌面端左侧导航栏重构为 6 项分区菜单（macOS & Windows，覆盖全部 10 种语言）
+- **清晰分区与独立「设置」页（`OpenUUApp.swift`、`WorkspaceMainView.swift`、`SettingsAndNetworkViews.swift`、`MainWindow.xaml`、`MainWindow.xaml.cs`）**：
+  - 将 macOS 与 Windows 桌面端左侧菜单统一调整为 **日常使用区**（`远程控制`、`设备列表`、`链路检测`）与 **配置与管理区**（`安全与权限`、`网络与日志`、`设置`），拆解原「安全与画质」页面，让语言、开机自启、画质协同与软件更新一目了然。
+
+#### 🩺 通俗化「链路健康检测」与 AI 调优提示词（macOS、Windows & Rust 核心层）
+- **端到端链路探针与白话体检报告（`crates/openuu-core/src/ffi.rs`、`LinkDiagnosticsView.swift`、`LinkDiagnosisEvaluator.cs`）**：
+  - 新增 `DiagProbeRequest` / `DiagProbeResponse` 非抢占链路探测，支持按设备记忆检测报告、双端 **NAT 类型（锥形 NAT / 对称型 NAT4 / UDP 受限）+ 公网 IPv6 状态** 对比徽章、白话解读卡顿/高延迟/模糊原因，并提供一键复制 **路由器 IPv6/UPnP 打洞提示词** 与 **代理软件（Clash / Mihomo / Surge / Sing-box / v2rayN）DIRECT 直连分流 + Fake-IP 绕过提示词**（覆盖 10 种语言）。
+
+#### 🐛 稳定性与 macOS 弹窗修复
+- 修复 macOS 端微信多表情浮层被误判抢占焦点的问题，归类为非激活 `kind=2` 覆盖层。
+
+---
+
 ## [v0.9.0-exp.4] - 2026-12-07 (Beta Pre-release / 测试分支 `feat/snug-mobile-interaction`)
 
 ### English
