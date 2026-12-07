@@ -82,8 +82,8 @@ public static class OpenUUServiceConstants
             return;
         }
 
-        string srcIdentity = Path.Combine(userDir, "device_config.json");
-        string dstIdentity = Path.Combine(ProgramDataConfigDir, "device_config.json");
+        string srcIdentity = Path.Combine(userDir, "identity.json");
+        string dstIdentity = Path.Combine(ProgramDataConfigDir, "identity.json");
         if (!File.Exists(dstIdentity) && File.Exists(srcIdentity))
         {
             try

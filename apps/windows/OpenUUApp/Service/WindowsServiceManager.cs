@@ -507,6 +507,18 @@ public static class WindowsServiceManager
             if (string.Equals(args[i], "--migrate-from", StringComparison.OrdinalIgnoreCase))
                 migrateFrom = args[i + 1];
         }
+
+        // Ask any running interactive OpenUU GUI in this session to release UDP 39481 cleanly before service start.
+        try
+        {
+            using var ev = EventWaitHandle.OpenExisting(@"Local\OpenUU.TakeoverExit.v1");
+            ev.Set();
+            Thread.Sleep(600);
+        }
+        catch
+        {
+        }
+
         bool ok = InstallOrUpdateAndStart(Environment.ProcessPath, migrateFrom, out string? err);
         OpenUUServiceConstants.AppendSupervisorLog(ok
             ? "CLI --install-service succeeded."

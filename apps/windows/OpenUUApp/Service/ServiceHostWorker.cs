@@ -471,7 +471,7 @@ public sealed class ServiceHostWorker : IDisposable
                 var apps = WindowCatalog.BuildHostAppSummaries();
                 _hostBridge.SendAppList(apps);
                 OpenUULogger.Shared.Info("HOST", $"sent app list count={apps.Count} system={_runningAsSystem}");
-                _dispatcher.BeginInvoke(() =>
+                _ = _dispatcher.BeginInvoke(() =>
                 {
                     _notificationMonitor.UpdateWatchedApps(
                         apps.Where(a => a.BundleId != MultiWindowCaptureManager.FullDesktopBundleId)
