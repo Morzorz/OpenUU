@@ -34,7 +34,7 @@
   <meta property="og:image" content="https://openuu.1kb.ren/assets/single-window-mode.webp" />
   <meta name="twitter:card" content="summary_large_image" />
 
-  <link rel="stylesheet" href="/styles.css?v=20261205-4" />
+  <link rel="stylesheet" href="/styles.css?v=20261207-1" />
 </head>
 <body>
   <!-- ========================================================================
@@ -123,9 +123,9 @@
          ====================================================================== -->
     <section class="hero">
       <div class="container">
-        <a href="#web-client" class="hero-announce">
+        <a href="#mobile" class="hero-announce">
           <i class="live-dot" aria-hidden="true"></i>
-          <span data-i18n="hero.announce">v0.8.0 · 正式支持浏览器免安装远控 ›</span>
+          <span data-i18n="hero.announce">v0.9.0 · Snug 风格手机交互、6 项桌面侧栏与链路检测 ›</span>
         </a>
 
         <h1 data-i18n-html="hero.h1">把另一台电脑上的软件，<br />直接拉到眼前用。</h1>
@@ -786,18 +786,19 @@
         </div>
 
         <!-- Phone & Tablet Card -->
-        <div class="mobile-showcase">
+        <div class="mobile-showcase" id="mobile">
           <div>
             <h3 class="mobile-showcase-title" data-i18n="mob.h3">
-              出门用手机控电脑，桌前也能用电脑直接控安卓手机
+              用手机操作电脑，窗口自动适配手机屏幕
             </h3>
             <p class="mobile-showcase-desc" data-i18n="mob.desc">
-              在路上拿 iPhone、iPad 或安卓随时连回 Mac / Windows 处理急事；坐在电脑前，也能把安卓手机画面直接拉成桌面上的独立竖屏窗口，免 Root 点击滑动与回消息。
+              iPhone、iPad、安卓和手机浏览器默认使用 Snug 风格触控工作台：电脑上的窗口在原来的显示器上就地按手机比例调整，断开后自动还原。坐在电脑前，也能把安卓手机的 App 拉成桌面上的独立窗口。
             </p>
             <ul class="mobile-points">
-              <li data-i18n-html="mob.p1"><strong>安卓免 Root 被控上线：</strong>开启无障碍与录屏后，电脑鼠标点击拖拽、滚轮滑动、本地中文输入法打字与内录声音同步全可用</li>
-              <li data-i18n-html="mob.p2"><strong>用手机控电脑：</strong>横屏自动铺满无黑边，像浏览器标签页一样切换多个电脑窗口，右键菜单原位弹出</li>
-              <li data-i18n-html="mob.p3"><strong>应用直达与文件互传：</strong>电脑端可一键拉起手机已安装 App，手机相册与电脑文件、双向剪贴板随时互传</li>
+              <li data-i18n-html="mob.p1"><strong>就地适配，不挪窗口：</strong>Mac 与 Windows 被控端在原物理屏上调整窗口尺寸，绝不移到虚拟屏；切窗、断开或异常退出后自动还原原尺寸与字号</li>
+              <li data-i18n-html="mob.p2"><strong>分层导航：</strong>竖屏顶部 40pt 窗口胶囊（点开切换面板、左右轻扫切窗），底部 44pt 拇指 Dock 放键盘、右键和手势切换；平板使用三段式导航栏</li>
+              <li data-i18n-html="mob.p3"><strong>应用资源库：</strong>「运行中」按最近使用排序并管理每个窗口，「全部应用」直接启动已安装软件，支持拼音与首字母搜索（wx → 微信）</li>
+              <li data-i18n-html="mob.p4"><strong>安卓免 Root 被控：</strong>在电脑上点击、拖拽、滚动、用本机输入法打字，多个手机 App 可同时拉成独立窗口</li>
             </ul>
           </div>
 
@@ -812,19 +813,53 @@
               </div>
               <div class="pad-content">
                 <div>
-                  <div class="pad-gest-title" data-i18n="mob.gest_title">专为触屏优化的顺手手势</div>
+                  <div class="pad-gest-title" data-i18n="mob.gest_title">窗口布局 × 触控手势，自由组合</div>
                   <div class="pad-gest-desc" data-i18n="mob.gest_desc">
-                    既可以直接用手指点屏幕，也可以切换成笔记本一样的「虚拟触控板」精细移动鼠标指针。
+                    窗口布局和触控方式分开设置，会话中随时切换。
                   </div>
                 </div>
                 <div class="gesture-chips">
-                  <span class="g-chip" data-i18n="mob.g1">双指轻点 = 鼠标右键</span>
-                  <span class="g-chip" data-i18n="mob.g2">双指捏合 = 放大看清小字</span>
-                  <span class="g-chip" data-i18n="mob.g3">长按拖动 = 拖文件 / 选文字</span>
-                  <span class="g-chip" data-i18n="mob.g4">三指轻点 = 呼出中文键盘</span>
+                  <span class="g-chip" data-i18n="mob.g1">Snug 自适应窗口</span>
+                  <span class="g-chip" data-i18n="mob.g2">单指滚动 · 60/120 Hz</span>
+                  <span class="g-chip" data-i18n="mob.g3">虚拟触控板</span>
+                  <span class="g-chip" data-i18n="mob.g4">直接触控</span>
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+
+        <!-- v0.9 desktop workspace, link diagnostics, Windows service -->
+        <div class="cards-3 cards-follow">
+          <div class="soft-card">
+            <svg class="feat-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+            </svg>
+            <h3 data-i18n="why.c4_h3">看得懂的链路检测</h3>
+            <p data-i18n="why.c4_p">
+              不打断当前会话，用白话说明走的是直连还是中继、卡顿和模糊的原因。双端对比 NAT 类型与公网 IPv6，一键复制 AI 提示词，用来调路由器 IPv6 / UPnP，或给 Clash、Mihomo、Surge、Sing-box、v2rayN 加直连与 Fake-IP 绕过规则。
+            </p>
+          </div>
+
+          <div class="soft-card">
+            <svg class="feat-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2"/>
+              <line x1="9" y1="3" x2="9" y2="21"/>
+            </svg>
+            <h3 data-i18n="why.c5_h3">6 项侧栏的桌面工作台</h3>
+            <p data-i18n="why.c5_p">
+              Mac 与 Windows 侧栏分为日常使用（远程控制、设备列表、链路检测）和配置管理（安全与权限、网络与日志、设置）两组。支持开机自启，以及启动后自动开启被控。
+            </p>
+          </div>
+
+          <div class="soft-card">
+            <svg class="feat-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            </svg>
+            <h3 data-i18n="why.c6_h3">Windows 锁屏也能远控</h3>
+            <p data-i18n="why.c6_p">
+              可选安装 SYSTEM 后台服务：开机即可被连接，Win+L 锁屏时远程唤醒并输入密码或 PIN，UAC 提权弹窗也能直接点。
+            </p>
           </div>
         </div>
       </div>
@@ -836,7 +871,7 @@
     <section class="web-band" id="web-client">
       <div class="container web-band-inner">
         <div class="web-copy">
-          <span class="web-eyebrow"><i class="live-dot" aria-hidden="true"></i><span data-i18n="web.eyebrow">v0.8.0 新功能 · OpenUU Web</span></span>
+          <span class="web-eyebrow"><i class="live-dot" aria-hidden="true"></i><span data-i18n="web.eyebrow">OpenUU Web · WASM + WebRTC P2P</span></span>
           <h2 data-i18n="web.h2">不装软件，打开浏览器就能远控</h2>
           <p class="web-sub" data-i18n="web.sub">在任意电脑的浏览器里输入 9 位设备代码，连上家里或公司已安装 OpenUU 的电脑。</p>
 
@@ -1002,7 +1037,7 @@
                 <span class="rec-tag" hidden data-i18n="dl.rec">适合当前设备</span>
               </div>
               <p class="dl-desc" data-i18n="dl.win_desc">
-                既能控制别的 Mac / Windows 电脑，也能让别的设备连回来。同时提供标准安装版与免安装便携版，适合 Windows 10 / 11（64 位）。
+                既能控制别的 Mac / Windows 电脑，也能让别的设备连回来。可选 SYSTEM 后台服务，锁屏和 UAC 弹窗也能远控。提供安装版与便携版，适合 Windows 10 / 11（64 位）。
               </p>
               <p class="dl-fallback-note" id="win-fallback-note">当前提供 v0.8.1，v0.8.3 Windows 版即将上传</p>
             </div>
@@ -1262,7 +1297,7 @@
     </div>
   </footer>
 
-  <script src="/i18n.js?v=20261205-4" defer></script>
-  <script src="/app.js?v=20261205-4" defer></script>
+  <script src="/i18n.js?v=20261207-1" defer></script>
+  <script src="/app.js?v=20261207-1" defer></script>
 </body>
 </html>

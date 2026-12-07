@@ -2351,7 +2351,12 @@ html[data-lang="ru"] .dock-chat-svg {
 }
 
 /* Mobile / Tablet Highlight Card */
+.cards-follow {
+  margin-top: 22px;
+}
+
 .mobile-showcase {
+  scroll-margin-top: 84px;
   margin-top: 22px;
   background: var(--card);
   border: 1px solid var(--line);

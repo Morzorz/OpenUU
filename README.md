@@ -22,6 +22,8 @@
   <b><a href="https://github.com/onekb/OpenUU/releases/latest">Download</a></b> ·
   <b><a href="https://openuu.1kb.ren/web/">Open in Browser →</a></b> ·
   <a href="#single-app-window-mode">Single-App Windows</a> ·
+  <a href="#mobile-snug-style-touch-workspace">Mobile</a> ·
+  <a href="#desktop-app">Desktop App</a> ·
   <a href="#quick-start">Quick Start</a> ·
   <a href="#platforms-and-download">Platforms</a> ·
   <a href="#browser-web-client">Web Client</a> ·
@@ -64,16 +66,18 @@ What that looks like day to day:
 
 ---
 
-## Quick Start
+## Mobile: Snug-Style Touch Workspace
 
-1. **Turn on Host Mode on the device you want to control** (Mac, Windows PC or Android device). On macOS, grant **Screen Recording** and **Accessibility** the first time; Windows needs no setup.
-2. **Connect from a controller.** Use the native OpenUU app (Mac, Windows, iOS or Android), or open [openuu.1kb.ren/web](https://openuu.1kb.ren/web/) in a browser. The controller needs nothing installed; the host still needs OpenUU.
-   - **Same LAN**: pick the discovered device and enter its access password.
-   - **Over the internet**: enter the host's 9-digit device code and password, or paste its `openuu://` connection ticket.
-3. **Open a single app window or the full desktop.** Trusted devices reconnect without asking for the password again.
+On iOS, Android and touch-capable mobile browsers, OpenUU opens remote sessions in a Snug-style workspace designed for driving a desktop from a phone. It is the default on mobile.
+
+- **Layered portrait navigation.** On phones (`< 600pt/dp`), a **40pt top capsule** shows the active window with its app icon and window count. Tap it to open the window and App Library switcher, or swipe it left or right to cycle windows. A **44pt bottom thumb dock** holds `Touch Gesture`, `Window Layout`, `Keyboard`, `Right-Click` and `More`. Tablets and wide screens (`≥ 600pt/dp`) get a single 3-zone bar: `Navigation | Window Tabs | Tools`.
+- **In-place window fitting on the host.** In **Snug Adaptive Fit**, the macOS or Windows host resizes the focused window to the phone's aspect ratio **on the physical monitor it is already on**. Open windows are never moved to a virtual display. Fitting skips macOS full-screen Spaces and backs off when someone at the computer drags or resizes the window. Original frames and font-zoom steps are written to a crash-safe ledger (`mobile_viewport_restore.json`) and restored on window switch, on disconnect, or at the next host launch after a crash.
+- **Window Layout and Touch Gesture are independent.** Window Layout is `Snug Adaptive Fit` or `Original Layout` (host windows are left untouched). Touch Gesture is `Touch Scroll` (one-finger 60/120 Hz inertial scrolling; a tap stops the coast without clicking), `Virtual Trackpad`, or `Direct Touch`. Any combination works, and both can be changed mid-session.
+- **Configurable Snug parameters.** In the session control sheet or in global Settings: `75%–150%` view density (`85% / 100% / 125%` presets plus `5%` steps with a live logical-width preview), short-screen policy (`Proportional Fit` or `Preserve Width`), restore on window switch (1.5 s debounce) or on disconnect, follow device rotation, disconnect grace period (`Immediate / 15s / 60s`), per-app **Keep Original Layout** exclusions, `A− / 100% / A+` remote font zoom, and **Restore All Host Windows Now**.
+- **Mobile App Library.** **Running** lists apps in live MRU order with pinned favorites and every window of each app, including minimized, full-screen and other-Space windows, with New Window / Close / Quit / Force Quit. **All Apps** cold-launches installed apps (macOS app bundles, Windows Start Menu shortcuts). Search accepts Chinese Pinyin, full or initials (`wx` → 微信).
 
 <details>
-<summary><b>Touch gestures on iOS and Android</b></summary>
+<summary><b>Touch gesture reference (iOS and Android)</b></summary>
 
 <br />
 
@@ -88,6 +92,29 @@ What that looks like day to day:
 | **Three-finger vertical swipe** | Show or hide the top window bar / toggle fullscreen |
 
 </details>
+
+---
+
+## Desktop App
+
+The macOS and Windows apps are both controller and host, and ship in 10 languages.
+
+- **6-tab sidebar.** Daily use: `Remote Control`, `Devices`, `Link Check`. Configuration: `Security & Access` (system permissions, Windows service status, trusted devices), `Network & Logs` (coordination and relay settings, logs), and `Settings` (language, startup, video quality, audio and input sync, updates).
+- **Launch at Login and Auto-Start Host.** macOS registers a login item through `SMAppService`; Windows switches the service start type, or uses a highest-privilege logon task in portable mode. A second toggle turns Host Mode on at launch, so an unattended machine is reachable after a reboot.
+- **Plain-language Link Check.** Probes a device without interrupting active sessions and explains the path (LAN / P2P / relay), latency, jitter, packet loss, frame pacing and image clarity in plain words. Reports are kept per device. Badges compare **NAT type** (`Cone NAT` / `Symmetric NAT4` / `UDP Blocked`) and **public IPv6** availability on both ends. One click copies an AI prompt for enabling IPv6 / UPnP on your router, or for adding `DIRECT` and Fake-IP bypass rules to `Clash / Mihomo / Surge / Sing-box / v2rayN`.
+- **Windows `SYSTEM` service and lock-screen control.** The optional `OpenUUService` runs the host as `NT AUTHORITY\SYSTEM`, starts at boot, and follows the input desktop across `Win+L` and UAC prompts, so you can wake the lock screen and type a password or PIN remotely. Install it from Setup or from **Settings**.
+
+---
+
+## Quick Start
+
+1. **Turn on Host Mode on the device you want to control** (Mac, Windows PC or Android device). On macOS, grant **Screen Recording** and **Accessibility** the first time; Windows needs no setup.
+2. **Connect from a controller.** Use the native OpenUU app (Mac, Windows, iOS or Android), or open [openuu.1kb.ren/web](https://openuu.1kb.ren/web/) in a browser. The controller needs nothing installed; the host still needs OpenUU.
+   - **Same LAN**: pick the discovered device and enter its access password.
+   - **Over the internet**: enter the host's 9-digit device code and password, or paste its `openuu://` connection ticket.
+3. **Open a single app window or the full desktop.** Trusted devices reconnect without asking for the password again.
+
+If a connection is slow or stuck on the relay, open **Link Check** in the desktop app for a diagnosis.
 
 ---
 
@@ -165,8 +192,9 @@ Install `OpenUU-*-iOS-unsigned.ipa` with **AltStore**, **SideStore**, **Sideload
 ## Key Features
 
 - **60 FPS hardware video and remote audio.** H.264 / HEVC hardware encode and decode up to **60 FPS**, with no paid tiers. 48 kHz stereo audio without a virtual audio driver.
-- **Direct Connection Racing.** Hosts on the same LAN are discovered automatically. Over the internet OpenUU races **LAN QUIC → public IPv6 / port-forward → P2P NAT traversal (WebRTC P2P in the browser) → encrypted relay**. It reads LAN addresses straight from the OS network interfaces, so a TUN/VPN proxy such as Clash or Surge doesn't hide them.
-- **Orthogonal mobile window layout & touch gestures.** On iOS, Android and mobile browsers, OpenUU defaults to **Snug Adaptive Window Fit** paired with **Touch Scroll** (resizing the active macOS or Windows window **in place on its original physical display** without moving open windows onto a virtual screen, supporting configurable `75%–150%` view density, short-screen proportional/width policy, `A−/A+` font zoom, per-app exclusions, and crash-safely restoring every desktop window's original frame and font size on switch or disconnect), and lets you switch anytime to **Original Window Layout** (never alters host window sizes). Portrait phones separate a clean **top window-capsule bar** (tap for unified window + App Library switcher, swipe left/right to cycle windows) from a **bottom thumb input dock**. Pair either layout mode with **Touch Scroll** (60/120 Hz one-finger inertia with tap-to-brake), **Virtual Trackpad**, or **Direct Touch**, and launch or manage running and installed apps via the App Library (pinned apps, MRU order, per-app windows, and Pinyin search).
+- **5-layer connection fallback.** Hosts on the same LAN are discovered automatically. Over the internet OpenUU tries **LAN QUIC → public IPv6 / port-forward → STUN / UDP hole punching (WebRTC P2P in the browser) → self-hosted relay → public relay** and keeps the fastest path that works. LAN addresses are read straight from the OS network interfaces, so a TUN/VPN proxy such as Clash or Surge doesn't hide them.
+- **No server of your own required.** There is no account to create, and connections work out of the box through the default public coordination and relay nodes. The Web Client reuses those nodes and needs no extra TURN or signaling server. If you'd rather keep everything on your own infrastructure, both services are [self-hostable](#self-hosting).
+- **Mobile workspace.** Snug-style touch workspace on iOS, Android and mobile browsers, with in-place window fitting on the host. See [Mobile](#mobile-snug-style-touch-workspace).
 - **Cross-OS shortcuts.** `Ctrl` and `⌘ Command` map automatically between macOS and Windows.
 - **10 languages, Stable and Beta channels.** The four native clients and the website speak Simplified Chinese, Traditional Chinese, English, Japanese, Korean, German, Spanish, French, Portuguese (Brazil) and Russian, switchable without a restart. The Web Client is in Simplified Chinese and English. Pick the **Stable** or **Beta** update channel in Settings.
 - **End-to-end security.** TLS 1.3 with Ed25519 channel-bound authentication, a zero-knowledge PIN proof (WebRTC DTLS in the browser), lockout after repeated wrong passwords, trusted-device lists, and optional virtual display isolation.
@@ -175,7 +203,7 @@ Install `OpenUU-*-iOS-unsigned.ipa` with **AltStore**, **SideStore**, **Sideload
 
 ## Self-Hosting
 
-OpenUU works over the internet with the default public nodes. To run your own signaling and relay servers, pick one of two setups:
+OpenUU works over the internet with the default public nodes, so you don't need a server to get started. To run your own signaling and relay servers, pick one of two setups:
 
 1. **Cloudflare Workers + D1**: serverless, fits in Cloudflare's free tier. See [`deploy/cloudflare-worker/README.md`](./deploy/cloudflare-worker/README.md).
 2. **Docker Compose on a VPS**: runs on a 1 vCPU / 1 GB server. See [`deploy/README.md`](./deploy/README.md).
@@ -267,7 +295,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
 
 ## Acknowledgments
 
-Special thanks to **Snug** — OpenUU's mobile interaction design (including adaptive mobile window fitting, one-finger inertial touch scrolling, and mobile-first remote app navigation) drew direct inspiration from Snug's interaction model.
+Special thanks to **Snug**. OpenUU's mobile interaction design, including adaptive window fitting, one-finger inertial scrolling and the layered phone navigation, draws directly on Snug's interaction model.
 
 ---
 
