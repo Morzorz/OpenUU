@@ -281,6 +281,7 @@ public static partial class WindowCatalog
         int myPid = Environment.ProcessId;
         var expandedPids = Win32Interop.ExpandDescendantPids(sharedPids);
         var results = new List<ShareableWindowItem>();
+        int zIndex = 0;
 
         Win32Interop.EnumWindowsProc enumProc = (hwnd, _) =>
         {

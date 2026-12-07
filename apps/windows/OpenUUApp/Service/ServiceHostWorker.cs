@@ -470,7 +470,7 @@ public sealed class ServiceHostWorker : IDisposable
         _hostBridge.UpdateHostDiagState(
             activeStreams: (uint)Math.Max(0, _activeStreamCount),
             targetFps: (uint)Math.Max(15, _cfg.TargetFps),
-            dynamicResEnabled: _cfg.DynamicRes,
+            dynamicResEnabled: _cfg.DynamicResolutionBoost,
             hasScreenPermission: true,
             hasInputPermission: true
         );
