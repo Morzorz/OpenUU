@@ -25,6 +25,7 @@ public enum SidebarTab
 {
     RemoteHome,
     DeviceList,
+    LinkDiagnostics,
     SecurityQuality,
     NetworkLogs
 }
@@ -35,6 +36,7 @@ public static class SidebarTabExtensions
     {
         SidebarTab.RemoteHome => L10n.T("nav.remote"),
         SidebarTab.DeviceList => L10n.T("nav.devices"),
+        SidebarTab.LinkDiagnostics => L10n.T("nav.diagnostics"),
         SidebarTab.SecurityQuality => L10n.T("nav.security"),
         SidebarTab.NetworkLogs => L10n.T("nav.network"),
         _ => L10n.T("nav.remote")
@@ -44,6 +46,7 @@ public static class SidebarTabExtensions
     {
         SidebarTab.RemoteHome => L10n.T("nav.remote_sub"),
         SidebarTab.DeviceList => L10n.T("nav.devices_sub"),
+        SidebarTab.LinkDiagnostics => L10n.T("nav.diagnostics_sub"),
         SidebarTab.SecurityQuality => L10n.T("nav.security_sub"),
         SidebarTab.NetworkLogs => L10n.T("nav.network_sub"),
         _ => ""
@@ -242,6 +245,24 @@ public sealed class IdentitySnapshotModel
     public List<TrustedPeerModel> TrustedPeers { get; set; } = new();
 }
 
+public sealed class RemoteAppWindowBrief
+{
+    [JsonPropertyName("window_id")]
+    public uint WindowId { get; set; }
+
+    [JsonPropertyName("title")]
+    public string Title { get; set; } = "";
+
+    [JsonPropertyName("is_minimized")]
+    public bool IsMinimized { get; set; }
+
+    [JsonPropertyName("is_fullscreen")]
+    public bool IsFullscreen { get; set; }
+
+    [JsonPropertyName("location_hint")]
+    public string LocationHint { get; set; } = "";
+}
+
 public sealed class RemoteAppSummary
 {
     [JsonPropertyName("bundle_id")]
@@ -258,6 +279,27 @@ public sealed class RemoteAppSummary
 
     [JsonPropertyName("icon_png_b64")]
     public string? IconPngB64 { get; set; }
+
+    [JsonPropertyName("is_installed_only")]
+    public bool IsInstalledOnly { get; set; }
+
+    [JsonPropertyName("mru_rank")]
+    public uint MruRank { get; set; }
+
+    [JsonPropertyName("windows")]
+    public List<RemoteAppWindowBrief> Windows { get; set; } = new();
+
+    [JsonPropertyName("english_name")]
+    public string EnglishName { get; set; } = "";
+
+    [JsonPropertyName("cannot_quit")]
+    public bool CannotQuit { get; set; }
+
+    [JsonPropertyName("zoom_steps")]
+    public int ZoomSteps { get; set; }
+
+    [JsonPropertyName("is_zoomable")]
+    public bool IsZoomable { get; set; }
 
     [JsonIgnore]
     public string UniqueId => $"{BundleId}-{Pid}";
@@ -357,6 +399,12 @@ public sealed class ControlEventMessage
     [JsonPropertyName("is_continuous")]
     public bool? IsContinuous { get; set; }
 
+    [JsonPropertyName("scroll_phase")]
+    public uint? ScrollPhase { get; set; }
+
+    [JsonPropertyName("momentum_phase")]
+    public uint? MomentumPhase { get; set; }
+
     [JsonPropertyName("key_code")]
     public uint? KeyCode { get; set; }
 
@@ -432,6 +480,48 @@ public sealed class ControlEventMessage
     [JsonPropertyName("remote_addr")]
     public string? RemoteAddr { get; set; }
 
+    [JsonPropertyName("peer_os")]
+    public string? PeerOs { get; set; }
+
+    [JsonPropertyName("include_installed")]
+    public bool? IncludeInstalled { get; set; }
+
+    [JsonPropertyName("enabled")]
+    public bool? Enabled { get; set; }
+
+    [JsonPropertyName("canvas_width_pt")]
+    public float? CanvasWidthPt { get; set; }
+
+    [JsonPropertyName("canvas_height_pt")]
+    public float? CanvasHeightPt { get; set; }
+
+    [JsonPropertyName("device_pixel_ratio")]
+    public float? DevicePixelRatio { get; set; }
+
+    [JsonPropertyName("preferred_base_width")]
+    public uint? PreferredBaseWidth { get; set; }
+
+    [JsonPropertyName("device_kind")]
+    public string? DeviceKind { get; set; }
+
+    [JsonPropertyName("target_window_id")]
+    public uint? TargetWindowId { get; set; }
+
+    [JsonPropertyName("font_zoom_delta")]
+    public int? FontZoomDelta { get; set; }
+
+    [JsonPropertyName("has_default_zoom_override")]
+    public bool? HasDefaultZoomOverride { get; set; }
+
+    [JsonPropertyName("default_zoom_steps")]
+    public int? DefaultZoomSteps { get; set; }
+
+    [JsonPropertyName("action")]
+    public int? Action { get; set; }
+
+    [JsonPropertyName("pid")]
+    public uint? Pid { get; set; }
+
     [JsonPropertyName("audio_enabled")]
     public bool? AudioEnabled { get; set; }
 
@@ -501,3 +591,105 @@ public sealed record VideoStreamTelemetry(
     int SkippedBurstFrames,
     long UpdatedAtTicks
 );
+
+public sealed class LinkDiagReportModel
+{
+    [JsonPropertyName("ok")]
+    public bool Ok { get; set; }
+
+    [JsonPropertyName("error")]
+    public string Error { get; set; } = "";
+
+    [JsonPropertyName("is_live_session")]
+    public bool IsLiveSession { get; set; }
+
+    [JsonPropertyName("host_name")]
+    public string HostName { get; set; } = "";
+
+    [JsonPropertyName("host_os")]
+    public string HostOs { get; set; } = "";
+
+    [JsonPropertyName("link_mode")]
+    public string LinkMode { get; set; } = "lan";
+
+    [JsonPropertyName("transport_protocol")]
+    public string TransportProtocol { get; set; } = "";
+
+    [JsonPropertyName("remote_addr")]
+    public string RemoteAddr { get; set; } = "";
+
+    [JsonPropertyName("is_ipv6")]
+    public bool IsIpv6 { get; set; }
+
+    [JsonPropertyName("local_has_ipv6")]
+    public bool LocalHasIpv6 { get; set; }
+
+    [JsonPropertyName("local_tun_detected")]
+    public bool LocalTunDetected { get; set; }
+
+    [JsonPropertyName("local_tun_interface")]
+    public string LocalTunInterface { get; set; } = "";
+
+    [JsonPropertyName("local_proxy_detected")]
+    public bool LocalProxyDetected { get; set; }
+
+    [JsonPropertyName("local_proxy_detail")]
+    public string LocalProxyDetail { get; set; } = "";
+
+    [JsonPropertyName("local_nat_type")]
+    public string LocalNatType { get; set; } = "unknown";
+
+    [JsonPropertyName("remote_nat_type")]
+    public string RemoteNatType { get; set; } = "unknown";
+
+    [JsonPropertyName("remote_has_ipv6")]
+    public bool RemoteHasIpv6 { get; set; }
+
+    [JsonPropertyName("remote_has_public_ipv4")]
+    public bool RemoteHasPublicIpv4 { get; set; }
+
+    [JsonPropertyName("same_lan_subnet_missed")]
+    public bool SameLanSubnetMissed { get; set; }
+
+    [JsonPropertyName("candidate_paths_count")]
+    public uint CandidatePathsCount { get; set; }
+
+    [JsonPropertyName("rtt_min_ms")]
+    public uint RttMinMs { get; set; }
+
+    [JsonPropertyName("rtt_avg_ms")]
+    public uint RttAvgMs { get; set; }
+
+    [JsonPropertyName("rtt_max_ms")]
+    public uint RttMaxMs { get; set; }
+
+    [JsonPropertyName("jitter_ms")]
+    public uint JitterMs { get; set; }
+
+    [JsonPropertyName("loss_percent")]
+    public float LossPercent { get; set; }
+
+    [JsonPropertyName("handshake_ms")]
+    public uint HandshakeMs { get; set; }
+
+    [JsonPropertyName("downlink_mbps")]
+    public float DownlinkMbps { get; set; }
+
+    [JsonPropertyName("probe_supported")]
+    public bool ProbeSupported { get; set; }
+
+    [JsonPropertyName("host_target_fps")]
+    public uint HostTargetFps { get; set; }
+
+    [JsonPropertyName("host_dynamic_res")]
+    public bool HostDynamicRes { get; set; }
+
+    [JsonPropertyName("host_screen_perm_ok")]
+    public bool HostScreenPermOk { get; set; }
+
+    [JsonPropertyName("host_input_perm_ok")]
+    public bool HostInputPermOk { get; set; }
+
+    [JsonPropertyName("host_active_streams")]
+    public uint HostActiveStreams { get; set; }
+}

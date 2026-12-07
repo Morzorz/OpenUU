@@ -20,6 +20,8 @@ public sealed unsafe class OpenUUBridge : IDisposable
     private static readonly OpenUUNativeMethods.AudioCallback StaticAudioCb = OnAudioTrampoline;
     private static readonly OpenUUNativeMethods.StatusCallback StaticStatusCb = OnStatusTrampoline;
     private static readonly OpenUUNativeMethods.StatusCallback StaticProbeCb = OnProbeTrampoline;
+    private static readonly OpenUUNativeMethods.StatusCallback StaticDiagProgressCb = OnDiagProgressTrampoline;
+    private static readonly OpenUUNativeMethods.StatusCallback StaticDiagResultCb = OnDiagResultTrampoline;
 
     private IntPtr _runtime;
     private GCHandle _selfHandle;
@@ -30,6 +32,8 @@ public sealed unsafe class OpenUUBridge : IDisposable
     public Action<EncodedAudioPacket>? OnAudioFrame { get; set; }
     public Action<string>? OnStatus { get; set; }
     public Action<List<DeviceProbeResultModel>>? OnProbeResults { get; set; }
+    public Action<string>? OnDiagProgress { get; set; }
+    public Action<LinkDiagReportModel>? OnDiagResult { get; set; }
 
     public OpenUUBridge(string? deviceName = null, string? configDir = null)
     {
@@ -257,6 +261,74 @@ public sealed unsafe class OpenUUBridge : IDisposable
     {
         if (!_disposed && _runtime != IntPtr.Zero)
             OpenUUNativeMethods.openuu_disconnect(_runtime);
+    }
+
+    public void UpdateHostDiagState(
+        uint activeStreams,
+        uint targetFps,
+        bool dynamicResEnabled,
+        bool hasScreenPermission = true,
+        bool hasInputPermission = true
+    )
+    {
+        if (_disposed || _runtime == IntPtr.Zero) return;
+        OpenUUNativeMethods.openuu_update_host_diag_state(
+            _runtime,
+            activeStreams,
+            targetFps,
+            dynamicResEnabled,
+            hasScreenPermission,
+            hasInputPermission
+        );
+    }
+
+    public void CancelDiagnosis()
+    {
+        if (!_disposed && _runtime != IntPtr.Zero)
+            OpenUUNativeMethods.openuu_cancel_diagnosis(_runtime);
+    }
+
+    public bool DiagnoseActiveSession(Action<string> onProgress, Action<LinkDiagReportModel> onResult)
+    {
+        if (_disposed || _runtime == IntPtr.Zero) return false;
+        OnDiagProgress = onProgress;
+        OnDiagResult = onResult;
+        int rc = OpenUUNativeMethods.openuu_diagnose_active_session(
+            _runtime,
+            StaticDiagProgressCb,
+            StaticDiagResultCb,
+            GCHandle.ToIntPtr(_selfHandle)
+        );
+        return rc == 0;
+    }
+
+    public bool DiagnoseTarget(
+        string target,
+        ushort defaultPort,
+        string pin,
+        Action<string> onProgress,
+        Action<LinkDiagReportModel> onResult
+    )
+    {
+        if (_disposed || _runtime == IntPtr.Zero) return false;
+        OnDiagProgress = onProgress;
+        OnDiagResult = onResult;
+        var targetBytes = ToNullTerminatedUtf8(target);
+        var pinBytes = ToNullTerminatedUtf8(pin);
+        fixed (byte* pTarget = targetBytes)
+        fixed (byte* pPin = pinBytes)
+        {
+            int rc = OpenUUNativeMethods.openuu_diagnose_target(
+                _runtime,
+                pTarget,
+                defaultPort,
+                pPin,
+                StaticDiagProgressCb,
+                StaticDiagResultCb,
+                GCHandle.ToIntPtr(_selfHandle)
+            );
+            return rc == 0;
+        }
     }
 
     public void StopHost()
@@ -495,10 +567,10 @@ public sealed unsafe class OpenUUBridge : IDisposable
         }
     }
 
-    public void RequestAppList()
+    public void RequestAppList(bool includeInstalled = false)
     {
         if (_disposed || _runtime == IntPtr.Zero) return;
-        OpenUUNativeMethods.openuu_request_app_list(_runtime);
+        OpenUUNativeMethods.openuu_request_app_list_ex(_runtime, includeInstalled);
     }
 
     public void SendAppList(IReadOnlyList<RemoteAppSummary> apps)
@@ -695,6 +767,38 @@ public sealed unsafe class OpenUUBridge : IDisposable
             var items = JsonSerializer.Deserialize<List<DeviceProbeResultModel>>(json);
             if (items != null)
                 bridge.OnProbeResults?.Invoke(items);
+        }
+        catch
+        {
+        }
+    }
+
+    private static void OnDiagProgressTrampoline(IntPtr userCtx, IntPtr statusUtf8)
+    {
+        var bridge = ResolveBridge(userCtx);
+        if (bridge is null || bridge._disposed || statusUtf8 == IntPtr.Zero) return;
+        try
+        {
+            string? status = Marshal.PtrToStringUTF8(statusUtf8);
+            if (!string.IsNullOrEmpty(status))
+                bridge.OnDiagProgress?.Invoke(status);
+        }
+        catch
+        {
+        }
+    }
+
+    private static void OnDiagResultTrampoline(IntPtr userCtx, IntPtr jsonUtf8)
+    {
+        var bridge = ResolveBridge(userCtx);
+        if (bridge is null || bridge._disposed || jsonUtf8 == IntPtr.Zero) return;
+        try
+        {
+            string? json = Marshal.PtrToStringUTF8(jsonUtf8);
+            if (string.IsNullOrEmpty(json)) return;
+            var rep = JsonSerializer.Deserialize<LinkDiagReportModel>(json);
+            if (rep != null)
+                bridge.OnDiagResult?.Invoke(rep);
         }
         catch
         {

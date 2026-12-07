@@ -6,19 +6,19 @@
 // - Always-on-top Document Picture-in-Picture (Chrome/Edge 116+)
 // - Native CJK IME input, cross-OS shortcut translation, clipboard sync, drag-drop file transfer
 
-import { detectLang, setLang, t } from "./i18n.js?v=0.8.3";
-import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.8.3";
+import { detectLang, setLang, t } from "./i18n.js?v=0.9.0-exp.1";
+import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.9.0-exp.1";
 import {
   probeHevcWebCodecsSupport,
   WindowVideoDecoder,
   RemoteAudioPlayer,
-} from "./media.js?v=0.8.3";
+} from "./media.js?v=0.9.0-exp.1";
 import {
   OpenUUHybridClient,
   DEFAULT_COORD_URL,
   DEFAULT_RELAY_URL,
   DEFAULT_RELAY_AUTH_TOKEN,
-} from "./transport.js?v=0.8.3";
+} from "./transport.js?v=0.9.0-exp.1";
 
 // Tag the master workbench window so child pop-outs spawned by other pop-outs can resolve it directly.
 window.__openuuMaster = true;
@@ -28,6 +28,9 @@ const FULL_DESKTOP_WINDOW_ID = 0x7fffff00;
 const RECENT_STORAGE_KEY = "openuu_web_recent_v1";
 const NET_CFG_STORAGE_KEY = "openuu_web_netcfg_v1";
 
+const IS_TOUCH_CAPABLE =
+  Boolean(window.matchMedia?.("(pointer: coarse)")?.matches) || (navigator.maxTouchPoints || 0) > 0;
+
 const state = {
   lang: detectLang(),
   connectMode: "code", // "code" | "ticket"
@@ -36,6 +39,9 @@ const state = {
   remoteOs: "macos",
   remoteName: "",
   hevcSupported: false,
+  touchFitMode: IS_TOUCH_CAPABLE,
+  stableTouchCanvas: { portrait: null, landscape: null },
+  lastViewportKey: "",
   audioEnabled: false,
   muteHost: false,
   apps: [],
@@ -113,6 +119,8 @@ const el = {
   stageDropOverlay: document.getElementById("stage-drop-overlay"),
   stageIme: document.getElementById("stage-ime"),
   selQuality: document.getElementById("sel-quality"),
+  btnTouchFit: document.getElementById("btn-touch-fit"),
+  touchFitLabel: document.getElementById("touch-fit-label"),
   btnAudioToggle: document.getElementById("btn-audio-toggle"),
   audioToggleLabel: document.getElementById("audio-toggle-label"),
   btnMuteHost: document.getElementById("btn-mute-host"),
@@ -161,6 +169,7 @@ function applyI18n() {
   renderBrowserCapabilities();
   renderRecentDevices();
   renderTelemetryBadge();
+  renderTouchFitButton();
   renderAudioButtons();
   syncEmptyStageText();
 }
@@ -420,6 +429,72 @@ function renderHud() {
   const mbps = h.bitrateMbps > 0 ? ` · ${h.bitrateMbps.toFixed(1)} Mbps` : "";
   const dims = h.width > 0 ? `${h.width}×${h.height}` : "--";
   el.videoHudPill.textContent = `${h.fps} FPS · ${dims} · ${h.codecName}${mbps}`;
+}
+
+function renderTouchFitButton() {
+  if (!el.btnTouchFit) return;
+  const isAndroidHost = String(state.remoteOs || "").toLowerCase() === "android";
+  el.btnTouchFit.hidden = !IS_TOUCH_CAPABLE || isAndroidHost;
+  const active = state.touchFitMode && !isAndroidHost;
+  el.touchFitLabel.textContent = t(active ? "touchFitOn" : "touchFitOff", state.lang);
+  el.btnTouchFit.title = el.touchFitLabel.textContent;
+  el.btnTouchFit.classList.toggle("is-on", active);
+}
+
+function syncMobileViewportToHost(force = false) {
+  if (!state.client || !IS_TOUCH_CAPABLE) return;
+  const isAndroidHost = String(state.remoteOs || "").toLowerCase() === "android";
+  if (isAndroidHost) return;
+
+  const targetWin = state.activeWindowId || 0;
+  const isFullDesktop = targetWin === FULL_DESKTOP_WINDOW_ID;
+  const enabled = Boolean(state.touchFitMode && !isFullDesktop);
+  const dpr = Math.min(4, Math.max(1, window.devicePixelRatio || 2));
+
+  if (!enabled) {
+    if (force || state.lastViewportKey !== "disabled") {
+      state.lastViewportKey = "disabled";
+      state.client.sendControl({
+        type: "mobile_viewport",
+        enabled: false,
+        canvas_width_pt: 0,
+        canvas_height_pt: 0,
+        device_pixel_ratio: dpr,
+        preferred_base_width: 0,
+        device_kind: "phone",
+        target_window_id: 0,
+      });
+    }
+    return;
+  }
+
+  const rawW = Math.max(280, el.viewportWrap.clientWidth - 8);
+  const rawH = Math.max(220, el.viewportWrap.clientHeight - 8);
+  const isLand = rawW > rawH;
+  const imeFocused = document.activeElement === el.stageIme;
+  if (!imeFocused) {
+    if (isLand) state.stableTouchCanvas.landscape = { w: rawW, h: rawH };
+    else state.stableTouchCanvas.portrait = { w: rawW, h: rawH };
+  }
+  const chosen = (isLand ? state.stableTouchCanvas.landscape : state.stableTouchCanvas.portrait) || {
+    w: rawW,
+    h: rawH,
+  };
+  const deviceKind = Math.min(chosen.w, chosen.h) >= 580 ? "tablet" : "phone";
+  const key = `en:${Math.round(chosen.w)}x${Math.round(chosen.h)}:w=${targetWin}`;
+  if (!force && key === state.lastViewportKey) return;
+  state.lastViewportKey = key;
+
+  state.client.sendControl({
+    type: "mobile_viewport",
+    enabled: true,
+    canvas_width_pt: chosen.w,
+    canvas_height_pt: chosen.h,
+    device_pixel_ratio: dpr,
+    preferred_base_width: 0,
+    device_kind: deviceKind,
+    target_window_id: targetWin,
+  });
 }
 
 function renderAudioButtons() {
@@ -863,12 +938,15 @@ function fitStageCanvas() {
   const cw = el.stageCanvas.width;
   const ch = el.stageCanvas.height;
   if (!cw || !ch) return;
-  const vw = Math.max(200, el.viewportWrap.clientWidth - 20);
-  const vh = Math.max(150, el.viewportWrap.clientHeight - 20);
-  const scale = Math.min(vw / cw, vh / ch, 1);
+  const pad = state.touchFitMode && IS_TOUCH_CAPABLE ? 0 : 20;
+  const vw = Math.max(200, el.viewportWrap.clientWidth - pad);
+  const vh = Math.max(150, el.viewportWrap.clientHeight - pad);
+  const maxScale = state.touchFitMode && IS_TOUCH_CAPABLE ? 4 : 1;
+  const scale = Math.min(vw / cw, vh / ch, maxScale);
   el.stageCanvas.style.width = `${Math.round(cw * scale)}px`;
   el.stageCanvas.style.height = `${Math.round(ch * scale)}px`;
   layoutStageSubwindows();
+  syncMobileViewportToHost(false);
 }
 
 function layoutStageSubwindows() {
@@ -1544,6 +1622,8 @@ function renderAppsSidebar() {
     if (detached) {
       sub.innerHTML = icon(popped ? "popout" : "pip", "ico-xs");
       sub.append(t(popped ? "poppedOutTag" : "pipActiveTag", state.lang));
+    } else if (app.is_installed_only) {
+      sub.textContent = t("installedTag", state.lang);
     } else {
       sub.textContent = `${app.window_count || 1} win`;
     }
@@ -1626,6 +1706,7 @@ function selectActiveWindow(windowId) {
       stageCtx.fillRect(0, 0, el.stageCanvas.width, el.stageCanvas.height);
     }
     state.client?.sendControl({ type: "focus_window", window_id: windowId });
+    syncMobileViewportToHost(true);
     state.client?.sendControl({ type: "request_keyframe", window_id: windowId });
     layoutStageSubwindows();
   } else {
@@ -1950,13 +2031,160 @@ function getCanvasPoint(ev, targetCanvas, logicalW, logicalH) {
 }
 
 function bindStagePointerInput(canvasEl, getWinId, getSize, focusTarget = el.stageIme) {
+  canvasEl.style.touchAction = "none";
   canvasEl.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  // Snug-style single-finger inertial scroll + long-press drag state for mobile touch pointers
+  let touchPointerId = null;
+  let touchStartClient = { x: 0, y: 0 };
+  let touchLastClient = { x: 0, y: 0 };
+  let touchDownAt = 0;
+  let touchModeActive = "none"; // "pending" | "scroll" | "drag"
+  let touchLongPressTimer = null;
+  let touchScrollAnchor = { x: 0, y: 0 };
+  let touchScrollSamples = [];
+  let touchMomentumRaf = 0;
+  let touchMomentumVel = { x: 0, y: 0 };
+  let touchMomentumLastTs = 0;
+  let touchMomentumFirst = false;
+  let touchMomentumWinId = 0;
+  let touchBrakedMomentum = false;
+  let lastTouchTapAt = 0;
+  let lastTouchTapClient = { x: 0, y: 0 };
+
+  const stopTouchMomentum = (emitEnd) => {
+    const wasRunning = touchMomentumRaf !== 0;
+    if (touchMomentumRaf) {
+      cancelAnimationFrame(touchMomentumRaf);
+      touchMomentumRaf = 0;
+    }
+    if (wasRunning && emitEnd && touchMomentumWinId && state.client) {
+      state.client.sendControl({
+        type: "scroll",
+        window_id: touchMomentumWinId,
+        x: touchScrollAnchor.x,
+        y: touchScrollAnchor.y,
+        delta_x: 0,
+        delta_y: 0,
+        is_continuous: true,
+        modifiers: 0,
+        scroll_phase: 0,
+        momentum_phase: 3,
+      });
+    }
+    return wasRunning;
+  };
+
+  const clearTouchLongPress = () => {
+    if (touchLongPressTimer) {
+      clearTimeout(touchLongPressTimer);
+      touchLongPressTimer = null;
+    }
+  };
+
+  const shouldUseTouchFitGestures = (e) =>
+    e.pointerType === "touch" &&
+    state.touchFitMode &&
+    String(state.remoteOs || "").toLowerCase() !== "android";
+
+  const mapTouchDeltaToRemote = (dxCss, dyCss, w, h) => {
+    const rect = canvasEl.getBoundingClientRect();
+    const scaleX = w / Math.max(rect.width, 1);
+    const scaleY = h / Math.max(rect.height, 1);
+    return { dx: dxCss * scaleX, dy: dyCss * scaleY };
+  };
+
+  const startTouchMomentum = (wid) => {
+    const now = performance.now();
+    const last = touchScrollSamples[touchScrollSamples.length - 1];
+    if (!last || now - last.t > 68) {
+      touchScrollSamples = [];
+      return;
+    }
+    const recent = touchScrollSamples.filter((s) => now - s.t <= 105);
+    touchScrollSamples = [];
+    if (recent.length === 0) return;
+    const spanSec = Math.max(now - recent[0].t, 16) / 1000;
+    let vx = recent.reduce((acc, s) => acc + s.dx, 0) / spanSec;
+    let vy = recent.reduce((acc, s) => acc + s.dy, 0) / spanSec;
+    if (Math.abs(vy) > Math.abs(vx) * 2.6) vx = 0;
+    else if (Math.abs(vx) > Math.abs(vy) * 2.6) vy = 0;
+    const speed = Math.hypot(vx, vy);
+    if (speed < 175) return;
+    if (speed > 4200) {
+      const r = 4200 / speed;
+      vx *= r;
+      vy *= r;
+    }
+
+    stopTouchMomentum(false);
+    touchMomentumVel = { x: vx, y: vy };
+    touchMomentumLastTs = 0;
+    touchMomentumFirst = true;
+    touchMomentumWinId = wid;
+
+    const tick = (ts) => {
+      if (!state.client || !state.touchFitMode) {
+        stopTouchMomentum(false);
+        return;
+      }
+      const dt = touchMomentumLastTs <= 0 ? 1 / 60 : Math.min(Math.max((ts - touchMomentumLastTs) / 1000, 1 / 240), 0.05);
+      touchMomentumLastTs = ts;
+      const decay = Math.pow(0.95, dt * 60);
+      touchMomentumVel.x *= decay;
+      touchMomentumVel.y *= decay;
+      if (Math.hypot(touchMomentumVel.x, touchMomentumVel.y) < 26) {
+        stopTouchMomentum(true);
+        return;
+      }
+      const phase = touchMomentumFirst ? 1 : 2;
+      touchMomentumFirst = false;
+      state.client.sendControl({
+        type: "scroll",
+        window_id: wid,
+        x: touchScrollAnchor.x,
+        y: touchScrollAnchor.y,
+        delta_x: touchMomentumVel.x * dt,
+        delta_y: touchMomentumVel.y * dt,
+        is_continuous: true,
+        modifiers: 0,
+        scroll_phase: 0,
+        momentum_phase: phase,
+      });
+      touchMomentumRaf = requestAnimationFrame(tick);
+    };
+    touchMomentumRaf = requestAnimationFrame(tick);
+  };
 
   canvasEl.addEventListener("pointerdown", (e) => {
     const wid = getWinId();
     if (!wid || !state.client) return;
     e.preventDefault();
     canvasEl.setPointerCapture?.(e.pointerId);
+
+    if (shouldUseTouchFitGestures(e)) {
+      if (touchPointerId !== null) return;
+      touchBrakedMomentum = stopTouchMomentum(true);
+      touchPointerId = e.pointerId;
+      touchStartClient = { x: e.clientX, y: e.clientY };
+      touchLastClient = { x: e.clientX, y: e.clientY };
+      touchDownAt = performance.now();
+      touchModeActive = "pending";
+      touchScrollSamples = [];
+      const { w, h } = getSize();
+      touchScrollAnchor = getCanvasPoint(e, canvasEl, w, h);
+
+      clearTouchLongPress();
+      touchLongPressTimer = setTimeout(() => {
+        touchLongPressTimer = null;
+        if (touchPointerId === e.pointerId && touchModeActive === "pending" && state.client) {
+          navigator.vibrate?.(12);
+          touchModeActive = "long_armed";
+        }
+      }, 320);
+      return;
+    }
+
     focusTarget?.focus({ preventScroll: true });
     const { w, h } = getSize();
     const pt = getCanvasPoint(e, canvasEl, w, h);
@@ -1979,6 +2207,111 @@ function bindStagePointerInput(canvasEl, getWinId, getSize, focusTarget = el.sta
   canvasEl.addEventListener("pointermove", (e) => {
     const wid = getWinId();
     if (!wid || !state.client) return;
+
+    if (touchPointerId === e.pointerId) {
+      const { w, h } = getSize();
+      const dxTotal = e.clientX - touchStartClient.x;
+      const dyTotal = e.clientY - touchStartClient.y;
+      const dist = Math.hypot(dxTotal, dyTotal);
+      const stepDx = e.clientX - touchLastClient.x;
+      const stepDy = e.clientY - touchLastClient.y;
+      touchLastClient = { x: e.clientX, y: e.clientY };
+
+      if (touchModeActive === "pending" && dist > 9) {
+        clearTouchLongPress();
+        touchModeActive = "scroll";
+        const mapped = mapTouchDeltaToRemote(dxTotal, dyTotal, w, h);
+        touchScrollSamples.push({ t: performance.now(), dx: mapped.dx, dy: mapped.dy });
+        state.client.sendControl({
+          type: "mouse",
+          window_id: wid,
+          x: touchScrollAnchor.x,
+          y: touchScrollAnchor.y,
+          event_type: 0,
+          button: 0,
+          click_count: 0,
+          modifiers: 0,
+        });
+        state.client.sendControl({
+          type: "scroll",
+          window_id: wid,
+          x: touchScrollAnchor.x,
+          y: touchScrollAnchor.y,
+          delta_x: mapped.dx,
+          delta_y: mapped.dy,
+          is_continuous: true,
+          modifiers: 0,
+          scroll_phase: 1,
+          momentum_phase: 0,
+        });
+        armInteractionFrameWatchdog(wid);
+        return;
+      }
+
+      if (touchModeActive === "long_armed" && dist > 6) {
+        touchModeActive = "drag";
+        const pt = getCanvasPoint(e, canvasEl, w, h);
+        state.client.sendControl({
+          type: "mouse",
+          window_id: wid,
+          x: touchScrollAnchor.x,
+          y: touchScrollAnchor.y,
+          event_type: 1,
+          button: 0,
+          click_count: 1,
+          modifiers: 0,
+        });
+        state.client.sendControl({
+          type: "mouse",
+          window_id: wid,
+          x: pt.x,
+          y: pt.y,
+          event_type: 3,
+          button: 0,
+          click_count: 1,
+          modifiers: 0,
+        });
+        return;
+      }
+
+      if (touchModeActive === "scroll") {
+        const mapped = mapTouchDeltaToRemote(stepDx, stepDy, w, h);
+        const now = performance.now();
+        touchScrollSamples.push({ t: now, dx: mapped.dx, dy: mapped.dy });
+        if (touchScrollSamples.length > 8) {
+          touchScrollSamples = touchScrollSamples.filter((s) => now - s.t <= 120);
+        }
+        state.client.sendControl({
+          type: "scroll",
+          window_id: wid,
+          x: touchScrollAnchor.x,
+          y: touchScrollAnchor.y,
+          delta_x: mapped.dx,
+          delta_y: mapped.dy,
+          is_continuous: true,
+          modifiers: 0,
+          scroll_phase: 2,
+          momentum_phase: 0,
+        });
+        return;
+      }
+
+      if (touchModeActive === "drag") {
+        const pt = getCanvasPoint(e, canvasEl, w, h);
+        state.client.sendControl({
+          type: "mouse",
+          window_id: wid,
+          x: pt.x,
+          y: pt.y,
+          event_type: 3,
+          button: 0,
+          click_count: 1,
+          modifiers: 0,
+        });
+      }
+      return;
+    }
+
     const { w, h } = getSize();
     const pt = getCanvasPoint(e, canvasEl, w, h);
     state.client.sendControl({
@@ -1994,6 +2327,66 @@ function bindStagePointerInput(canvasEl, getWinId, getSize, focusTarget = el.sta
   });
 
   const endDrag = (e) => {
+    if (touchPointerId === e.pointerId) {
+      clearTouchLongPress();
+      const wid = getWinId();
+      const prevMode = touchModeActive;
+      const heldMs = performance.now() - touchDownAt;
+      touchPointerId = null;
+      touchModeActive = "none";
+      if (!wid || !state.client) return;
+
+      const { w, h } = getSize();
+      const pt = getCanvasPoint(e, canvasEl, w, h);
+      if (prevMode === "scroll") {
+        state.client.sendControl({
+          type: "scroll",
+          window_id: wid,
+          x: touchScrollAnchor.x,
+          y: touchScrollAnchor.y,
+          delta_x: 0,
+          delta_y: 0,
+          is_continuous: true,
+          modifiers: 0,
+          scroll_phase: 4,
+          momentum_phase: 0,
+        });
+        if (e.type === "pointerup") {
+          startTouchMomentum(wid);
+        }
+      } else if (prevMode === "drag") {
+        state.client.sendControl({
+          type: "mouse",
+          window_id: wid,
+          x: pt.x,
+          y: pt.y,
+          event_type: 2,
+          button: 0,
+          click_count: 1,
+          modifiers: 0,
+        });
+      } else if (e.type === "pointerup") {
+        if (prevMode === "long_armed" || heldMs >= 380) {
+          state.client.sendControl({ type: "mouse", window_id: wid, x: pt.x, y: pt.y, event_type: 0, button: 1, click_count: 0, modifiers: 0 });
+          state.client.sendControl({ type: "mouse", window_id: wid, x: pt.x, y: pt.y, event_type: 1, button: 1, click_count: 1, modifiers: 0 });
+          state.client.sendControl({ type: "mouse", window_id: wid, x: pt.x, y: pt.y, event_type: 2, button: 1, click_count: 1, modifiers: 0 });
+          lastTouchTapAt = 0;
+        } else if (!touchBrakedMomentum) {
+          const now = performance.now();
+          const isDbl = now - lastTouchTapAt <= 320 && Math.hypot(e.clientX - lastTouchTapClient.x, e.clientY - lastTouchTapClient.y) <= 38;
+          const clicks = isDbl ? 2 : 1;
+          lastTouchTapAt = isDbl ? 0 : now;
+          lastTouchTapClient = { x: e.clientX, y: e.clientY };
+          state.client.sendControl({ type: "mouse", window_id: wid, x: pt.x, y: pt.y, event_type: 0, button: 0, click_count: 0, modifiers: 0 });
+          state.client.sendControl({ type: "mouse", window_id: wid, x: pt.x, y: pt.y, event_type: 1, button: 0, click_count: clicks, modifiers: 0 });
+          state.client.sendControl({ type: "mouse", window_id: wid, x: pt.x, y: pt.y, event_type: 2, button: 0, click_count: clicks, modifiers: 0 });
+        }
+        touchBrakedMomentum = false;
+        armInteractionFrameWatchdog(wid);
+      }
+      return;
+    }
+
     if (!state.isDragging) return;
     state.isDragging = false;
     const wid = getWinId();
@@ -2271,9 +2664,11 @@ async function startConnect(ev) {
     el.sessionTelemetryBar.hidden = false;
     el.sessionTopActions.hidden = false;
 
-    // Immediately inform Host about browser HEVC capability & fetch remote apps!
+    renderTouchFitButton();
+    // Immediately inform Host about browser HEVC capability, touch viewport & fetch remote apps!
     sendStreamQuality(Number(el.selQuality.value) || 0);
-    client.sendControl({ type: "list_apps_req" });
+    syncMobileViewportToHost(true);
+    client.sendControl({ type: "list_apps_req", include_installed: true });
   } catch (err) {
     client.close(false);
     setConnectStatus(String(err?.message || err), true);
@@ -2311,6 +2706,7 @@ function teardownSessionUI() {
   state.lastPaintByWindow.clear();
   state.pendingSelect = null;
   state.activeWindowId = 0;
+  state.lastViewportKey = "";
   for (const entry of state.stageSubCanvases.values()) entry.canvas.remove();
   state.stageSubCanvases.clear();
 
@@ -2342,7 +2738,14 @@ el.btnLangSwitch.addEventListener("click", () => {
 });
 
 el.btnRefreshApps.addEventListener("click", () => {
-  state.client?.sendControl({ type: "list_apps_req" });
+  state.client?.sendControl({ type: "list_apps_req", include_installed: true });
+});
+
+el.btnTouchFit?.addEventListener("click", () => {
+  state.touchFitMode = !state.touchFitMode;
+  renderTouchFitButton();
+  fitStageCanvas();
+  syncMobileViewportToHost(true);
 });
 
 el.btnPopoutActive.addEventListener("click", () => popOutWindow(state.activeWindowId));

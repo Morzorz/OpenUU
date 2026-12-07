@@ -34,22 +34,63 @@ enum MobileConnectionPhase: Equatable {
 }
 
 enum TouchControlMode: String, CaseIterable, Identifiable {
-    case directTouch = "direct"
+    case snugTouch = "snug"
     case trackpad = "trackpad"
+    case directTouch = "direct"
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .directTouch: return L10n.t("mode.direct_touch")
+        case .snugTouch: return L10n.t("mode.snug_touch")
         case .trackpad: return L10n.t("mode.trackpad")
+        case .directTouch: return L10n.t("mode.direct_touch")
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .snugTouch: return L10n.t("mode.snug_touch_short")
+        case .trackpad: return L10n.t("mode.trackpad")
+        case .directTouch: return L10n.t("mode.direct_touch")
         }
     }
 
     var systemImage: String {
         switch self {
-        case .directTouch: return "hand.tap"
+        case .snugTouch: return "hand.draw"
         case .trackpad: return "cursorarrow.motionlines"
+        case .directTouch: return "hand.tap"
+        }
+    }
+}
+
+enum MobileDensityPreset: String, CaseIterable, Identifiable {
+    case auto = "auto"
+    case sharp = "sharp"
+    case wide = "wide"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .auto: return L10n.t("ws.density_auto")
+        case .sharp: return L10n.t("ws.density_sharp")
+        case .wide: return L10n.t("ws.density_wide")
+        }
+    }
+}
+
+enum RemoteAppLibraryTab: String, CaseIterable, Identifiable {
+    case running = "running"
+    case all = "all"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .running: return L10n.t("ws.tab_running")
+        case .all: return L10n.t("ws.tab_all_apps")
         }
     }
 }
@@ -168,7 +209,41 @@ final class MobileSessionViewModel: ObservableObject {
             }
         }
     }
-    @Published var touchMode: TouchControlMode = .directTouch
+    @Published var touchMode: TouchControlMode = TouchControlMode(
+        rawValue: UserDefaults.standard.string(forKey: "openuu.ios.defaultTouchMode") ?? TouchControlMode.snugTouch.rawValue
+    ) ?? .snugTouch {
+        didSet {
+            guard touchMode != oldValue else { return }
+            if phase.isConnected {
+                syncMobileViewportToHost(force: true)
+            }
+        }
+    }
+    @Published var remotePeerOS: String = ""
+    @Published var densityPreset: MobileDensityPreset = MobileDensityPreset(
+        rawValue: UserDefaults.standard.string(forKey: "openuu.ios.densityPreset") ?? "auto"
+    ) ?? .auto {
+        didSet {
+            UserDefaults.standard.set(densityPreset.rawValue, forKey: "openuu.ios.densityPreset")
+            if phase.isConnected {
+                syncMobileViewportToHost(force: true)
+            }
+        }
+    }
+    @Published var appLibraryTab: RemoteAppLibraryTab = .running {
+        didSet {
+            if appLibraryTab == .all && phase.isConnected {
+                requestAllInstalledAppsIfNeeded()
+            }
+        }
+    }
+    @Published var hasLoadedInstalledApps: Bool = false
+    @Published var pinnedAppBundleIDs: [String] = UserDefaults.standard.stringArray(forKey: "openuu.ios.pinnedApps") ?? [] {
+        didSet {
+            UserDefaults.standard.set(pinnedAppBundleIDs, forKey: "openuu.ios.pinnedApps")
+        }
+    }
+    @Published var currentFontZoomOffset: Int32 = 0
     @Published var manualFullscreen: Bool = false
     @Published var videoFitMode: VideoFitMode = .fit
     @Published var streamQualityPreset: StreamQualityPreset = StreamQualityPreset(
@@ -236,6 +311,11 @@ final class MobileSessionViewModel: ObservableObject {
     private var currentLinkMode: String = ""
     private var lastSentStreamQuality: ResolvedStreamQuality?
     private var lastSyncedClipHash: String = ""
+    private var userOverrodeTouchModeInSession: Bool = false
+    private var stablePortraitCanvasSize: CGSize = .zero
+    private var stableLandscapeCanvasSize: CGSize = .zero
+    private var activeCanvasIsLandscape: Bool = false
+    private var lastSentViewportKey: String = ""
     private var discoveryTask: Task<Void, Never>?
     private var bannerDismissTask: Task<Void, Never>?
     private nonisolated(unsafe) var pasteboardObservers: [NSObjectProtocol] = []
@@ -348,6 +428,7 @@ final class MobileSessionViewModel: ObservableObject {
                         self.selectedWindowID = adoptedID
                         self.showAppLauncher = false
                         self.recomputeWindowBuckets(allWindows: self.remoteWindows, selectedID: adoptedID)
+                        self.syncMobileViewportToHost(force: true)
                     }
                 }
             }
@@ -627,6 +708,12 @@ final class MobileSessionViewModel: ObservableObject {
         linkBadge = ""
         linkRttMs = 0
         currentLinkMode = ""
+        remotePeerOS = ""
+        userOverrodeTouchModeInSession = false
+        hasLoadedInstalledApps = false
+        appLibraryTab = .running
+        currentFontZoomOffset = 0
+        lastSentViewportKey = ""
         lastSentStreamQuality = nil
         stickyModifiers = 0
         videoTelemetry = .empty
@@ -639,20 +726,93 @@ final class MobileSessionViewModel: ObservableObject {
 
     // MARK: - Remote Apps & Windows
 
-    func refreshRemoteApps() {
-        bridge.requestAppList()
+    func refreshRemoteApps(includeInstalled: Bool? = nil) {
+        let wantInstalled = includeInstalled ?? (appLibraryTab == .all || hasLoadedInstalledApps)
+        if wantInstalled {
+            hasLoadedInstalledApps = true
+        }
+        bridge.requestAppList(includeInstalled: wantInstalled)
     }
 
-    func openRemoteApp(bundleID: String, appName: String) {
+    func requestAllInstalledAppsIfNeeded() {
+        if !hasLoadedInstalledApps {
+            hasLoadedInstalledApps = true
+            bridge.requestAppList(includeInstalled: true)
+        }
+    }
+
+    func isAppPinned(_ bundleID: String) -> Bool {
+        pinnedAppBundleIDs.contains(bundleID)
+    }
+
+    func togglePinApp(_ bundleID: String) {
+        guard !bundleID.isEmpty else { return }
+        if let idx = pinnedAppBundleIDs.firstIndex(of: bundleID) {
+            pinnedAppBundleIDs.remove(at: idx)
+        } else {
+            pinnedAppBundleIDs.insert(bundleID, at: 0)
+        }
+    }
+
+    var isRemoteAndroidHost: Bool {
+        remotePeerOS == "android"
+    }
+
+    func setUserTouchMode(_ mode: TouchControlMode, persistDefault: Bool = false) {
+        userOverrodeTouchModeInSession = true
+        if persistDefault || !isRemoteAndroidHost {
+            UserDefaults.standard.set(mode.rawValue, forKey: "openuu.ios.defaultTouchMode")
+        }
+        touchMode = mode
+    }
+
+    func cycleUserTouchMode() {
+        let next: TouchControlMode
+        switch touchMode {
+        case .snugTouch: next = .trackpad
+        case .trackpad: next = .directTouch
+        case .directTouch: next = isRemoteAndroidHost ? .trackpad : .snugTouch
+        }
+        setUserTouchMode(next)
+    }
+
+    func openRemoteApp(bundleID: String, appName: String, windowID: UInt32 = 0) {
         appendLog(L10n.f("vm.log_open_app", appName, bundleID))
         userPausedAtLauncherBox.value = false
         showAppLauncher = false
+        if let app = remoteApps.first(where: { $0.bundle_id == bundleID }) {
+            currentFontZoomOffset = app.zoom_steps
+        }
         if activeWindowIDBox.value == 0 {
             selectedWindowID = 0
             videoRenderer.resetStream(resetDecodedCounter: true)
         }
         syncStreamQualityToHost(force: true)
-        bridge.startRemoteSession(bundleID: bundleID, windowID: 0)
+        if bundleID == OpenUUConstants.fullDesktopBundleID {
+            bridge.sendMobileViewport(
+                enabled: false,
+                canvasWidthPt: 0,
+                canvasHeightPt: 0,
+                devicePixelRatio: Float(UIScreen.main.scale)
+            )
+            lastSentViewportKey = "disabled"
+        } else {
+            syncMobileViewportToHost(force: true, targetWindowOverride: windowID)
+        }
+        bridge.startRemoteSession(bundleID: bundleID, windowID: windowID)
+    }
+
+    func performRemoteAppAction(action: Int32, bundleID: String, pid: UInt32 = 0, windowID: UInt32 = 0) {
+        guard phase.isConnected else { return }
+        bridge.sendAppAction(action: action, bundleID: bundleID, pid: pid, windowID: windowID)
+        if action == RemoteAppActionCode.closeWindow && windowID != 0 && remoteWindows.contains(where: { $0.window_id == windowID }) {
+            stopRemoteWindow(windowID)
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(320))
+            guard let self, self.phase.isConnected else { return }
+            self.refreshRemoteApps()
+        }
     }
 
     func syncStreamQualityToHost(force: Bool = false) {
@@ -702,6 +862,8 @@ final class MobileSessionViewModel: ObservableObject {
             drainPendingPackets(for: windowID, into: videoRenderer)
         }
         recomputeWindowBuckets(allWindows: remoteWindows, selectedID: windowID)
+        syncFontZoomStateForWindow(windowID)
+        syncMobileViewportToHost(force: true, targetWindowOverride: windowID)
         if windowID != 0 {
             bridge.requestKeyframe(windowID: windowID)
         }
@@ -741,6 +903,8 @@ final class MobileSessionViewModel: ObservableObject {
                 videoRenderer.resetStream(resetDecodedCounter: false)
                 drainPendingPackets(for: match.window_id, into: videoRenderer)
                 recomputeWindowBuckets(allWindows: remoteWindows, selectedID: match.window_id)
+                syncFontZoomStateForWindow(match.window_id)
+                syncMobileViewportToHost(force: true, targetWindowOverride: match.window_id)
                 bridge.requestKeyframe(windowID: match.window_id)
                 showWindowSwitchNotice(L10n.f("vm.notice_back_window", match.displayTitle))
                 return true
@@ -890,7 +1054,15 @@ final class MobileSessionViewModel: ObservableObject {
         )
     }
 
-    func sendPopoverScrollDirect(popoverWindowID: UInt32, lx: Float, ly: Float, deltaX: Float, deltaY: Float) {
+    func sendPopoverScrollDirect(
+        popoverWindowID: UInt32,
+        lx: Float,
+        ly: Float,
+        deltaX: Float,
+        deltaY: Float,
+        scrollPhase: UInt32 = 0,
+        momentumPhase: UInt32 = 0
+    ) {
         guard popoverWindowID != 0 else { return }
         bridge.sendScroll(
             windowID: popoverWindowID,
@@ -899,7 +1071,9 @@ final class MobileSessionViewModel: ObservableObject {
             deltaX: deltaX,
             deltaY: deltaY,
             isContinuous: true,
-            modifiers: stickyModifiers
+            modifiers: stickyModifiers,
+            scrollPhase: scrollPhase,
+            momentumPhase: momentumPhase
         )
     }
 
@@ -994,7 +1168,14 @@ final class MobileSessionViewModel: ObservableObject {
         )
     }
 
-    func sendScrollNormalized(nx: CGFloat, ny: CGFloat, deltaX: Float, deltaY: Float) {
+    func sendScrollNormalized(
+        nx: CGFloat,
+        ny: CGFloat,
+        deltaX: Float,
+        deltaY: Float,
+        scrollPhase: UInt32 = 0,
+        momentumPhase: UInt32 = 0
+    ) {
         let logical = currentLogicalSize()
         let rawPx = Float(nx * logical.width)
         let rawPy = Float(ny * logical.height)
@@ -1014,12 +1195,23 @@ final class MobileSessionViewModel: ObservableObject {
                 deltaX: deltaX,
                 deltaY: deltaY,
                 isContinuous: true,
-                modifiers: mods
+                modifiers: mods,
+                scrollPhase: scrollPhase,
+                momentumPhase: momentumPhase
             )
             return
         }
 
-        sendScrollLogical(x: px, y: py, deltaX: deltaX, deltaY: deltaY, isContinuous: true, modifiers: mods)
+        sendScrollLogical(
+            x: px,
+            y: py,
+            deltaX: deltaX,
+            deltaY: deltaY,
+            isContinuous: true,
+            modifiers: mods,
+            scrollPhase: scrollPhase,
+            momentumPhase: momentumPhase
+        )
     }
 
     func sendScrollLogical(
@@ -1028,7 +1220,9 @@ final class MobileSessionViewModel: ObservableObject {
         deltaX: Float,
         deltaY: Float,
         isContinuous: Bool = true,
-        modifiers: UInt32? = nil
+        modifiers: UInt32? = nil,
+        scrollPhase: UInt32 = 0,
+        momentumPhase: UInt32 = 0
     ) {
         let winID = activeWindowIDBox.value
         guard winID != 0 else { return }
@@ -1039,7 +1233,9 @@ final class MobileSessionViewModel: ObservableObject {
             deltaX: deltaX,
             deltaY: deltaY,
             isContinuous: isContinuous,
-            modifiers: modifiers ?? stickyModifiers
+            modifiers: modifiers ?? stickyModifiers,
+            scrollPhase: scrollPhase,
+            momentumPhase: momentumPhase
         )
     }
 
@@ -1265,6 +1461,130 @@ final class MobileSessionViewModel: ObservableObject {
         }
     }
 
+    /// Reports the usable remote canvas size while anchoring aspect ratio across transient IME / keyboard dock height changes.
+    func reportCanvasViewport(size: CGSize, isKeyboardOpen: Bool) {
+        guard size.width > 120, size.height > 120 else { return }
+        let landscapeNow = size.width > size.height
+        let orientationChanged = (activeCanvasIsLandscape != landscapeNow)
+        activeCanvasIsLandscape = landscapeNow
+
+        if !isKeyboardOpen {
+            if landscapeNow {
+                stableLandscapeCanvasSize = size
+            } else {
+                stablePortraitCanvasSize = size
+            }
+            if phase.isConnected {
+                syncMobileViewportToHost(force: false)
+            }
+        } else if orientationChanged && phase.isConnected {
+            syncMobileViewportToHost(force: true)
+        }
+    }
+
+    private func effectiveStableCanvasSize() -> CGSize {
+        if activeCanvasIsLandscape && stableLandscapeCanvasSize.width > 120 && stableLandscapeCanvasSize.height > 120 {
+            return stableLandscapeCanvasSize
+        }
+        if !activeCanvasIsLandscape && stablePortraitCanvasSize.width > 120 && stablePortraitCanvasSize.height > 120 {
+            return stablePortraitCanvasSize
+        }
+        let screen = UIScreen.main.bounds.size
+        let w = activeCanvasIsLandscape ? max(screen.width, screen.height) : min(screen.width, screen.height)
+        let h = activeCanvasIsLandscape ? min(screen.width, screen.height) : max(screen.width, screen.height) - 86
+        return CGSize(width: max(w, 320), height: max(h, 240))
+    }
+
+    private func syncFontZoomStateForWindow(_ windowID: UInt32) {
+        guard windowID != 0,
+              let app = remoteApps.first(where: { $0.windows.contains(where: { $0.window_id == windowID }) }) else {
+            return
+        }
+        currentFontZoomOffset = app.zoom_steps
+    }
+
+    func adjustRemoteFontZoom(delta: Int32) {
+        guard phase.isConnected, delta != 0 else { return }
+        currentFontZoomOffset = min(max(currentFontZoomOffset + delta, -6), 10)
+        syncMobileViewportToHost(force: true, fontZoomDelta: delta)
+    }
+
+    func resetRemoteFontZoom() {
+        guard phase.isConnected else { return }
+        let defaultSteps: Int32 = UIDevice.current.userInterfaceIdiom == .pad ? 0 : 2
+        currentFontZoomOffset = defaultSteps
+        syncMobileViewportToHost(
+            force: true,
+            fontZoomDelta: 0,
+            hasDefaultZoomOverride: true,
+            defaultZoomSteps: defaultSteps
+        )
+    }
+
+    func syncMobileViewportToHost(
+        force: Bool = false,
+        targetWindowOverride: UInt32? = nil,
+        fontZoomDelta: Int32 = 0,
+        hasDefaultZoomOverride: Bool = false,
+        defaultZoomSteps: Int32 = 2
+    ) {
+        guard phase.isConnected else { return }
+        if isRemoteAndroidHost { return }
+
+        let targetWin = targetWindowOverride ?? selectedWindowID
+        let isFullDesktop = (targetWin == OpenUUConstants.fullDesktopWindowID)
+        let shouldEnable = (touchMode == .snugTouch) && !isFullDesktop
+        let scale = Float(UIScreen.main.scale)
+        let deviceKind = UIDevice.current.userInterfaceIdiom == .pad ? "tablet" : "phone"
+
+        if !shouldEnable {
+            if force || lastSentViewportKey != "disabled" {
+                lastSentViewportKey = "disabled"
+                bridge.sendMobileViewport(
+                    enabled: false,
+                    canvasWidthPt: 0,
+                    canvasHeightPt: 0,
+                    devicePixelRatio: scale,
+                    preferredBaseWidth: 0,
+                    deviceKind: deviceKind,
+                    targetWindowID: 0
+                )
+            }
+            return
+        }
+
+        let canvas = effectiveStableCanvasSize()
+        let isLandscapeCanvas = canvas.width > canvas.height
+        let preferredWidth: UInt32 = switch densityPreset {
+        case .auto:
+            0
+        case .sharp:
+            UInt32(max(360, Int((canvas.width * CGFloat(scale) / 2.0).rounded())))
+        case .wide:
+            UInt32(max(660, Int((canvas.width * (isLandscapeCanvas ? 1.32 : 1.75)).rounded())))
+        }
+
+        let wInt = Int(canvas.width.rounded())
+        let hInt = Int(canvas.height.rounded())
+        let key = "en:\(wInt)x\(hInt):p=\(preferredWidth):w=\(targetWin)"
+        if !force && fontZoomDelta == 0 && !hasDefaultZoomOverride && key == lastSentViewportKey {
+            return
+        }
+        lastSentViewportKey = key
+        bridge.sendMobileViewport(
+            enabled: true,
+            canvasWidthPt: Float(canvas.width),
+            canvasHeightPt: Float(canvas.height),
+            devicePixelRatio: scale,
+            preferredBaseWidth: preferredWidth,
+            deviceKind: deviceKind,
+            targetWindowID: targetWin,
+            fontZoomDelta: fontZoomDelta,
+            hasDefaultZoomOverride: hasDefaultZoomOverride,
+            defaultZoomSteps: defaultZoomSteps
+        )
+    }
+
     // MARK: - Bridge Event Handlers
 
     private func refreshLocalizedLinkBadge() {
@@ -1348,6 +1668,22 @@ final class MobileSessionViewModel: ObservableObject {
         case "link_quality":
             let mode = evt.link_mode ?? "lan"
             let rtt = evt.rtt_ms ?? 0
+            if let peerOS = evt.peer_os?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               !peerOS.isEmpty,
+               peerOS != remotePeerOS {
+                remotePeerOS = peerOS
+                if !userOverrodeTouchModeInSession {
+                    if peerOS == "android" {
+                        touchMode = .directTouch
+                    } else {
+                        let saved = UserDefaults.standard.string(forKey: "openuu.ios.defaultTouchMode") ?? TouchControlMode.snugTouch.rawValue
+                        touchMode = TouchControlMode(rawValue: saved) ?? .snugTouch
+                    }
+                }
+                if peerOS != "android" && touchMode == .snugTouch {
+                    syncMobileViewportToHost(force: true)
+                }
+            }
             currentLinkMode = mode
             linkRttMs = rtt
             videoRenderer.setWanJitterMode(mode != "lan")
@@ -1360,6 +1696,7 @@ final class MobileSessionViewModel: ObservableObject {
         case "list_apps_resp":
             let apps = evt.apps ?? []
             remoteApps = apps
+            syncFontZoomStateForWindow(selectedWindowID)
             decodeAppIcons(apps)
             if e2eConfig != nil {
                 writeE2ELog("E2E_LIST_APPS_RESP list_apps_resp count=\(apps.count)")

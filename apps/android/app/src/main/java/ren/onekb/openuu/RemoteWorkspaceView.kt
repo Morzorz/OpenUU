@@ -2,6 +2,7 @@ package ren.onekb.openuu
 
 import android.content.Context
 import android.graphics.SurfaceTexture
+import android.os.Build
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -31,6 +32,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -81,8 +84,11 @@ import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.KeyboardHide
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Mouse
+import androidx.compose.material.icons.rounded.PanToolAlt
 import androidx.compose.material.icons.rounded.PowerSettingsNew
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
@@ -90,6 +96,8 @@ import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.ZoomOutMap
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -117,7 +125,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -185,7 +196,7 @@ private val WsWarn = Color(0xFFFF9F0A)
 private val WsDanger = Color(0xFFFF453A)
 
 private enum class GestureSubMode {
-    PENDING_SINGLE, REMOTE_DRAG, VIEWPORT_PAN, TRACKPAD_MOVE,
+    PENDING_SINGLE, SNUG_SINGLE_SCROLL, REMOTE_DRAG, VIEWPORT_PAN, TRACKPAD_MOVE,
     TWO_FINGER_PENDING, TWO_FINGER_PINCH, TWO_FINGER_SCROLL,
     THREE_FINGER, CONSUMED_WAIT_UP
 }
@@ -223,6 +234,11 @@ fun RemoteWorkspaceView(
     val remoteAudioEnabled by viewModel.remoteAudioEnabled.collectAsState()
     val muteHostAudio by viewModel.muteHostAudio.collectAsState()
     val touchMode by viewModel.touchMode.collectAsState()
+    val remotePeerOs by viewModel.remotePeerOs.collectAsState()
+    val densityPreset by viewModel.densityPreset.collectAsState()
+    val appLibraryTab by viewModel.appLibraryTab.collectAsState()
+    val pinnedAppBundleIds by viewModel.pinnedAppBundleIds.collectAsState()
+    val currentFontZoomOffset by viewModel.currentFontZoomOffset.collectAsState()
     val videoFitMode by viewModel.videoFitMode.collectAsState()
     val streamQualityPreset by viewModel.streamQualityPreset.collectAsState()
     val manualFullscreen by viewModel.manualFullscreen.collectAsState()
@@ -336,8 +352,7 @@ fun RemoteWorkspaceView(
     }
 
     val toggleTouch: () -> Unit = {
-        val next = if (touchMode == TouchMode.DIRECT_TOUCH) TouchMode.TRACKPAD else TouchMode.DIRECT_TOUCH
-        viewModel.setTouchMode(next)
+        val next = viewModel.cycleUserTouchMode()
         showGestureToast(L10n.t("ws.toast_mode", next.label))
     }
 
@@ -421,14 +436,38 @@ fun RemoteWorkspaceView(
                 )
             }
 
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                val canvasWidthDp = maxWidth.value
+                val canvasHeightDp = maxHeight.value
+                val isTabletDevice = min(canvasWidthDp, canvasHeightDp) >= 580f
+                val kbOpen = showKeyboardDock || isSystemImeVisible || imeSoftKeyboardRequested
+                LaunchedEffect(canvasWidthDp, canvasHeightDp, density.density, kbOpen) {
+                    viewModel.reportCanvasViewport(
+                        widthDp = canvasWidthDp,
+                        heightDp = canvasHeightDp,
+                        densityScale = density.density,
+                        isTablet = isTabletDevice,
+                        isKeyboardOpen = kbOpen
+                    )
+                }
+
                 if (selectedWindowId == 0) {
                     RemoteAppLauncherGrid(
                         apps = remoteApps,
                         appIcons = appIcons,
-                        onRefreshApps = { viewModel.refreshRemoteApps() },
+                        selectedWindowId = selectedWindowId,
+                        isRemoteAndroidHost = remotePeerOs == "android",
+                        appLibraryTab = appLibraryTab,
+                        pinnedBundleIds = pinnedAppBundleIds,
+                        onSelectTab = { viewModel.setAppLibraryTab(it) },
+                        onRequestInstalledApps = { viewModel.requestAllInstalledAppsIfNeeded() },
+                        onRefreshApps = { wantAll -> viewModel.refreshRemoteApps(includeInstalled = wantAll) },
                         onOpenFullDesktop = { viewModel.openFullDesktop() },
-                        onOpenApp = { viewModel.openRemoteApp(it.bundleId, it.name) }
+                        onOpenApp = { app, winId -> viewModel.openRemoteApp(app.bundleId, app.name, winId) },
+                        onTogglePin = { viewModel.togglePinApp(it) },
+                        onAppAction = { action, app, winId ->
+                            viewModel.performRemoteAppAction(action, app.bundleId, app.pid, winId)
+                        }
                     )
                 } else {
                     RemoteVideoCanvas(
@@ -644,9 +683,19 @@ fun RemoteWorkspaceView(
                 RemoteAppLauncherGrid(
                     apps = remoteApps,
                     appIcons = appIcons,
-                    onRefreshApps = { viewModel.refreshRemoteApps() },
+                    selectedWindowId = selectedWindowId,
+                    isRemoteAndroidHost = remotePeerOs == "android",
+                    appLibraryTab = appLibraryTab,
+                    pinnedBundleIds = pinnedAppBundleIds,
+                    onSelectTab = { viewModel.setAppLibraryTab(it) },
+                    onRequestInstalledApps = { viewModel.requestAllInstalledAppsIfNeeded() },
+                    onRefreshApps = { wantAll -> viewModel.refreshRemoteApps(includeInstalled = wantAll) },
                     onOpenFullDesktop = { viewModel.openFullDesktop() },
-                    onOpenApp = { viewModel.openRemoteApp(it.bundleId, it.name) }
+                    onOpenApp = { app, winId -> viewModel.openRemoteApp(app.bundleId, app.name, winId) },
+                    onTogglePin = { viewModel.togglePinApp(it) },
+                    onAppAction = { action, app, winId ->
+                        viewModel.performRemoteAppAction(action, app.bundleId, app.pid, winId)
+                    }
                 )
             }
         }
@@ -657,6 +706,10 @@ fun RemoteWorkspaceView(
         SessionControlSheet(
             hostName = hostName,
             linkBadge = linkBadge,
+            touchMode = touchMode,
+            isRemoteAndroidHost = remotePeerOs == "android",
+            densityPreset = densityPreset,
+            fontZoomOffset = currentFontZoomOffset,
             streamQualityPreset = streamQualityPreset,
             videoTelemetry = videoTelemetry,
             videoFitMode = videoFitMode,
@@ -669,6 +722,16 @@ fun RemoteWorkspaceView(
             manualFullscreen = manualFullscreen,
             hasActiveWindow = selectedWindowId != 0,
             onDismiss = { showSessionSheet = false },
+            onSelectTouchMode = { mode ->
+                viewModel.setTouchMode(mode)
+                showGestureToast(L10n.t("ws.toast_mode", mode.label))
+            },
+            onSelectDensityPreset = { preset ->
+                viewModel.setDensityPreset(preset)
+            },
+            onFontZoomOut = { viewModel.adjustRemoteFontZoom(-1) },
+            onFontZoomReset = { viewModel.resetRemoteFontZoom() },
+            onFontZoomIn = { viewModel.adjustRemoteFontZoom(1) },
             onSelectQuality = { preset ->
                 viewModel.setStreamQualityPreset(preset)
                 showGestureToast(L10n.t("ws.toast_quality", preset.shortLabel))
@@ -863,23 +926,28 @@ private fun WindowTabStrip(
             // Right compact controls: TouchMode, Keyboard, RTT/Menu pill
             Surface(
                 onClick = onToggleTouchMode,
-                color = if (touchMode == TouchMode.TRACKPAD) WsActiveTabBg else Color.Transparent,
+                color = if (touchMode != TouchMode.DIRECT_TOUCH) WsActiveTabBg else Color.Transparent,
                 shape = RoundedCornerShape(7.dp),
-                border = BorderStroke(0.5.dp, if (touchMode == TouchMode.TRACKPAD) WsPopoverBorder else WsBorder)
+                border = BorderStroke(0.5.dp, if (touchMode != TouchMode.DIRECT_TOUCH) WsPopoverBorder else WsBorder)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
+                    val modeIcon = when (touchMode) {
+                        TouchMode.SNUG_TOUCH -> Icons.Rounded.PanToolAlt
+                        TouchMode.TRACKPAD -> Icons.Rounded.Mouse
+                        TouchMode.DIRECT_TOUCH -> Icons.Rounded.TouchApp
+                    }
                     Icon(
-                        imageVector = if (touchMode == TouchMode.DIRECT_TOUCH) Icons.Rounded.TouchApp else Icons.Rounded.Mouse,
+                        imageVector = modeIcon,
                         contentDescription = touchMode.label,
                         tint = WsTextPrimary,
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
-                        text = touchMode.label,
+                        text = touchMode.shortLabel,
                         fontSize = 11.sp,
                         color = WsTextPrimary
                     )
@@ -956,6 +1024,10 @@ private fun WindowTabStrip(
 private fun SessionControlSheet(
     hostName: String,
     linkBadge: String,
+    touchMode: TouchMode,
+    isRemoteAndroidHost: Boolean,
+    densityPreset: MobileDensityPreset,
+    fontZoomOffset: Int,
     streamQualityPreset: StreamQualityPreset,
     videoTelemetry: VideoTelemetry,
     videoFitMode: VideoFitMode,
@@ -968,6 +1040,11 @@ private fun SessionControlSheet(
     manualFullscreen: Boolean,
     hasActiveWindow: Boolean,
     onDismiss: () -> Unit,
+    onSelectTouchMode: (TouchMode) -> Unit,
+    onSelectDensityPreset: (MobileDensityPreset) -> Unit,
+    onFontZoomOut: () -> Unit,
+    onFontZoomReset: () -> Unit,
+    onFontZoomIn: () -> Unit,
     onSelectQuality: (StreamQualityPreset) -> Unit,
     onToggleFitMode: () -> Unit,
     onZoomOut: () -> Unit,
@@ -1090,6 +1167,147 @@ private fun SessionControlSheet(
                         fontSize = 11.sp,
                         color = WsTextMuted
                     )
+                }
+            }
+
+            // Touch Control Mode + Touch Fit Density & Font Zoom
+            Surface(
+                color = WsElevatedBg,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(0.5.dp, WsBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(tr("ws.touch_picker"), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = WsTextPrimary)
+                    val availableModes = if (isRemoteAndroidHost) {
+                        listOf(TouchMode.DIRECT_TOUCH, TouchMode.TRACKPAD)
+                    } else {
+                        TouchMode.entries
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(WsBarBg)
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        availableModes.forEach { mode ->
+                            val selected = touchMode == mode
+                            Surface(
+                                onClick = { onSelectTouchMode(mode) },
+                                color = if (selected) WsKeycapBg else Color.Transparent,
+                                shape = RoundedCornerShape(6.dp),
+                                border = if (selected) BorderStroke(0.5.dp, WsPopoverBorder) else null,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = mode.label,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) WsTextPrimary else WsTextMuted,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (touchMode == TouchMode.SNUG_TOUCH && !isRemoteAndroidHost) {
+                        Text(tr("ws.touch_fit_desc"), fontSize = 11.sp, color = WsTextMuted)
+
+                        Text(tr("ws.density_header"), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = WsTextPrimary)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(WsBarBg)
+                                .padding(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            MobileDensityPreset.entries.forEach { preset ->
+                                val selected = densityPreset == preset
+                                Surface(
+                                    onClick = { onSelectDensityPreset(preset) },
+                                    color = if (selected) WsKeycapBg else Color.Transparent,
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = if (selected) BorderStroke(0.5.dp, WsPopoverBorder) else null,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(vertical = 6.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = preset.label,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (selected) WsTextPrimary else WsTextMuted,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (hasActiveWindow) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(tr("ws.font_zoom_label"), fontSize = 13.sp, color = WsTextPrimary)
+                                Surface(
+                                    color = WsKeycapBg,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(0.5.dp, WsBorder)
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = "A−",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = WsTextPrimary,
+                                            modifier = Modifier
+                                                .clickable(onClick = onFontZoomOut)
+                                                .padding(horizontal = 11.dp, vertical = 6.dp)
+                                        )
+                                        val stepLabel = when {
+                                            fontZoomOffset == 0 -> tr("ws.font_zoom_reset")
+                                            fontZoomOffset > 0 -> "+$fontZoomOffset"
+                                            else -> "$fontZoomOffset"
+                                        }
+                                        Text(
+                                            text = stepLabel,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = WsTextPrimary,
+                                            modifier = Modifier
+                                                .clickable(onClick = onFontZoomReset)
+                                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                        )
+                                        Text(
+                                            text = "A+",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = WsTextPrimary,
+                                            modifier = Modifier
+                                                .clickable(onClick = onFontZoomIn)
+                                                .padding(horizontal = 11.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1308,158 +1526,688 @@ private fun LastWindowCloseSheet(
     }
 }
 
+private object AndroidPinyinMatcher {
+    private val cache = LinkedHashMap<String, Pair<String, String>>(256, 0.75f, true)
+    private val transliterator: Any? by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                android.icu.text.Transliterator.getInstance("Han-Latin; Latin-ASCII")
+            }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    @Synchronized
+    fun keys(text: String): Pair<String, String> {
+        if (text.isBlank()) return "" to ""
+        cache[text]?.let { return it }
+        val latin = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && transliterator != null) {
+            runCatching {
+                (transliterator as android.icu.text.Transliterator).transliterate(text)
+            }.getOrDefault(text)
+        } else {
+            text
+        }.lowercase(Locale.ROOT)
+
+        val parts = latin.split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+        val full = parts.joinToString("")
+        val initials = buildString(parts.size) {
+            for (p in parts) append(p[0])
+        }
+        val pair = full to initials
+        if (cache.size > 1200) {
+            val firstKey = cache.keys.firstOrNull()
+            if (firstKey != null) cache.remove(firstKey)
+        }
+        cache[text] = pair
+        return pair
+    }
+
+    fun matches(app: RemoteAppSummary, rawQuery: String): Boolean {
+        val q = rawQuery.lowercase(Locale.ROOT)
+        if (app.name.lowercase(Locale.ROOT).contains(q) ||
+            app.englishName.lowercase(Locale.ROOT).contains(q) ||
+            app.bundleId.lowercase(Locale.ROOT).contains(q)
+        ) {
+            return true
+        }
+        val (full, initials) = keys(app.name)
+        if (full.contains(q) || initials.contains(q)) return true
+        for (win in app.windows) {
+            if (win.title.isBlank()) continue
+            if (win.title.lowercase(Locale.ROOT).contains(q)) return true
+            val (wf, wi) = keys(win.title)
+            if (wf.contains(q) || wi.contains(q)) return true
+        }
+        return false
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RemoteAppLauncherGrid(
     apps: List<RemoteAppSummary>,
     appIcons: Map<String, ImageBitmap>,
-    onRefreshApps: () -> Unit,
+    selectedWindowId: Int,
+    isRemoteAndroidHost: Boolean,
+    appLibraryTab: RemoteAppLibraryTab,
+    pinnedBundleIds: List<String>,
+    onSelectTab: (RemoteAppLibraryTab) -> Unit,
+    onRequestInstalledApps: () -> Unit,
+    onRefreshApps: (Boolean) -> Unit,
     onOpenFullDesktop: () -> Unit,
-    onOpenApp: (RemoteAppSummary) -> Unit
+    onOpenApp: (RemoteAppSummary, Int) -> Unit,
+    onTogglePin: (String) -> Unit,
+    onAppAction: (Int, RemoteAppSummary, Int) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    val filteredApps = remember(apps, searchQuery) {
-        val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) apps
-        else apps.filter { it.name.lowercase().contains(q) || it.bundleId.lowercase().contains(q) }
-    }
+    val cleanQuery = searchQuery.trim()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text(tr("ws.search_apps"), style = MaterialTheme.typography.bodySmall, color = WsTextMuted) },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = WsTextMuted, modifier = Modifier.size(18.dp)) },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Rounded.Close, contentDescription = tr("a11y.clear"), tint = WsTextMuted, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(9.dp),
-                modifier = Modifier.weight(1f),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = WsElevatedBg,
-                    unfocusedContainerColor = WsElevatedBg,
-                    focusedBorderColor = WsPopoverBorder,
-                    unfocusedBorderColor = WsBorder,
-                    focusedTextColor = WsTextPrimary,
-                    unfocusedTextColor = WsTextPrimary
-                )
+    val regularApps = remember(apps) {
+        apps.filter { it.bundleId != OpenUUConstants.FULL_DESKTOP_BUNDLE_ID }
+    }
+    val runningSorted = remember(regularApps) {
+        regularApps
+            .filter { !it.isInstalledOnly }
+            .sortedWith(
+                compareBy<RemoteAppSummary> { if (it.mruRank <= 0) Int.MAX_VALUE else it.mruRank }
+                    .thenByDescending { it.windowCount }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
             )
-            Surface(
-                onClick = onRefreshApps,
-                color = WsElevatedBg,
-                shape = RoundedCornerShape(9.dp),
-                border = BorderStroke(0.5.dp, WsBorder)
-            ) {
-                Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = tr("ws.a11y_refresh_apps"), tint = WsTextPrimary, modifier = Modifier.size(19.dp))
-                }
+    }
+    val pinnedApps = remember(regularApps, pinnedBundleIds) {
+        val grouped = regularApps.groupBy { it.bundleId }
+        pinnedBundleIds.mapNotNull { bid ->
+            val list = grouped[bid] ?: return@mapNotNull null
+            list.firstOrNull { !it.isInstalledOnly } ?: list.firstOrNull()
+        }
+    }
+    val unpinnedRunning = remember(runningSorted, pinnedBundleIds) {
+        val pinSet = pinnedBundleIds.toHashSet()
+        runningSorted.filterNot { it.bundleId in pinSet }
+    }
+    val allSorted = remember(regularApps, pinnedBundleIds) {
+        regularApps.sortedWith { a, b ->
+            val pa = pinnedBundleIds.indexOf(a.bundleId)
+            val pb = pinnedBundleIds.indexOf(b.bundleId)
+            when {
+                pa >= 0 && pb >= 0 -> pa.compareTo(pb)
+                pa >= 0 -> -1
+                pb >= 0 -> 1
+                a.isInstalledOnly != b.isInstalledOnly -> if (!a.isInstalledOnly) -1 else 1
+                else -> a.name.compareTo(b.name, ignoreCase = true)
             }
         }
+    }
+    val searchedApps = remember(allSorted, cleanQuery) {
+        if (cleanQuery.isEmpty()) emptyList()
+        else allSorted.filter { AndroidPinyinMatcher.matches(it, cleanQuery) }
+    }
 
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(bottom = 14.dp),
-            modifier = Modifier.fillMaxSize()
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        val twoColumnCards = maxWidth >= 560.dp
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item(span = { GridItemSpan(maxLineSpan) }, key = OpenUUConstants.FULL_DESKTOP_BUNDLE_ID) {
-                Surface(
-                    onClick = onOpenFullDesktop,
-                    color = WsElevatedBg,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(0.5.dp, WsPopoverBorder)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier.size(38.dp).clip(RoundedCornerShape(8.dp)).background(WsKeycapBg),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Rounded.DesktopMac, contentDescription = null, tint = WsTextPrimary, modifier = Modifier.size(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = {
+                        searchQuery = it
+                        if (it.isNotBlank()) onRequestInstalledApps()
+                    },
+                    placeholder = { Text(tr("ws.search_apps_pinyin"), style = MaterialTheme.typography.bodySmall, color = WsTextMuted) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = WsTextMuted, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = tr("a11y.clear"), tint = WsTextMuted, modifier = Modifier.size(16.dp))
+                            }
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(tr("ws.full_desktop_title"), style = MaterialTheme.typography.titleSmall, color = WsTextPrimary)
-                            Text(tr("ws.full_desktop_sub"), style = MaterialTheme.typography.bodySmall, color = WsTextMuted)
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(9.dp),
+                    modifier = Modifier.weight(1f),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = WsElevatedBg,
+                        unfocusedContainerColor = WsElevatedBg,
+                        focusedBorderColor = WsPopoverBorder,
+                        unfocusedBorderColor = WsBorder,
+                        focusedTextColor = WsTextPrimary,
+                        unfocusedTextColor = WsTextPrimary
+                    )
+                )
+                Surface(
+                    onClick = { onRefreshApps(appLibraryTab == RemoteAppLibraryTab.ALL || cleanQuery.isNotEmpty()) },
+                    color = WsElevatedBg,
+                    shape = RoundedCornerShape(9.dp),
+                    border = BorderStroke(0.5.dp, WsBorder)
+                ) {
+                    Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = tr("ws.a11y_refresh_apps"), tint = WsTextPrimary, modifier = Modifier.size(19.dp))
+                    }
+                }
+            }
+
+            if (cleanQuery.isEmpty() && !isRemoteAndroidHost) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(WsBarBg)
+                        .padding(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    RemoteAppLibraryTab.entries.forEach { tab ->
+                        val selected = appLibraryTab == tab
+                        val title = if (tab == RemoteAppLibraryTab.RUNNING) {
+                            "${tab.label} (${runningSorted.size})"
+                        } else {
+                            tab.label
+                        }
+                        Surface(
+                            onClick = { onSelectTab(tab) },
+                            color = if (selected) WsKeycapBg else Color.Transparent,
+                            shape = RoundedCornerShape(6.dp),
+                            border = if (selected) BorderStroke(0.5.dp, WsPopoverBorder) else null,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = title,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) WsTextPrimary else WsTextMuted,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
             }
 
-            if (filteredApps.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
-                        Text(
-                            text = if (apps.isEmpty()) tr("ws.loading_apps") else tr("ws.no_matching_apps"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = WsTextMuted
-                        )
+            val showCardsMode = cleanQuery.isNotEmpty() || appLibraryTab == RemoteAppLibraryTab.RUNNING || isRemoteAndroidHost
+            if (showCardsMode) {
+                val cols = if (twoColumnCards) GridCells.Fixed(2) else GridCells.Fixed(1)
+                LazyVerticalGrid(
+                    columns = cols,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = 14.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = OpenUUConstants.FULL_DESKTOP_BUNDLE_ID) {
+                        FullDesktopLauncherRow(onOpenFullDesktop)
                     }
-                }
-            } else {
-                items(filteredApps, key = { "${it.bundleId}_${it.pid}" }) { app ->
-                    Surface(
-                        onClick = { onOpenApp(app) },
-                        color = WsCardBg,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(0.5.dp, WsBorder)
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            val icon = appIcons[app.bundleId]
-                            if (icon != null) {
-                                Image(
-                                    bitmap = icon,
-                                    contentDescription = app.name,
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.size(42.dp).clip(RoundedCornerShape(9.dp))
+
+                    if (cleanQuery.isNotEmpty()) {
+                        if (searchedApps.isEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                EmptyAppsHint(apps.isEmpty())
+                            }
+                        } else {
+                            items(searchedApps, key = { "s_${it.bundleId}_${it.pid}" }) { app ->
+                                RunningAppLibraryCard(
+                                    app = app,
+                                    icon = appIcons[app.bundleId],
+                                    isPinned = app.bundleId in pinnedBundleIds,
+                                    selectedWindowId = selectedWindowId,
+                                    isRemoteAndroidHost = isRemoteAndroidHost,
+                                    onOpenApp = onOpenApp,
+                                    onTogglePin = onTogglePin,
+                                    onAppAction = onAppAction
                                 )
-                            } else {
-                                Box(
-                                    modifier = Modifier.size(42.dp).clip(RoundedCornerShape(9.dp)).background(WsElevatedBg),
-                                    contentAlignment = Alignment.Center
-                                ) {
+                            }
+                        }
+                    } else if (pinnedApps.isEmpty() && unpinnedRunning.isEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            EmptyAppsHint(apps.isEmpty())
+                        }
+                    } else {
+                        if (pinnedApps.isNotEmpty()) {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "__hdr_pinned__") {
+                                Text(
+                                    text = tr("ws.section_pinned"),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = WsTextMuted,
+                                    modifier = Modifier.padding(top = 2.dp)
+                                )
+                            }
+                            items(pinnedApps, key = { "pin_${it.bundleId}_${it.pid}" }) { app ->
+                                RunningAppLibraryCard(
+                                    app = app,
+                                    icon = appIcons[app.bundleId],
+                                    isPinned = true,
+                                    selectedWindowId = selectedWindowId,
+                                    isRemoteAndroidHost = isRemoteAndroidHost,
+                                    onOpenApp = onOpenApp,
+                                    onTogglePin = onTogglePin,
+                                    onAppAction = onAppAction
+                                )
+                            }
+                        }
+                        if (unpinnedRunning.isNotEmpty()) {
+                            if (pinnedApps.isNotEmpty()) {
+                                item(span = { GridItemSpan(maxLineSpan) }, key = "__hdr_mru__") {
                                     Text(
-                                        text = app.name.firstOrNull()?.uppercase() ?: "A",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = WsTextPrimary
+                                        text = tr("ws.section_mru"),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = WsTextMuted,
+                                        modifier = Modifier.padding(top = 2.dp)
                                     )
                                 }
                             }
+                            items(unpinnedRunning, key = { "mru_${it.bundleId}_${it.pid}" }) { app ->
+                                RunningAppLibraryCard(
+                                    app = app,
+                                    icon = appIcons[app.bundleId],
+                                    isPinned = false,
+                                    selectedWindowId = selectedWindowId,
+                                    isRemoteAndroidHost = isRemoteAndroidHost,
+                                    onOpenApp = onOpenApp,
+                                    onTogglePin = onTogglePin,
+                                    onAppAction = onAppAction
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 94.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 14.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = OpenUUConstants.FULL_DESKTOP_BUNDLE_ID) {
+                        FullDesktopLauncherRow(onOpenFullDesktop)
+                    }
+
+                    if (allSorted.isEmpty()) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            EmptyAppsHint(apps.isEmpty())
+                        }
+                    } else {
+                        items(allSorted, key = { "all_${it.bundleId}_${it.pid}" }) { app ->
+                            val isPinned = app.bundleId in pinnedBundleIds
+                            var showMenu by remember { mutableStateOf(false) }
+                            Box {
+                                Surface(
+                                    color = WsCardBg,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(0.5.dp, if (isPinned) WsPopoverBorder else WsBorder),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .combinedClickable(
+                                            onClick = { onOpenApp(app, 0) },
+                                            onLongClick = { showMenu = true }
+                                        )
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        AppIconBadge(app = app, icon = appIcons[app.bundleId], sizeDp = 44, isPinned = isPinned)
+                                        Text(
+                                            text = app.name.ifBlank { app.bundleId },
+                                            fontSize = 12.sp,
+                                            color = WsTextPrimary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                                DropdownMenu(
+                                    expanded = showMenu,
+                                    onDismissRequest = { showMenu = false },
+                                    containerColor = WsElevatedBg
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (isPinned) tr("ws.unpin_app") else tr("ws.pin_app"), color = WsTextPrimary) },
+                                        onClick = {
+                                            showMenu = false
+                                            onTogglePin(app.bundleId)
+                                        }
+                                    )
+                                    if (!app.isInstalledOnly && !isRemoteAndroidHost) {
+                                        DropdownMenuItem(
+                                            text = { Text(tr("ws.new_window"), color = WsTextPrimary) },
+                                            onClick = {
+                                                showMenu = false
+                                                onAppAction(RemoteAppActionCode.NEW_WINDOW, app, 0)
+                                            }
+                                        )
+                                        if (!app.cannotQuit) {
+                                            DropdownMenuItem(
+                                                text = { Text(tr("ws.quit_app"), color = WsDanger) },
+                                                onClick = {
+                                                    showMenu = false
+                                                    onAppAction(RemoteAppActionCode.QUIT_APP, app, 0)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullDesktopLauncherRow(onOpenFullDesktop: () -> Unit) {
+    Surface(
+        onClick = onOpenFullDesktop,
+        color = WsElevatedBg,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(0.5.dp, WsPopoverBorder)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(38.dp).clip(RoundedCornerShape(8.dp)).background(WsKeycapBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.DesktopMac, contentDescription = null, tint = WsTextPrimary, modifier = Modifier.size(20.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(tr("ws.full_desktop_title"), style = MaterialTheme.typography.titleSmall, color = WsTextPrimary)
+                Text(tr("ws.full_desktop_sub"), style = MaterialTheme.typography.bodySmall, color = WsTextMuted)
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmptyAppsHint(isLoading: Boolean) {
+    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp), contentAlignment = Alignment.Center) {
+        Text(
+            text = if (isLoading) tr("ws.loading_apps") else tr("ws.no_matching_apps"),
+            style = MaterialTheme.typography.bodySmall,
+            color = WsTextMuted
+        )
+    }
+}
+
+@Composable
+private fun AppIconBadge(
+    app: RemoteAppSummary,
+    icon: ImageBitmap?,
+    sizeDp: Int,
+    isPinned: Boolean = false
+) {
+    Box(modifier = Modifier.size(sizeDp.dp)) {
+        if (icon != null) {
+            Image(
+                bitmap = icon,
+                contentDescription = app.name,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape((sizeDp * 0.22f).dp))
+            )
+        } else {
+            Box(
+                modifier = Modifier.fillMaxSize().clip(RoundedCornerShape((sizeDp * 0.22f).dp)).background(WsKeycapBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = app.name.firstOrNull()?.uppercase() ?: "A",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = WsTextPrimary
+                )
+            }
+        }
+        if (!app.isInstalledOnly) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(WsOnline)
+                    .border(1.5.dp, WsCardBg, CircleShape)
+            )
+        }
+        if (isPinned && app.windowCount <= 1) {
+            Icon(
+                imageVector = Icons.Rounded.PushPin,
+                contentDescription = null,
+                tint = WsOnline,
+                modifier = Modifier.align(Alignment.TopEnd).size(11.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun RunningAppLibraryCard(
+    app: RemoteAppSummary,
+    icon: ImageBitmap?,
+    isPinned: Boolean,
+    selectedWindowId: Int,
+    isRemoteAndroidHost: Boolean,
+    onOpenApp: (RemoteAppSummary, Int) -> Unit,
+    onTogglePin: (String) -> Unit,
+    onAppAction: (Int, RemoteAppSummary, Int) -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Surface(
+        color = WsCardBg,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(0.5.dp, if (isPinned) WsPopoverBorder else WsBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(7.dp))
+                        .clickable { onOpenApp(app, 0) }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    AppIconBadge(app = app, icon = icon, sizeDp = 38, isPinned = isPinned)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
                             Text(
                                 text = app.name.ifBlank { app.bundleId },
-                                fontSize = 12.sp,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = WsTextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                             if (app.windowCount > 0) {
-                                Text(
-                                    text = tr("ws.win_count", app.windowCount),
-                                    fontSize = 10.5.sp,
-                                    color = WsTextMuted
+                                Surface(color = WsKeycapBg, shape = RoundedCornerShape(999.dp)) {
+                                    Text(
+                                        text = "${app.windowCount}",
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = WsTextMuted,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (app.englishName.isNotBlank() && !app.englishName.equals(app.name, ignoreCase = true)) {
+                            Text(
+                                text = app.englishName,
+                                fontSize = 11.sp,
+                                color = WsTextMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                if (!app.isInstalledOnly && !isRemoteAndroidHost) {
+                    Surface(
+                        onClick = { onAppAction(RemoteAppActionCode.NEW_WINDOW, app, 0) },
+                        color = WsKeycapBg,
+                        shape = RoundedCornerShape(7.dp)
+                    ) {
+                        Box(modifier = Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Add, contentDescription = tr("ws.new_window"), tint = WsTextMuted, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+
+                Box {
+                    Surface(
+                        onClick = { menuOpen = true },
+                        color = WsKeycapBg,
+                        shape = RoundedCornerShape(7.dp)
+                    ) {
+                        Box(modifier = Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isPinned) Icons.Rounded.PushPin else Icons.Rounded.MoreVert,
+                                contentDescription = null,
+                                tint = if (isPinned) WsOnline else WsTextMuted,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        containerColor = WsElevatedBg
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(if (isPinned) tr("ws.unpin_app") else tr("ws.pin_app"), color = WsTextPrimary) },
+                            onClick = {
+                                menuOpen = false
+                                onTogglePin(app.bundleId)
+                            }
+                        )
+                        if (!app.isInstalledOnly && !isRemoteAndroidHost) {
+                            DropdownMenuItem(
+                                text = { Text(tr("ws.new_window"), color = WsTextPrimary) },
+                                onClick = {
+                                    menuOpen = false
+                                    onAppAction(RemoteAppActionCode.NEW_WINDOW, app, 0)
+                                }
+                            )
+                            if (!app.cannotQuit) {
+                                DropdownMenuItem(
+                                    text = { Text(tr("ws.quit_app"), color = WsDanger) },
+                                    onClick = {
+                                        menuOpen = false
+                                        onAppAction(RemoteAppActionCode.QUIT_APP, app, 0)
+                                    }
                                 )
+                                DropdownMenuItem(
+                                    text = { Text(tr("ws.force_quit_app"), color = WsDanger) },
+                                    onClick = {
+                                        menuOpen = false
+                                        onAppAction(RemoteAppActionCode.FORCE_QUIT_APP, app, 0)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (app.windows.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (win in app.windows) {
+                        val title = win.title.ifBlank { app.name.ifBlank { app.bundleId } }
+                        val isSelected = win.windowId != 0 && win.windowId == selectedWindowId
+                        Surface(
+                            color = if (isSelected) WsActiveTabBg else WsElevatedBg,
+                            shape = RoundedCornerShape(7.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { onOpenApp(app, win.windowId) }
+                                        .padding(vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = title,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                                        color = WsTextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    val stateTag = when {
+                                        win.isMinimized -> tr("ws.win_minimized")
+                                        win.isFullscreen -> tr("ws.win_fullscreen")
+                                        win.locationHint.isNotBlank() -> win.locationHint
+                                        else -> ""
+                                    }
+                                    if (stateTag.isNotEmpty()) {
+                                        Surface(color = WsKeycapBg, shape = RoundedCornerShape(999.dp)) {
+                                            Text(
+                                                text = stateTag,
+                                                fontSize = 9.5.sp,
+                                                color = WsTextMuted,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (win.windowId != 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .clickable { onAppAction(RemoteAppActionCode.CLOSE_WINDOW, app, win.windowId) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = tr("ws.a11y_close_win"), tint = WsTextMuted, modifier = Modifier.size(12.dp))
+                                    }
+                                }
                             }
                         }
                     }
@@ -1646,17 +2394,84 @@ private fun RemoteVideoCanvas(
             viewModel.sendMouseNormalized(n.x, n.y, eventType, button, clickCount)
         }
 
-        fun dispatchScrollEvent(n: Offset, dx: Float, dy: Float) {
+        fun dispatchScrollEvent(
+            n: Offset,
+            dx: Float,
+            dy: Float,
+            scrollPhase: Int = 0,
+            momentumPhase: Int = 0
+        ) {
             val hit = currentPlacedPopovers.asReversed().firstOrNull { p ->
                 n.x >= p.normLeft && n.x <= p.normRight && n.y >= p.normTop && n.y <= p.normBottom
             }
             if (hit != null) {
                 val lx = ((n.x - hit.normLeft) / (hit.normRight - hit.normLeft).coerceAtLeast(0.0001f)) * hit.item.width
                 val ly = ((n.y - hit.normTop) / (hit.normBottom - hit.normTop).coerceAtLeast(0.0001f)) * hit.item.height
-                viewModel.sendPopoverScrollDirect(hit.item.windowId, lx, ly, dx, dy)
+                viewModel.sendPopoverScrollDirect(hit.item.windowId, lx, ly, dx, dy, scrollPhase, momentumPhase)
                 return
             }
-            viewModel.sendScrollNormalized(n.x, n.y, dx, dy)
+            viewModel.sendScrollNormalized(n.x, n.y, dx, dy, scrollPhase, momentumPhase)
+        }
+
+        val gestureScope = rememberCoroutineScope()
+        var momentumJob by remember(activeWindowId) { mutableStateOf<Job?>(null) }
+        var momentumAnchorNorm by remember(activeWindowId) { mutableStateOf(Offset(0.5f, 0.5f)) }
+
+        fun stopMomentum(emitEnd: Boolean): Boolean {
+            val activeJob = momentumJob
+            val wasRunning = activeJob?.isActive == true
+            activeJob?.cancel()
+            momentumJob = null
+            if (wasRunning && emitEnd) {
+                dispatchScrollEvent(momentumAnchorNorm, 0f, 0f, scrollPhase = 0, momentumPhase = 3)
+            }
+            return wasRunning
+        }
+
+        fun startMomentum(anchor: Offset, initialVx: Float, initialVy: Float) {
+            stopMomentum(emitEnd = false)
+            momentumAnchorNorm = anchor
+            momentumJob = gestureScope.launch {
+                var vx = initialVx.toDouble()
+                var vy = initialVy.toDouble()
+                var lastNanos = 0L
+                var firstTick = true
+                while (isActive) {
+                    val nowNanos = withFrameNanos { it }
+                    val dt = if (lastNanos == 0L) {
+                        1.0 / 60.0
+                    } else {
+                        ((nowNanos - lastNanos) / 1_000_000_000.0).coerceIn(1.0 / 240.0, 0.05)
+                    }
+                    lastNanos = nowNanos
+                    val decay = Math.pow(0.95, dt * 60.0)
+                    vx *= decay
+                    vy *= decay
+                    if (hypot(vx, vy) < 26.0) {
+                        dispatchScrollEvent(anchor, 0f, 0f, scrollPhase = 0, momentumPhase = 3)
+                        break
+                    }
+                    val phase = if (firstTick) 1 else 2
+                    firstTick = false
+                    dispatchScrollEvent(
+                        anchor,
+                        (vx * dt).toFloat(),
+                        (vy * dt).toFloat(),
+                        scrollPhase = 0,
+                        momentumPhase = phase
+                    )
+                }
+                momentumJob = null
+            }
+        }
+
+        DisposableEffect(activeWindowId, touchMode) {
+            if (touchMode != TouchMode.SNUG_TOUCH) {
+                stopMomentum(emitEnd = true)
+            }
+            onDispose {
+                stopMomentum(emitEnd = false)
+            }
         }
 
         fun autoPanForTrackpadCursor(nextCursor: Offset) {
@@ -1788,9 +2603,13 @@ private fun RemoteVideoCanvas(
                         haptic = haptic,
                         getBaseRect = { currentBaseRect },
                         getZoom = { currentZoom },
+                        getFillScale = { currentFillScale },
                         getPan = { currentPan },
                         getCursor = { viewModel.cursorPos.value },
+                        getLogicalSize = { viewModel.currentLogicalSize() },
                         screenToNormalized = ::screenToNormalized,
+                        onBrakeMomentumIfCoasting = { stopMomentum(emitEnd = true) },
+                        onStartMomentum = { anchor, vx, vy -> startMomentum(anchor, vx, vy) },
                         onUpdateZoomPan = { newZoom, newPan ->
                             val z = newZoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
                             val p = if (z <= 1.01f && currentFillScale <= 1.01f) Offset.Zero else clampPanFor(newPan, z)
@@ -1819,7 +2638,7 @@ private fun RemoteVideoCanvas(
                         },
                         onDragMove = { n -> dispatchMouseEvent(n, MOUSE_DRAG, BUTTON_LEFT, 1) },
                         onDragEnd = { n -> dispatchMouseEvent(n, MOUSE_UP, BUTTON_LEFT, 1) },
-                        onScroll = { n, dx, dy -> dispatchScrollEvent(n, dx, dy) },
+                        onScroll = { n, dx, dy, sPhase, mPhase -> dispatchScrollEvent(n, dx, dy, sPhase, mPhase) },
                         onThreeFingerTap = { onThreeFingerTapLatest() },
                         onThreeFingerVerticalSwipe = { onThreeFingerSwipeLatest(it) },
                         onVisualStateChange = { gestureVisual = it }
@@ -1827,8 +2646,8 @@ private fun RemoteVideoCanvas(
                 }
         )
 
-        // Direct-Touch Drag/Long-Press Ring
-        if (touchMode == TouchMode.DIRECT_TOUCH && gestureVisual.directTouchRingPos != null) {
+        // Direct-Touch / Snug-Touch Drag & Long-Press Ring
+        if (touchMode != TouchMode.TRACKPAD && gestureVisual.directTouchRingPos != null) {
             val ringPos = gestureVisual.directTouchRingPos!!
             val ringColor = if (gestureVisual.isDragging) WsOnline else WsWarn
             Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1931,14 +2750,24 @@ private fun RemoteVideoCanvas(
     }
 }
 
+private data class SnugScrollVelocitySample(
+    val timeMs: Long,
+    val dx: Float,
+    val dy: Float
+)
+
 private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
     touchMode: TouchMode,
     haptic: HapticFeedback,
     getBaseRect: () -> Rect,
     getZoom: () -> Float,
+    getFillScale: () -> Float,
     getPan: () -> Offset,
     getCursor: () -> Offset,
+    getLogicalSize: () -> Pair<Float, Float>,
     screenToNormalized: (Offset) -> Offset,
+    onBrakeMomentumIfCoasting: () -> Boolean,
+    onStartMomentum: (Offset, Float, Float) -> Unit,
     onUpdateZoomPan: (Float, Offset) -> Unit,
     onUpdateCursorAndAutoPan: (Offset) -> Unit,
     onMove: (Offset) -> Unit,
@@ -1947,7 +2776,7 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
     onDragStart: (Offset) -> Unit,
     onDragMove: (Offset) -> Unit,
     onDragEnd: (Offset) -> Unit,
-    onScroll: (Offset, Float, Float) -> Unit,
+    onScroll: (Offset, Float, Float, Int, Int) -> Unit,
     onThreeFingerTap: () -> Unit,
     onThreeFingerVerticalSwipe: (Boolean) -> Unit,
     onVisualStateChange: (GestureVisualState) -> Unit
@@ -1962,6 +2791,7 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
     val pinchLockThresholdPx = 22f
     val threeFingerTapMaxMs = 350L
     val threeFingerSwipeThresholdPx = max(48f, touchSlop * 2.4f)
+    val useDirectPoint = (touchMode != TouchMode.TRACKPAD)
 
     var lastSingleTapTimeMs = 0L
     var lastSingleTapPos = Offset.Zero
@@ -1976,13 +2806,26 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
         )
     }
 
+    fun remoteScrollDeltaFromPx(deltaPx: Offset): Pair<Float, Float> {
+        val (parentW, parentH) = getLogicalSize()
+        val eff = (getZoom() * getFillScale()).coerceAtLeast(1f)
+        val rect = getBaseRect()
+        val hostW = (rect.width * eff).coerceAtLeast(1f)
+        val hostH = (rect.height * eff).coerceAtLeast(1f)
+        return (deltaPx.x * (parentW.coerceAtLeast(320f) / hostW)) to
+            (deltaPx.y * (parentH.coerceAtLeast(240f) / hostH))
+    }
+
     awaitEachGesture {
         val firstDown = awaitFirstDown(requireUnconsumed = false)
+        val brakedMomentum = onBrakeMomentumIfCoasting()
         val downTimeMs = System.currentTimeMillis()
         val downPos = firstDown.position
         val firstPointerId: PointerId = firstDown.id
 
-        val isDoubleTapCandidate = if (touchMode == TouchMode.DIRECT_TOUCH) {
+        val isDoubleTapCandidate = if (brakedMomentum) {
+            false
+        } else if (useDirectPoint) {
             (downTimeMs - lastSingleTapTimeMs) <= doubleTapTimeoutMs &&
                 hypot((downPos.x - lastSingleTapPos.x).toDouble(), (downPos.y - lastSingleTapPos.y).toDouble()).toFloat() <= doubleTapSlopPx
         } else {
@@ -1993,13 +2836,16 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
         var longPressArmed = false
         var rightClickArmed = false
         var lastSinglePos = downPos
-        var currentDragNorm = if (touchMode == TouchMode.DIRECT_TOUCH) screenToNormalized(downPos) else getCursor()
+        var currentDragNorm = if (useDirectPoint) screenToNormalized(downPos) else getCursor()
+        var snugScrollAnchor = currentDragNorm
+        val scrollSamples = ArrayList<SnugScrollVelocitySample>(16)
 
         var twoFingerEntered = false
         var initialSpan = 0f
         var twoFingerStartTimeMs = 0L
         var twoFingerStartCentroid = Offset.Zero
         var twoFingerTotalCentroidMove = 0f
+        var twoFingerScrollStarted = false
         var secondFingerId: PointerId? = null
         var secondFingerDownTimeMs = 0L
         var secondFingerDownPos = Offset.Zero
@@ -2012,6 +2858,16 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
         var threeFingerSwipeTriggered = false
 
         fun clearVisual() = onVisualStateChange(GestureVisualState())
+
+        fun recordScrollSample(nowMs: Long, rdx: Float, rdy: Float) {
+            scrollSamples.add(SnugScrollVelocitySample(nowMs, rdx, rdy))
+            if (scrollSamples.size > 6) {
+                val cutoff = nowMs - 120L
+                while (scrollSamples.isNotEmpty() && scrollSamples.first().timeMs < cutoff) {
+                    scrollSamples.removeAt(0)
+                }
+            }
+        }
 
         try {
             while (true) {
@@ -2027,7 +2883,7 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
                                 GestureVisualState(
                                     persistentBadge = L10n.t("ws.badge_drag_ready"),
                                     isLongPressArmed = true,
-                                    directTouchRingPos = if (touchMode == TouchMode.DIRECT_TOUCH) lastSinglePos else null
+                                    directTouchRingPos = if (useDirectPoint) lastSinglePos else null
                                 )
                             )
                         } else {
@@ -2036,7 +2892,7 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
                                 GestureVisualState(
                                     persistentBadge = L10n.t("ws.badge_drag_or_right"),
                                     isLongPressArmed = true,
-                                    directTouchRingPos = if (touchMode == TouchMode.DIRECT_TOUCH) lastSinglePos else null
+                                    directTouchRingPos = if (useDirectPoint) lastSinglePos else null
                                 )
                             )
                         }
@@ -2052,15 +2908,43 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
 
                 if (pressed.isEmpty()) {
                     when (mode) {
+                        GestureSubMode.SNUG_SINGLE_SCROLL -> {
+                            onScroll(snugScrollAnchor, 0f, 0f, 4, 0)
+                            val lastSample = scrollSamples.lastOrNull()
+                            if (lastSample != null && (now - lastSample.timeMs) <= 68L) {
+                                val recent = scrollSamples.filter { (now - it.timeMs) <= 105L }
+                                val first = recent.firstOrNull()
+                                if (first != null) {
+                                    val spanSec = ((now - first.timeMs).coerceAtLeast(16L)) / 1000.0
+                                    var vx = recent.sumOf { it.dx.toDouble() } / spanSec
+                                    var vy = recent.sumOf { it.dy.toDouble() } / spanSec
+                                    if (abs(vy) > abs(vx) * 2.6) vx = 0.0
+                                    else if (abs(vx) > abs(vy) * 2.6) vy = 0.0
+                                    val speed = hypot(vx, vy)
+                                    if (speed >= 175.0) {
+                                        val maxSpeed = 4200.0
+                                        if (speed > maxSpeed) {
+                                            val r = maxSpeed / speed
+                                            vx *= r
+                                            vy *= r
+                                        }
+                                        onStartMomentum(snugScrollAnchor, vx.toFloat(), vy.toFloat())
+                                    }
+                                }
+                            }
+                            scrollSamples.clear()
+                            lastSingleTapTimeMs = 0L
+                        }
                         GestureSubMode.REMOTE_DRAG -> {
                             onDragEnd(currentDragNorm)
                             lastSingleTapTimeMs = 0L
                         }
                         GestureSubMode.PENDING_SINGLE -> {
                             val heldMs = now - downTimeMs
-                            val anchor = if (touchMode == TouchMode.DIRECT_TOUCH) screenToNormalized(lastSinglePos) else getCursor()
+                            val anchor = if (useDirectPoint) screenToNormalized(lastSinglePos) else getCursor()
                             when {
                                 heldMs >= longPressRightClickMs -> { onRightClick(anchor); lastSingleTapTimeMs = 0L }
+                                brakedMomentum -> { lastSingleTapTimeMs = 0L }
                                 isDoubleTapCandidate -> { onLeftClick(anchor, 2); lastSingleTapTimeMs = 0L }
                                 else -> { onLeftClick(anchor, 1); lastSingleTapTimeMs = now; lastSingleTapPos = lastSinglePos }
                             }
@@ -2068,8 +2952,14 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
                         GestureSubMode.TWO_FINGER_PENDING -> {
                             val elapsed = now - twoFingerStartTimeMs
                             if (!secondFingerRightClickFired && elapsed <= twoFingerTapMaxMs && twoFingerTotalCentroidMove <= twoFingerTapMaxMovePx) {
-                                val anchor = if (touchMode == TouchMode.DIRECT_TOUCH) screenToNormalized(twoFingerStartCentroid) else getCursor()
+                                val anchor = if (useDirectPoint) screenToNormalized(twoFingerStartCentroid) else getCursor()
                                 onRightClick(anchor)
+                            }
+                        }
+                        GestureSubMode.TWO_FINGER_SCROLL -> {
+                            if (twoFingerScrollStarted) {
+                                val anchor = if (useDirectPoint) screenToNormalized(twoFingerStartCentroid) else getCursor()
+                                onScroll(anchor, 0f, 0f, 4, 0)
                             }
                         }
                         GestureSubMode.THREE_FINGER -> {
@@ -2086,6 +2976,7 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
 
                 if (pressed.size >= 3) {
                     if (mode == GestureSubMode.REMOTE_DRAG) onDragEnd(currentDragNorm)
+                    if (mode == GestureSubMode.SNUG_SINGLE_SCROLL) onScroll(snugScrollAnchor, 0f, 0f, 4, 0)
                     if (mode != GestureSubMode.THREE_FINGER) {
                         mode = GestureSubMode.THREE_FINGER
                         threeFingerStartTimeMs = now
@@ -2114,6 +3005,7 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
 
                 if (pressed.size == 2) {
                     if (mode == GestureSubMode.REMOTE_DRAG) onDragEnd(currentDragNorm)
+                    if (mode == GestureSubMode.SNUG_SINGLE_SCROLL) onScroll(snugScrollAnchor, 0f, 0f, 4, 0)
                     val p0 = pressed[0].position
                     val p1 = pressed[1].position
                     val span = hypot((p1.x - p0.x).toDouble(), (p1.y - p0.y).toDouble()).toFloat()
@@ -2126,6 +3018,7 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
                         twoFingerStartTimeMs = now
                         twoFingerStartCentroid = centroid
                         twoFingerTotalCentroidMove = 0f
+                        twoFingerScrollStarted = false
                         secondFingerRightClickFired = false
                         val sec = pressed.firstOrNull { it.id != firstPointerId } ?: pressed[1]
                         secondFingerId = sec.id
@@ -2162,8 +3055,19 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
                             onVisualStateChange(GestureVisualState(persistentBadge = L10n.t("ws.badge_zoom", nextZ)))
                         }
                         GestureSubMode.TWO_FINGER_SCROLL -> if (panChange != Offset.Zero) {
-                            val anchor = if (touchMode == TouchMode.DIRECT_TOUCH) screenToNormalized(centroid) else getCursor()
-                            onScroll(anchor, panChange.x * 0.75f, panChange.y * 0.75f)
+                            // Option A: in Touch Fit mode when zoomed in (> 1.03x), 2-finger pan pans viewport!
+                            if (touchMode == TouchMode.SNUG_TOUCH && getZoom() > 1.03f) {
+                                onUpdateZoomPan(getZoom(), getPan() + panChange)
+                            } else {
+                                val anchor = if (useDirectPoint) screenToNormalized(centroid) else getCursor()
+                                val phase = if (!twoFingerScrollStarted) {
+                                    twoFingerScrollStarted = true
+                                    1
+                                } else {
+                                    2
+                                }
+                                onScroll(anchor, panChange.x * 0.75f, panChange.y * 0.75f, phase, 0)
+                            }
                         }
                         else -> Unit
                     }
@@ -2178,7 +3082,7 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
                         (now - secondFingerDownTimeMs) <= twoFingerTapMaxMs &&
                         secondFingerMaxDisp <= twoFingerTapMaxMovePx
                     ) {
-                        val anchor = if (touchMode == TouchMode.DIRECT_TOUCH) screenToNormalized(change.position) else getCursor()
+                        val anchor = if (useDirectPoint) screenToNormalized(change.position) else getCursor()
                         onRightClick(anchor)
                         secondFingerRightClickFired = true
                         mode = GestureSubMode.CONSUMED_WAIT_UP
@@ -2190,6 +3094,11 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
                 }
 
                 if (mode == GestureSubMode.TWO_FINGER_PINCH || mode == GestureSubMode.TWO_FINGER_SCROLL || mode == GestureSubMode.CONSUMED_WAIT_UP) {
+                    if (mode == GestureSubMode.TWO_FINGER_SCROLL && twoFingerScrollStarted) {
+                        val anchor = if (useDirectPoint) screenToNormalized(change.position) else getCursor()
+                        onScroll(anchor, 0f, 0f, 4, 0)
+                        twoFingerScrollStarted = false
+                    }
                     mode = GestureSubMode.CONSUMED_WAIT_UP
                     clearVisual()
                     if (change.positionChanged()) change.consume()
@@ -2208,7 +3117,7 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
                             if (startDrag) {
                                 mode = GestureSubMode.REMOTE_DRAG
                                 if (!longPressArmed) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                if (touchMode == TouchMode.DIRECT_TOUCH) {
+                                if (useDirectPoint) {
                                     val startN = screenToNormalized(downPos)
                                     val moveN = screenToNormalized(curPos)
                                     currentDragNorm = moveN
@@ -2224,6 +3133,15 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
                                     onDragMove(nextC)
                                     onVisualStateChange(GestureVisualState(L10n.t("ws.badge_dragging"), isDragging = true))
                                 }
+                            } else if (touchMode == TouchMode.SNUG_TOUCH) {
+                                mode = GestureSubMode.SNUG_SINGLE_SCROLL
+                                clearVisual()
+                                snugScrollAnchor = screenToNormalized(downPos)
+                                scrollSamples.clear()
+                                val (rdx, rdy) = remoteScrollDeltaFromPx(curPos - downPos)
+                                recordScrollSample(now, rdx, rdy)
+                                onMove(snugScrollAnchor)
+                                onScroll(snugScrollAnchor, rdx, rdy, 1, 0)
                             } else if (touchMode == TouchMode.DIRECT_TOUCH) {
                                 mode = GestureSubMode.VIEWPORT_PAN
                                 clearVisual()
@@ -2238,8 +3156,14 @@ private suspend fun PointerInputScope.detectRemoteWorkspaceGestures(
                             change.consume()
                         }
                     }
+                    GestureSubMode.SNUG_SINGLE_SCROLL -> if (delta != Offset.Zero) {
+                        val (rdx, rdy) = remoteScrollDeltaFromPx(delta)
+                        recordScrollSample(now, rdx, rdy)
+                        onScroll(snugScrollAnchor, rdx, rdy, 2, 0)
+                        change.consume()
+                    }
                     GestureSubMode.REMOTE_DRAG -> if (delta != Offset.Zero) {
-                        if (touchMode == TouchMode.DIRECT_TOUCH) {
+                        if (useDirectPoint) {
                             val nextN = screenToNormalized(curPos)
                             currentDragNorm = nextN
                             onDragMove(nextN)

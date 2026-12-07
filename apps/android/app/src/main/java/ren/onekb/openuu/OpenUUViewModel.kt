@@ -200,8 +200,46 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
     private val _muteHostAudio = MutableStateFlow(audioPrefs.getBoolean("mute_host_audio", true))
     val muteHostAudio: StateFlow<Boolean> = _muteHostAudio.asStateFlow()
 
-    private val _touchMode = MutableStateFlow(TouchMode.DIRECT_TOUCH)
+    private val _touchMode = MutableStateFlow(
+        TouchMode.fromPref(audioPrefs.getString("default_touch_mode", TouchMode.SNUG_TOUCH.prefValue))
+    )
     val touchMode: StateFlow<TouchMode> = _touchMode.asStateFlow()
+
+    private val _remotePeerOs = MutableStateFlow("")
+    val remotePeerOs: StateFlow<String> = _remotePeerOs.asStateFlow()
+
+    private val _densityPreset = MutableStateFlow(
+        MobileDensityPreset.fromPref(audioPrefs.getString("mobile_density_preset", MobileDensityPreset.AUTO.prefValue))
+    )
+    val densityPreset: StateFlow<MobileDensityPreset> = _densityPreset.asStateFlow()
+
+    private val _appLibraryTab = MutableStateFlow(RemoteAppLibraryTab.RUNNING)
+    val appLibraryTab: StateFlow<RemoteAppLibraryTab> = _appLibraryTab.asStateFlow()
+
+    private val _hasLoadedInstalledApps = MutableStateFlow(false)
+    val hasLoadedInstalledApps: StateFlow<Boolean> = _hasLoadedInstalledApps.asStateFlow()
+
+    private val _pinnedAppBundleIds = MutableStateFlow<List<String>>(
+        audioPrefs.getString("pinned_remote_apps", "")
+            ?.split("|")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?: emptyList()
+    )
+    val pinnedAppBundleIds: StateFlow<List<String>> = _pinnedAppBundleIds.asStateFlow()
+
+    private val _currentFontZoomOffset = MutableStateFlow(0)
+    val currentFontZoomOffset: StateFlow<Int> = _currentFontZoomOffset.asStateFlow()
+
+    private var userOverrodeTouchModeInSession: Boolean = false
+    private var stablePortraitCanvasW: Float = 0f
+    private var stablePortraitCanvasH: Float = 0f
+    private var stableLandscapeCanvasW: Float = 0f
+    private var stableLandscapeCanvasH: Float = 0f
+    private var activeCanvasIsLandscape: Boolean = false
+    private var lastCanvasDensityScale: Float = 2.75f
+    private var lastCanvasIsTablet: Boolean = false
+    private var lastSentViewportKey: String = ""
 
     private val _manualFullscreen = MutableStateFlow(false)
     val manualFullscreen: StateFlow<Boolean> = _manualFullscreen.asStateFlow()
@@ -949,21 +987,65 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         _linkMode.value = ""
         _linkRttMs.value = 0
         _linkBadge.value = ""
+        _remotePeerOs.value = ""
+        userOverrodeTouchModeInSession = false
+        _hasLoadedInstalledApps.value = false
+        _appLibraryTab.value = RemoteAppLibraryTab.RUNNING
+        _currentFontZoomOffset.value = 0
+        lastSentViewportKey = ""
         lastSentStreamQuality = null
         _videoTelemetry.value = VideoTelemetry()
         videoDecoder.resetStream()
     }
 
-    fun refreshRemoteApps() {
-        if (runtimeHandle == 0L) return
-        OpenUUNativeBridge.nativeRequestAppList(runtimeHandle)
+    fun refreshRemoteApps(includeInstalled: Boolean? = null) {
+        val handle = runtimeHandle
+        if (handle == 0L) return
+        val wantInstalled = includeInstalled ?: (_appLibraryTab.value == RemoteAppLibraryTab.ALL || _hasLoadedInstalledApps.value)
+        if (wantInstalled) {
+            _hasLoadedInstalledApps.value = true
+        }
+        OpenUUNativeBridge.nativeRequestAppListEx(handle, wantInstalled)
     }
 
-    fun openRemoteApp(bundleId: String, appName: String = bundleId) {
+    fun requestAllInstalledAppsIfNeeded() {
+        val handle = runtimeHandle
+        if (handle == 0L) return
+        if (!_hasLoadedInstalledApps.value) {
+            _hasLoadedInstalledApps.value = true
+            OpenUUNativeBridge.nativeRequestAppListEx(handle, true)
+        }
+    }
+
+    fun setAppLibraryTab(tab: RemoteAppLibraryTab) {
+        _appLibraryTab.value = tab
+        if (tab == RemoteAppLibraryTab.ALL && _connectionPhase.value.isConnected) {
+            requestAllInstalledAppsIfNeeded()
+        }
+    }
+
+    fun isAppPinned(bundleId: String): Boolean = _pinnedAppBundleIds.value.contains(bundleId)
+
+    fun togglePinApp(bundleId: String) {
+        if (bundleId.isBlank()) return
+        val next = _pinnedAppBundleIds.value.toMutableList()
+        if (!next.remove(bundleId)) {
+            next.add(0, bundleId)
+        }
+        _pinnedAppBundleIds.value = next
+        audioPrefs.edit().putString("pinned_remote_apps", next.joinToString("|")).apply()
+    }
+
+    fun isRemoteAndroidHost(): Boolean = _remotePeerOs.value == "android"
+
+    fun openRemoteApp(bundleId: String, appName: String = bundleId, windowId: Int = 0) {
         if (runtimeHandle == 0L) return
         appendLog(L10n.t("vm.log_open_app", appName, bundleId))
         userPausedAtLauncher = false
         _showAppLauncher.value = false
+        _remoteApps.value.firstOrNull { it.bundleId == bundleId }?.let { app ->
+            _currentFontZoomOffset.value = app.zoomSteps
+        }
         val hadActive = activeWindowIdAtomic != 0
         if (!hadActive) {
             videoDecoder.resetStream()
@@ -971,7 +1053,40 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
             _selectedWindowId.value = 0
         }
         syncStreamQualityToHost(force = true)
-        OpenUUNativeBridge.nativeStartRemoteSession(runtimeHandle, bundleId, 0)
+        if (bundleId == OpenUUConstants.FULL_DESKTOP_BUNDLE_ID) {
+            OpenUUNativeBridge.nativeSendMobileViewport(
+                runtimeHandle,
+                false,
+                0f,
+                0f,
+                lastCanvasDensityScale,
+                0,
+                if (lastCanvasIsTablet) "tablet" else "phone",
+                0,
+                0,
+                false,
+                0
+            )
+            lastSentViewportKey = "disabled"
+        } else {
+            syncMobileViewportToHost(force = true, targetWindowOverride = windowId)
+        }
+        OpenUUNativeBridge.nativeStartRemoteSession(runtimeHandle, bundleId, windowId)
+    }
+
+    fun performRemoteAppAction(action: Int, bundleId: String, pid: Long = 0L, windowId: Int = 0) {
+        val handle = runtimeHandle
+        if (handle == 0L || !_connectionPhase.value.isConnected) return
+        OpenUUNativeBridge.nativeSendAppAction(handle, action, bundleId, pid.toInt(), windowId)
+        if (action == RemoteAppActionCode.CLOSE_WINDOW && windowId != 0 && _remoteWindows.value.any { it.windowId == windowId }) {
+            stopRemoteWindow(windowId)
+        }
+        viewModelScope.launch {
+            delay(320L)
+            if (_connectionPhase.value.isConnected) {
+                refreshRemoteApps()
+            }
+        }
     }
 
     fun openFullDesktop() {
@@ -998,6 +1113,8 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
             drainPendingFramesInto(windowId, videoDecoder)
         }
         recomputeWindowBuckets(_remoteWindows.value, windowId)
+        syncFontZoomStateForWindow(windowId)
+        syncMobileViewportToHost(force = true, targetWindowOverride = windowId)
         if (runtimeHandle != 0L && windowId != 0) {
             OpenUUNativeBridge.nativeRequestKeyframe(runtimeHandle, windowId)
         }
@@ -1037,6 +1154,8 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                 videoDecoder.resetStream()
                 drainPendingFramesInto(match.windowId, videoDecoder)
                 recomputeWindowBuckets(_remoteWindows.value, match.windowId)
+                syncFontZoomStateForWindow(match.windowId)
+                syncMobileViewportToHost(force = true, targetWindowOverride = match.windowId)
                 if (runtimeHandle != 0L) {
                     OpenUUNativeBridge.nativeRequestKeyframe(runtimeHandle, match.windowId)
                 }
@@ -1168,8 +1287,168 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         }
     }
 
-    fun setTouchMode(mode: TouchMode) {
+    fun setTouchMode(mode: TouchMode, persistDefault: Boolean = false) {
+        userOverrodeTouchModeInSession = true
+        if (persistDefault || !isRemoteAndroidHost()) {
+            audioPrefs.edit().putString("default_touch_mode", mode.prefValue).apply()
+        }
+        val changed = (_touchMode.value != mode)
         _touchMode.value = mode
+        if (changed && _connectionPhase.value.isConnected) {
+            syncMobileViewportToHost(force = true)
+        }
+    }
+
+    fun cycleUserTouchMode(): TouchMode {
+        val next = when (_touchMode.value) {
+            TouchMode.SNUG_TOUCH -> TouchMode.TRACKPAD
+            TouchMode.TRACKPAD -> TouchMode.DIRECT_TOUCH
+            TouchMode.DIRECT_TOUCH -> if (isRemoteAndroidHost()) TouchMode.TRACKPAD else TouchMode.SNUG_TOUCH
+        }
+        setTouchMode(next)
+        return next
+    }
+
+    fun setDensityPreset(preset: MobileDensityPreset) {
+        _densityPreset.value = preset
+        audioPrefs.edit().putString("mobile_density_preset", preset.prefValue).apply()
+        if (_connectionPhase.value.isConnected) {
+            syncMobileViewportToHost(force = true)
+        }
+    }
+
+    fun reportCanvasViewport(
+        widthDp: Float,
+        heightDp: Float,
+        densityScale: Float,
+        isTablet: Boolean,
+        isKeyboardOpen: Boolean
+    ) {
+        if (widthDp < 120f || heightDp < 120f) return
+        lastCanvasDensityScale = densityScale.coerceIn(1f, 4f)
+        lastCanvasIsTablet = isTablet
+        val landscapeNow = widthDp > heightDp
+        val orientationChanged = (activeCanvasIsLandscape != landscapeNow)
+        activeCanvasIsLandscape = landscapeNow
+
+        if (!isKeyboardOpen) {
+            if (landscapeNow) {
+                stableLandscapeCanvasW = widthDp
+                stableLandscapeCanvasH = heightDp
+            } else {
+                stablePortraitCanvasW = widthDp
+                stablePortraitCanvasH = heightDp
+            }
+            if (_connectionPhase.value.isConnected) {
+                syncMobileViewportToHost(force = false)
+            }
+        } else if (orientationChanged && _connectionPhase.value.isConnected) {
+            syncMobileViewportToHost(force = true)
+        }
+    }
+
+    private fun effectiveStableCanvasDp(): Pair<Float, Float> {
+        if (activeCanvasIsLandscape && stableLandscapeCanvasW > 120f && stableLandscapeCanvasH > 120f) {
+            return stableLandscapeCanvasW to stableLandscapeCanvasH
+        }
+        if (!activeCanvasIsLandscape && stablePortraitCanvasW > 120f && stablePortraitCanvasH > 120f) {
+            return stablePortraitCanvasW to stablePortraitCanvasH
+        }
+        val dm = appContext.resources.displayMetrics
+        val density = dm.density.coerceAtLeast(1f)
+        val sw = dm.widthPixels / density
+        val sh = dm.heightPixels / density
+        val w = if (activeCanvasIsLandscape) maxOf(sw, sh) else minOf(sw, sh)
+        val h = if (activeCanvasIsLandscape) minOf(sw, sh) else (maxOf(sw, sh) - 86f)
+        return maxOf(w, 320f) to maxOf(h, 240f)
+    }
+
+    private fun syncFontZoomStateForWindow(windowId: Int) {
+        if (windowId == 0) return
+        val owner = _remoteApps.value.firstOrNull { app -> app.windows.any { it.windowId == windowId } } ?: return
+        _currentFontZoomOffset.value = owner.zoomSteps
+    }
+
+    fun adjustRemoteFontZoom(delta: Int) {
+        if (!_connectionPhase.value.isConnected || delta == 0) return
+        _currentFontZoomOffset.value = (_currentFontZoomOffset.value + delta).coerceIn(-6, 10)
+        syncMobileViewportToHost(force = true, fontZoomDelta = delta)
+    }
+
+    fun resetRemoteFontZoom() {
+        if (!_connectionPhase.value.isConnected) return
+        val defSteps = if (lastCanvasIsTablet) 0 else 2
+        _currentFontZoomOffset.value = defSteps
+        syncMobileViewportToHost(
+            force = true,
+            fontZoomDelta = 0,
+            hasDefaultZoomOverride = true,
+            defaultZoomSteps = defSteps
+        )
+    }
+
+    fun syncMobileViewportToHost(
+        force: Boolean = false,
+        targetWindowOverride: Int? = null,
+        fontZoomDelta: Int = 0,
+        hasDefaultZoomOverride: Boolean = false,
+        defaultZoomSteps: Int = 2
+    ) {
+        val handle = runtimeHandle
+        if (handle == 0L || !_connectionPhase.value.isConnected || isRemoteAndroidHost()) return
+
+        val targetWin = targetWindowOverride ?: _selectedWindowId.value
+        val isFullDesktop = (targetWin == OpenUUConstants.FULL_DESKTOP_WINDOW_ID)
+        val shouldEnable = (_touchMode.value == TouchMode.SNUG_TOUCH) && !isFullDesktop
+        val deviceKind = if (lastCanvasIsTablet) "tablet" else "phone"
+        val dpr = lastCanvasDensityScale
+
+        if (!shouldEnable) {
+            if (force || lastSentViewportKey != "disabled") {
+                lastSentViewportKey = "disabled"
+                OpenUUNativeBridge.nativeSendMobileViewport(
+                    handle,
+                    false,
+                    0f,
+                    0f,
+                    dpr,
+                    0,
+                    deviceKind,
+                    0,
+                    0,
+                    false,
+                    0
+                )
+            }
+            return
+        }
+
+        val (cw, ch) = effectiveStableCanvasDp()
+        val isLand = cw > ch
+        val preferredWidth = when (_densityPreset.value) {
+            MobileDensityPreset.AUTO -> 0
+            MobileDensityPreset.SHARP -> maxOf(360, ((cw * dpr) / 2f).toInt())
+            MobileDensityPreset.WIDE -> maxOf(660, (cw * if (isLand) 1.32f else 1.75f).toInt())
+        }
+
+        val key = "en:${cw.toInt()}x${ch.toInt()}:p=$preferredWidth:w=$targetWin"
+        if (!force && fontZoomDelta == 0 && !hasDefaultZoomOverride && key == lastSentViewportKey) {
+            return
+        }
+        lastSentViewportKey = key
+        OpenUUNativeBridge.nativeSendMobileViewport(
+            handle,
+            true,
+            cw,
+            ch,
+            dpr,
+            preferredWidth,
+            deviceKind,
+            targetWin,
+            fontZoomDelta,
+            hasDefaultZoomOverride,
+            defaultZoomSteps
+        )
     }
 
     fun setManualFullscreen(enabled: Boolean) {
@@ -1290,9 +1569,17 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         )
     }
 
-    fun sendPopoverScrollDirect(popoverWindowId: Int, lx: Float, ly: Float, deltaX: Float, deltaY: Float) {
+    fun sendPopoverScrollDirect(
+        popoverWindowId: Int,
+        lx: Float,
+        ly: Float,
+        deltaX: Float,
+        deltaY: Float,
+        scrollPhase: Int = 0,
+        momentumPhase: Int = 0
+    ) {
         if (runtimeHandle == 0L || popoverWindowId == 0) return
-        OpenUUNativeBridge.nativeSendScrollEvent(
+        OpenUUNativeBridge.nativeSendScrollEventPhased(
             runtimeHandle,
             popoverWindowId,
             lx,
@@ -1300,7 +1587,9 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
             deltaX,
             deltaY,
             true,
-            _stickyModifiers.value
+            _stickyModifiers.value,
+            scrollPhase,
+            momentumPhase
         )
     }
 
@@ -1401,7 +1690,14 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         )
     }
 
-    fun sendScrollNormalized(nx: Float, ny: Float, deltaX: Float, deltaY: Float) {
+    fun sendScrollNormalized(
+        nx: Float,
+        ny: Float,
+        deltaX: Float,
+        deltaY: Float,
+        scrollPhase: Int = 0,
+        momentumPhase: Int = 0
+    ) {
         if (runtimeHandle == 0L) return
         val (parentW, parentH) = currentLogicalSize()
         val rawPx = nx * parentW
@@ -1416,7 +1712,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                 rawPy >= pop.relY && rawPy <= pop.relY + pop.height
         }
         if (hitPopover != null) {
-            OpenUUNativeBridge.nativeSendScrollEvent(
+            OpenUUNativeBridge.nativeSendScrollEventPhased(
                 runtimeHandle,
                 hitPopover.windowId,
                 rawPx - hitPopover.relX,
@@ -1424,12 +1720,14 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                 deltaX,
                 deltaY,
                 true,
-                mods
+                mods,
+                scrollPhase,
+                momentumPhase
             )
             return
         }
 
-        sendScrollLogical(px, py, deltaX, deltaY, true, mods)
+        sendScrollLogical(px, py, deltaX, deltaY, true, mods, scrollPhase, momentumPhase)
     }
 
     fun sendScrollLogical(
@@ -1438,11 +1736,13 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         deltaX: Float,
         deltaY: Float,
         isContinuous: Boolean = true,
-        modifiers: Int = _stickyModifiers.value
+        modifiers: Int = _stickyModifiers.value,
+        scrollPhase: Int = 0,
+        momentumPhase: Int = 0
     ) {
         val winId = activeWindowIdAtomic
         if (runtimeHandle == 0L || winId == 0) return
-        OpenUUNativeBridge.nativeSendScrollEvent(
+        OpenUUNativeBridge.nativeSendScrollEventPhased(
             runtimeHandle,
             winId,
             x,
@@ -1450,7 +1750,9 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
             deltaX,
             deltaY,
             isContinuous,
-            modifiers
+            modifiers,
+            scrollPhase,
+            momentumPhase
         )
     }
 
@@ -1771,6 +2073,22 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         viewModelScope.launch(Dispatchers.Main.immediate) {
             when (evt) {
                 is ControlEvent.LinkQuality -> {
+                    val peerOs = evt.peerOs.trim().lowercase()
+                    if (peerOs.isNotEmpty() && peerOs != _remotePeerOs.value) {
+                        _remotePeerOs.value = peerOs
+                        if (!userOverrodeTouchModeInSession) {
+                            _touchMode.value = if (peerOs == "android") {
+                                TouchMode.DIRECT_TOUCH
+                            } else {
+                                TouchMode.fromPref(
+                                    audioPrefs.getString("default_touch_mode", TouchMode.SNUG_TOUCH.prefValue)
+                                )
+                            }
+                        }
+                        if (peerOs != "android" && _touchMode.value == TouchMode.SNUG_TOUCH) {
+                            syncMobileViewportToHost(force = true)
+                        }
+                    }
                     _linkMode.value = evt.linkMode
                     _linkRttMs.value = evt.rttMs
                     refreshLocalizedLinkBadge()
@@ -1780,6 +2098,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                 }
                 is ControlEvent.ListAppsResp -> {
                     _remoteApps.value = evt.apps
+                    syncFontZoomStateForWindow(_selectedWindowId.value)
                     decodeAppIconsAsync(evt.apps)
                     Log.i(E2E_TAG, "list_apps_resp count=${evt.apps.size}")
                     val cfg = e2eConfig
@@ -1902,6 +2221,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                 _selectedWindowId.value = windowId
                 _showAppLauncher.value = false
                 recomputeWindowBuckets(_remoteWindows.value, windowId)
+                syncMobileViewportToHost(force = true, targetWindowOverride = windowId)
             }
         }
         when {

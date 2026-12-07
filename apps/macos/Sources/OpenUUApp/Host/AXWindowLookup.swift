@@ -225,6 +225,83 @@ enum AXWindowLookup {
         return num.boolValue
     }
 
+    static func isFullScreen(_ element: AXUIElement) -> Bool {
+        var ref: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &ref) == .success,
+              let num = ref as? NSNumber else {
+            return false
+        }
+        return num.boolValue
+    }
+
+    @discardableResult
+    static func setFullScreen(_ element: AXUIElement, _ fullScreen: Bool) -> Bool {
+        AXUIElementSetAttributeValue(
+            element,
+            "AXFullScreen" as CFString,
+            fullScreen ? kCFBooleanTrue : kCFBooleanFalse
+        ) == .success
+    }
+
+    /// Triggers the target application's native "New Window" / "新建窗口" menu item via Accessibility
+    /// (supporting Safari ⌥⌘N, VS Code ⇧⌘N, Terminal submenu, Finder ⌘N, Ghostty, etc., without
+    /// accidentally triggering "New Note" / "New Event" in Notes or Calendar).
+    static func triggerNewWindowMenu(pid: pid_t) -> Bool {
+        let appAX = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appAX, 1.0)
+        var menuBarRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appAX, kAXMenuBarAttribute as CFString, &menuBarRef) == .success,
+              let rawBar = menuBarRef,
+              CFGetTypeID(rawBar) == AXUIElementGetTypeID() else {
+            return false
+        }
+        let menuBar = rawBar as! AXUIElement
+        let exactTitles: Set<String> = [
+            "新建窗口", "新窗口", "New Window", "New OS Window", "新建访达窗口", "New Finder Window"
+        ]
+        let prefixTitles: [String] = [
+            "新建窗口（", "新建窗口 (", "New Window ("
+        ]
+
+        func searchMenu(_ element: AXUIElement, depth: Int) -> Bool {
+            if depth > 4 { return false }
+            var childrenRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+                  let children = childrenRef as? [AXUIElement] else {
+                return false
+            }
+            for item in children {
+                var roleRef: CFTypeRef?
+                let role = (AXUIElementCopyAttributeValue(item, kAXRoleAttribute as CFString, &roleRef) == .success)
+                    ? (roleRef as? String ?? "") : ""
+                if role == (kAXMenuItemRole as String) {
+                    var titleRef: CFTypeRef?
+                    let rawTitle = (AXUIElementCopyAttributeValue(item, kAXTitleAttribute as CFString, &titleRef) == .success)
+                        ? (titleRef as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines) : ""
+                    let cleanTitle = rawTitle.replacingOccurrences(of: "…", with: "")
+                        .replacingOccurrences(of: "...", with: "")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let matched = exactTitles.contains(cleanTitle) ||
+                        prefixTitles.contains(where: { cleanTitle.hasPrefix($0) })
+                    if matched {
+                        var enabledRef: CFTypeRef?
+                        let enabled = (AXUIElementCopyAttributeValue(item, kAXEnabledAttribute as CFString, &enabledRef) == .success)
+                            ? ((enabledRef as? NSNumber)?.boolValue ?? true) : true
+                        if enabled && AXUIElementPerformAction(item, kAXPressAction as CFString) == .success {
+                            return true
+                        }
+                    }
+                }
+                if searchMenu(item, depth: depth + 1) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        return searchMenu(menuBar, depth: 0)
+    }
+
     static func raise(_ element: AXUIElement) {
         AXUIElementSetAttributeValue(element, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
         AXUIElementSetAttributeValue(element, kAXMainAttribute as CFString, kCFBooleanTrue)

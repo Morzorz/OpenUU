@@ -78,6 +78,7 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
             {
                 _clientQuality = value;
                 _reconfigRequested = true;
+                _forceKeyframe = true;
             }
         }
     }
@@ -285,7 +286,7 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
 
             targetMaxPx = q.Mode switch
             {
-                1 => MathF.Min(targetMaxPx, 2560f),
+                1 => MathF.Max(targetMaxPx, tier == StreamNetworkTier.Lan ? 3200f : 2560f),
                 2 => MathF.Min(targetMaxPx, 1920f),
                 3 => MathF.Min(targetMaxPx, 1280f),
                 4 => MathF.Min(targetMaxPx, 960f),
@@ -342,7 +343,15 @@ public sealed unsafe class ScreenCaptureEngine : IDisposable
         };
         bps = q.Mode switch
         {
-            1 => Math.Min(bps, 10_000_000),
+            1 => Math.Min(
+                tier switch
+                {
+                    StreamNetworkTier.Lan => 16_000_000,
+                    StreamNetworkTier.WanDirect => 10_000_000,
+                    _ => 4_800_000
+                },
+                Math.Max(bps, (int)(pixels * (tier == StreamNetworkTier.Lan ? 4.2 : 2.3) * fpsFactor))
+            ),
             2 => Math.Min(bps, Math.Min(3_600_000, Math.Max(1_200_000, (int)(pixels * 1.85 * fpsFactor)))),
             3 => Math.Min(bps, Math.Min(1_750_000, Math.Max(750_000, (int)(pixels * 1.25 * fpsFactor)))),
             4 => Math.Min(bps, Math.Min(920_000, Math.Max(450_000, (int)(pixels * 0.90 * fpsFactor)))),

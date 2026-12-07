@@ -7,10 +7,10 @@
   <meta name="theme-color" content="#0e0e10" />
   <meta name="color-scheme" content="dark" />
   <meta name="description" content="OpenUU Web Client — zero-install browser remote control with WebRTC P2P direct upgrade, WebCodecs hardware decoding, and independent pop-out windows." />
-  <link rel="manifest" href="./manifest.webmanifest?v=0.8.3" />
+  <link rel="manifest" href="./manifest.webmanifest?v=0.9.0-exp.1" />
   <link rel="icon" type="image/png" href="/favicon.png" />
   <link rel="apple-touch-icon" href="/assets/logo-192.png" />
-  <link rel="stylesheet" href="./styles.css?v=0.8.3" />
+  <link rel="stylesheet" href="./styles.css?v=0.9.0-exp.1" />
 </head>
 <body>
   <!-- ======================================================================
@@ -23,7 +23,8 @@
         <span>OpenUU Web</span>
       </a>
       <span class="ver-badge-group">
-        <span class="ver-num">v0.8.3</span>
+        <span class="ver-num">v0.9.0-exp.1</span>
+        <span class="beta-tag">BETA</span>
       </span>
     </div>
 
@@ -50,6 +51,11 @@
           <option value="3" data-i18n="qualitySmooth">画质：流畅</option>
           <option value="4" data-i18n="qualityLow">画质：省流</option>
         </select>
+        <button type="button" id="btn-touch-fit" class="btn btn-ghost tb-btn state-btn" hidden>
+          <svg class="ico ico-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M10 18.5h4"/></svg>
+          <svg class="ico ico-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4l11.5 9.5-5 .8 2.2 5-2.3 1-2.2-5-4.2 3.2z"/></svg>
+          <span id="touch-fit-label" class="tb-label" data-i18n="touchFitOn">触控铺满：开</span>
+        </button>
         <button type="button" id="btn-audio-toggle" class="btn btn-ghost tb-btn state-btn">
           <svg class="ico ico-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15.5V12a8 8 0 0 1 16 0v3.5"/><rect x="3.5" y="14" width="4" height="6" rx="1.5"/><rect x="16.5" y="14" width="4" height="6" rx="1.5"/></svg>
           <svg class="ico ico-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15.5V12a8 8 0 0 1 13.4-5.9M20 12v3.5"/><rect x="3.5" y="14" width="4" height="6" rx="1.5"/><rect x="16.5" y="14" width="4" height="6" rx="1.5"/><path d="M3.5 3.5l17 17"/></svg>
@@ -294,6 +300,6 @@
   <textarea id="stage-ime" class="ime-proxy" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
   <div id="toast-container" class="toast-container"></div>
 
-  <script type="module" src="./app.js?v=0.8.3"></script>
+  <script type="module" src="./app.js?v=0.9.0-exp.1"></script>
 </body>
 </html>

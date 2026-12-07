@@ -514,7 +514,9 @@ object L10n {
         "role.host" to Entry("被控端", "被控端", "Host"),
 
         // Models / Enums
-        "mode.direct_touch" to Entry("直触", "直觸", "Touch"),
+        "mode.snug_touch" to Entry("触摸铺满", "觸控鋪滿", "Touch Fit"),
+        "mode.snug_touch_short" to Entry("触摸", "觸控", "Touch"),
+        "mode.direct_touch" to Entry("经典直触", "經典直觸", "Direct"),
         "mode.trackpad" to Entry("触控板", "觸控板", "Trackpad"),
         "fit.short" to Entry("适应", "符合", "Fit"),
         "fill.short" to Entry("铺满", "填滿", "Fill"),
@@ -966,14 +968,37 @@ object L10n {
         "gesture.g1_t" to Entry("单指轻点 / 双击", "單指輕點 / 雙擊", "1-Finger Tap / Double-Tap"),
         "gesture.g1_d" to Entry("左键单击 / 双击", "左鍵單擊 / 雙擊", "Left click / double-click"),
         "gesture.g2_t" to Entry("长按或双击按住拖动", "長按或雙擊按住拖動", "Long-Press or Double-Tap Drag"),
-        "gesture.g2_d" to Entry("左键拖拽框选与移动窗口", "左鍵拖曳框選與移動視窗", "Left-button drag selection or move window"),
+        "gesture.g2_d" to Entry("触摸铺满：单指跟手惯性滚动（滚动中轻点即停），长按拖动框选文字", "觸控鋪滿：單指跟手慣性捲動（捲動中輕點即停），長按拖動框選文字", "Touch Fit: 1-finger inertial scroll (tap to brake), hold-drag to select text"),
         "gesture.g3_t" to Entry("双指轻点 / 一指按住+另一指轻点", "雙指輕點 / 一指按住+另一指輕點", "2-Finger Tap / Hold + Tap"),
-        "gesture.g3_d" to Entry("鼠标右键菜单", "滑鼠右鍵選單", "Right-click context menu"),
-        "gesture.g4_t" to Entry("双指捏合 / 双指滑动", "雙指捏合 / 雙指滑動", "2-Finger Pinch / Scroll"),
-        "gesture.g4_d" to Entry("1x–5x 画面缩放 / 平滑滚轮", "1x–5x 畫面縮放 / 平滑滾輪", "1x–5x viewport zoom / smooth scroll"),
+        "gesture.g3_d" to Entry("鼠标右键菜单（长按静止抬起亦可触发）", "滑鼠右鍵選單（長按靜止放開亦可觸發）", "Right-click context menu (or hold & release)"),
+        "gesture.g4_t" to Entry("双指捏合 / 双指滑动", "雙指捏合 / 雙指滑動", "2-Finger Pinch / Pan & Scroll"),
+        "gesture.g4_d" to Entry("1x–5x 画面缩放；触摸铺满放大后双指平移视野（单指继续滚动）", "1x–5x 畫面縮放；觸控鋪滿放大後雙指平移視野（單指繼續捲動）", "1x–5x zoom; in Touch Fit zoomed, 2-finger pans viewport while 1-finger scrolls"),
         "gesture.g5_t" to Entry("三指轻点 / 顶部键盘键", "三指輕點 / 頂部鍵盤鍵", "3-Finger Tap / Keyboard Button"),
         "gesture.g5_d" to Entry("直接唤起手机输入法直输文字（支持退格删除）与多行模拟按键", "直接開啟手機輸入法直輸文字（支援退格刪除）與多行模擬按鍵", "Toggle mobile keyboard input and shortcut dock"),
         "gesture.g6_t" to Entry("三指上下滑", "三指上下滑", "3-Finger Swipe Up/Down"),
-        "gesture.g6_d" to Entry("展开或收起顶部窗口标签栏 / 切换全屏", "展開或收起頂部視窗分頁列 / 切換全螢幕", "Toggle top window tab bar / fullscreen")
+        "gesture.g6_d" to Entry("展开或收起顶部窗口标签栏 / 切换全屏", "展開或收起頂部視窗分頁列 / 切換全螢幕", "Toggle top window tab bar / fullscreen"),
+
+        // Snug Touch Mode & App Library
+        "ws.touch_picker" to Entry("操控模式", "操控模式", "Control Mode"),
+        "ws.tab_running" to Entry("运行中", "執行中", "Running"),
+        "ws.tab_all_apps" to Entry("全部应用", "全部應用", "All Apps"),
+        "ws.section_pinned" to Entry("置顶常驻", "置頂常駐", "Pinned"),
+        "ws.section_mru" to Entry("最近活跃", "最近活躍", "Recent Active"),
+        "ws.pin_app" to Entry("置顶应用", "置頂應用", "Pin App"),
+        "ws.unpin_app" to Entry("取消置顶", "取消置頂", "Unpin"),
+        "ws.new_window" to Entry("新建窗口", "新增視窗", "New Window"),
+        "ws.quit_app" to Entry("退出应用", "結束應用", "Quit App"),
+        "ws.force_quit_app" to Entry("强制退出", "強制結束", "Force Quit"),
+        "ws.win_minimized" to Entry("最小化", "最小化", "Minimized"),
+        "ws.win_fullscreen" to Entry("全屏", "全螢幕", "Fullscreen"),
+        "ws.search_apps_pinyin" to Entry("搜索应用或窗口（支持拼音首字母如 bwl）...", "搜尋應用或視窗（支援拼音首字母）...", "Search apps or windows (supports Pinyin)..."),
+        "ws.font_zoom_label" to Entry("远程终端/编辑器字号", "遠端終端機/編輯器字級", "Remote Font Size"),
+        "ws.font_zoom_reset" to Entry("默认", "預設", "Auto"),
+        "ws.density_header" to Entry("铺满窗口清晰度与视野宽度", "鋪滿視窗清晰度與視野寬度", "Touch Fit Resolution & Width"),
+        "ws.density_auto" to Entry("适中默认", "適中預設", "Default"),
+        "ws.density_sharp" to Entry("1:1 最清晰", "1:1 最清晰", "1:1 Sharpest"),
+        "ws.density_wide" to Entry("更多内容", "更多內容", "More Content"),
+        "ws.touch_fit_desc" to Entry("自动零黑边铺满屏幕 · 单指惯性滚动 · 断开自动还原桌面窗口", "自動零黑邊鋪滿螢幕 · 單指慣性捲動 · 中斷自動還原桌面視窗", "Zero-letterbox auto-fit · 1-finger inertial scroll · auto-restores desktop window"),
+        "badge.scroll_braked" to Entry("已急停滚动", "已急停捲動", "Scroll Stopped")
     )
 }

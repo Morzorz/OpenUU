@@ -3,7 +3,7 @@
 export const DICT = {
   "zh-CN": {
     title: "OpenUU Web — 浏览器直连远控与独立窗口",
-    expBadge: "v0.8.3",
+    expBadge: "v0.9.0-exp.1",
     installPwa: "安装为桌面应用（无地址栏独立窗）",
     installedPwa: "桌面应用模式已启用",
     backHome: "返回官网",
@@ -89,10 +89,13 @@ export const DICT = {
     emptyStageDetachedSub: "点击左侧应用可直接前置对应的独立窗口，关闭独立/置顶窗口后会自动收回主标签页。",
     pwaBannerTip: "推荐：将 OpenUU Web 安装为 Chrome/Edge 应用，拆出的独立窗口将彻底隐藏地址栏！",
     installNow: "一键安装",
+    touchFitOn: "触控铺满：开",
+    touchFitOff: "触控铺满：关",
+    installedTag: "未启动 · 点击冷启",
   },
   en: {
     title: "OpenUU Web — Browser P2P Remote Desktop & Pop-Out Windows",
-    expBadge: "v0.8.3",
+    expBadge: "v0.9.0-exp.1",
     installPwa: "Install Desktop App (Clean Pop-Out Windows)",
     installedPwa: "Desktop App Mode Active",
     backHome: "Website",
@@ -178,6 +181,9 @@ export const DICT = {
     emptyStageDetachedSub: "Click an app on the left to bring its floating window to the front, or close the window to dock its tab back here.",
     pwaBannerTip: "Tip: Install OpenUU Web as a Chrome/Edge App to remove address bars on all pop-out windows!",
     installNow: "Install App",
+    touchFitOn: "Touch Fit: On",
+    touchFitOff: "Touch Fit: Off",
+    installedTag: "Installed · tap to launch",
   },
 };
 

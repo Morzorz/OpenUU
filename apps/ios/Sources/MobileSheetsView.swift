@@ -304,7 +304,13 @@ struct SettingsLogsSheet: View {
                             Text(preset.shortLabel).tag(preset)
                         }
                     }
-                    Picker(L10n.t("settings.default_touch"), selection: $viewModel.touchMode) {
+                    Picker(
+                        L10n.t("settings.default_touch"),
+                        selection: Binding(
+                            get: { viewModel.touchMode },
+                            set: { viewModel.setUserTouchMode($0, persistDefault: true) }
+                        )
+                    ) {
                         ForEach(TouchControlMode.allCases) { mode in
                             Text(mode.label).tag(mode)
                         }

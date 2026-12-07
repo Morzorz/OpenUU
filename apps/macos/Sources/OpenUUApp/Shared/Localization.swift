@@ -1200,5 +1200,258 @@ enum L10n {
         "log.input_injected_click": Entry(zhHans: "注入点击 (%.0f, %.0f) win=%u", zhHant: "注入點擊 (%.0f, %.0f) win=%u", en: "Injected click (%.0f, %.0f) win=%u"),
         "log.proxy_sent_click": Entry(zhHans: "发送点击 (%.0f, %.0f) win=%u", zhHant: "傳送點擊 (%.0f, %.0f) win=%u", en: "Sent click (%.0f, %.0f) win=%u"),
         "power.assertion_reason": Entry(zhHans: "OpenUU Host 正在共享远程窗口", zhHant: "OpenUU Host 正在共享遠端視窗", en: "OpenUU Host is sharing remote windows"),
+
+        // Link Health Diagnostics ("链路检测")
+        "tab.link_diagnostics": Entry(zhHans: "链路检测", zhHant: "鏈路檢測", en: "Link Check"),
+        "tab.link_diagnostics.sub": Entry(
+            zhHans: "从设备列表选择目标机器，一键排查卡顿、延迟波动与画面不清晰的真正原因",
+            zhHant: "從裝置清單選擇目標電腦，一鍵排查卡頓、延遲波動與畫面不清晰的真正原因",
+            en: "Select a saved device to diagnose lag, latency spikes, blurry text, and routing bottlenecks"
+        ),
+        "devices.menu_diagnose": Entry(zhHans: "链路检测", zhHant: "鏈路檢測", en: "Link Check"),
+        "diag.level_good": Entry(zhHans: "极佳", zhHant: "極佳", en: "Excellent"),
+        "diag.level_warn": Entry(zhHans: "可优化", zhHant: "可最佳化", en: "Suboptimal"),
+        "diag.level_crit": Entry(zhHans: "发现瓶颈", zhHant: "發現瓶頸", en: "Issue Found"),
+        "diag.empty_devices_title": Entry(zhHans: "设备列表里还没有设备", zhHant: "裝置清單裡還沒有裝置", en: "No Saved Devices Yet"),
+        "diag.empty_devices_desc": Entry(
+            zhHans: "请先添加一台远程设备（保存设备代码与访问密码，或先成功连接一次），之后在左侧点选设备即可进入链路体检。",
+            zhHant: "請先新增一台遠端裝置（儲存裝置代碼與存取密碼，或先成功連線一次），之後在左側點選裝置即可進入鏈路體檢。",
+            en: "Add a remote device with its access password (or connect once first), then select it on the left to start link diagnostics."
+        ),
+        "diag.select_device_header": Entry(zhHans: "选择要体检的设备", zhHant: "選擇要體檢的裝置", en: "Select Device to Check"),
+        "diag.need_pw_badge": Entry(zhHans: "未保存访问密码，需输入密码后检测", zhHant: "未儲存存取密碼，需輸入密碼後檢測", en: "Password required before testing"),
+        "diag.live_session_tag": Entry(zhHans: "正在远控中 · 实时问诊", zhHant: "正在遠控中 · 即時問診", en: "Connected · Live Check"),
+        "diag.mode_live_desc": Entry(
+            zhHans: "该设备当前已连接，检测过程不会断开现有画面，并会结合当前实时帧率与清晰度综合分析",
+            zhHant: "該裝置目前已連線，檢測過程不會中斷現有畫面，並會結合目前即時幀率與清晰度綜合分析",
+            en: "Currently connected — runs non-disruptively alongside your live stream and analyzes real-time clarity & frame pacing"
+        ),
+        "diag.mode_probe_desc": Entry(
+            zhHans: "点选设备即发起约 4 秒的加密测速体检，测完自动释放，不会挤掉对方正在进行的连接",
+            zhHant: "點選裝置即發起約 4 秒的加密測速體檢，測完自動釋放，不會擠掉對方正在進行的連線",
+            en: "Runs a ~4-second encrypted speed & jitter check and disconnects cleanly without interrupting active sessions"
+        ),
+        "diag.start_btn": Entry(zhHans: "开始检测", zhHant: "開始檢測", en: "Start Check"),
+        "diag.retest_btn": Entry(zhHans: "重新检测", zhHant: "重新檢測", en: "Run Again"),
+        "diag.pw_required_title": Entry(zhHans: "该设备未保存访问密码，暂时无法体检", zhHant: "該裝置未儲存存取密碼，暫時無法體檢", en: "Access Password Required"),
+        "diag.pw_required_desc": Entry(
+            zhHans: "链路检测需要与对方设备完成加密身份校验后才能实测真实带宽与画面参数。请输入该设备的访问密码：",
+            zhHant: "鏈路檢測需要與對方裝置完成加密身分驗證後才能實測真實頻寬與畫面參數。請輸入該裝置的存取密碼：",
+            en: "Link diagnostics must authenticate with the remote host to measure real throughput and stream health. Enter its access password:"
+        ),
+        "diag.pw_placeholder": Entry(zhHans: "输入该设备的访问密码", zhHant: "輸入該裝置的存取密碼", en: "Enter device access password"),
+        "diag.pw_remember": Entry(zhHans: "同时记住密码到设备列表", zhHant: "同時記住密碼到裝置清單", en: "Save password to device list"),
+        "diag.ready_title": Entry(zhHans: "已就绪，点击开始链路体检", zhHant: "已就緒，點擊開始鏈路體檢", en: "Ready to Diagnose Link"),
+        "diag.ready_desc": Entry(
+            zhHans: "将自动检测：走的是直连还是中转、延迟与 Wi-Fi 抖动、画面传输带宽、为什么字发虚，以及双端电脑性能状态。",
+            zhHant: "將自動檢測：走的是直連還是中轉、延遲與 Wi-Fi 抖動、畫面傳輸頻寬、為什麼字發虛，以及雙端電腦效能狀態。",
+            en: "Checks direct vs. relay routing, latency spikes & Wi-Fi jitter, video bandwidth, blurry resolution scaling, and hardware health."
+        ),
+        "diag.running_hint": Entry(
+            zhHans: "正在与目标设备交互测试数据包，全程约 3～5 秒，请稍候…",
+            zhHant: "正在與目標裝置互動測試封包，全程約 3～5 秒，請稍候…",
+            en: "Exchanging encrypted probe packets with the remote device (~3–5 seconds)…"
+        ),
+        "diag.stage_handshake": Entry(zhHans: "正在验证访问密码并建立加密检测通道…", zhHant: "正在驗證存取密碼並建立加密檢測通道…", en: "Authenticating and opening encrypted diagnostic channel…"),
+        "diag.stage_path": Entry(zhHans: "正在探测点对点直连路径与本地代理环境…", zhHant: "正在探測點對點直連路徑與本機代理環境…", en: "Checking P2P direct path upgrade & local proxy environment…"),
+        "diag.stage_latency": Entry(zhHans: "正在连续采样往返延迟与卡顿抖动峰值…", zhHant: "正在連續取樣往返延遲與卡頓抖動峰值…", en: "Sampling round-trip latency and jitter spikes…"),
+        "diag.stage_bandwidth": Entry(zhHans: "正在实测画面下行传输带宽与丢包率…", zhHant: "正在實測畫面下行傳輸頻寬與封包遺失率…", en: "Measuring host-to-client video bandwidth and packet loss…"),
+        "diag.stage_summary": Entry(zhHans: "正在汇总双端编解码器与系统状态…", zhHant: "正在彙整雙端編解碼器與系統狀態…", en: "Summarizing dual-end codec and system health…"),
+        "diag.copy_report_btn": Entry(zhHans: "复制体检报告", zhHant: "複製體檢報告", en: "Copy Report"),
+        "diag.copied_btn": Entry(zhHans: "已复制", zhHant: "已複製", en: "Copied"),
+        "diag.pill_channel": Entry(zhHans: "当前通道", zhHant: "目前通道", en: "Route"),
+        "diag.pill_rtt": Entry(zhHans: "平均延迟", zhHant: "平均延遲", en: "Avg Latency"),
+        "diag.pill_jitter": Entry(zhHans: "延迟抖动", zhHant: "延遲抖動", en: "Jitter"),
+        "diag.pill_bw": Entry(zhHans: "实测带宽", zhHant: "實測頻寬", en: "Bandwidth"),
+        "diag.pill_loss": Entry(zhHans: "丢包率", zhHant: "掉包率", en: "Packet Loss"),
+        "diag.tune_title": Entry(zhHans: "一键画质与流畅度调优", zhHant: "一鍵畫質與流暢度調優", en: "One-Click Clarity & Smoothness Tuning"),
+        "diag.btn_lock_high": Entry(zhHans: "一键锁定原画清晰度（字更清）", zhHant: "一鍵鎖定原畫清晰度（字更清）", en: "Lock High Clarity (Sharp Text)"),
+        "diag.btn_smooth_anti_lag": Entry(zhHans: "一键切为抗卡顿流畅模式（更跟手）", zhHant: "一鍵切為抗卡頓流暢模式（更跟手）", en: "Smooth Anti-Lag Mode (Responsive)"),
+        "diag.btn_auto_balanced": Entry(zhHans: "恢复智能自动均衡", zhHant: "恢復智慧自動均衡", en: "Auto Balanced"),
+        "diag.preset_high_name": Entry(zhHans: "原画高清优先", zhHant: "原畫高清優先", en: "High Clarity"),
+        "diag.preset_smooth_name": Entry(zhHans: "抗卡顿流畅优先", zhHant: "抗卡頓流暢優先", en: "Smooth Anti-Lag"),
+        "diag.preset_balanced_name": Entry(zhHans: "高清均衡", zhHant: "高清均衡", en: "Balanced"),
+        "diag.preset_auto_name": Entry(zhHans: "智能自动均衡", zhHant: "智慧自動均衡", en: "Auto Balanced"),
+        "diag.opt_applied_live": Entry(zhHans: "已实时切换为「%@」，当前远控窗口已立即生效", zhHant: "已即時切換為「%@」，目前遠控視窗已立即生效", en: "Switched live stream to \"%@\" — active immediately"),
+        "diag.opt_saved_next": Entry(zhHans: "已为该设备预设「%@」，连接后将自动生效", zhHant: "已為該裝置預設「%@」，連線後將自動生效", en: "Saved \"%@\" preset for this device — applies on connect"),
+        "diag.fail_hero_title": Entry(zhHans: "无法连上该设备完成体检", zhHant: "無法連上該裝置完成體檢", en: "Could Not Reach Device for Diagnostics"),
+        "diag.fail_hint_general": Entry(
+            zhHans: "请确认对方电脑已开启「允许控制本机」、设备在线，且访问密码填写正确。",
+            zhHant: "請確認對方電腦已開啟「允許控制本機」、裝置在線，且存取密碼填寫正確。",
+            en: "Make sure Host Mode is enabled on the remote computer, it is online, and the access password is correct."
+        ),
+        "diag.fail_hint_tun": Entry(
+            zhHans: "另外检测到本机开启了代理虚拟网卡（%@），若持续连不上可尝试关闭 TUN 代理后再试。",
+            zhHant: "另外偵測到本機開啟了代理虛擬網卡（%@），若持續連不上可嘗試關閉 TUN 代理後再試。",
+            en: "A local VPN/TUN adapter (%@) was also detected; try disabling TUN mode if connections fail."
+        ),
+        "diag.cat_path": Entry(zhHans: "连接通道", zhHant: "連線通道", en: "Connection Route"),
+        "diag.cat_lag": Entry(zhHans: "卡顿与网速", zhHant: "卡頓與網速", en: "Lag & Bandwidth"),
+        "diag.cat_clarity": Entry(zhHans: "画面清晰度", zhHant: "畫面清晰度", en: "Image Clarity"),
+        "diag.cat_device": Entry(zhHans: "双端电脑状态", zhHant: "雙端電腦狀態", en: "Device & Hardware"),
+        "diag.path_lan_title": Entry(zhHans: "局域网高速直连（最优近道）", zhHant: "區域網路高速直連（最佳近道）", en: "High-Speed LAN Direct (Optimal)"),
+        "diag.path_lan_desc": Entry(
+            zhHans: "画面在你们本地路由器内网直接传输，不绕外网、不占宽带流量，延迟最低且画质无损。",
+            zhHant: "畫面在你們本地路由器內網直接傳輸，不繞外網、不佔寬頻流量，延遲最低且畫質無損。",
+            en: "Traffic stays directly inside your local router with near-zero latency and no external bandwidth cap."
+        ),
+        "diag.path_p2p_v6_title": Entry(zhHans: "跨网 IPv6 点对点直连（高速近道）", zhHant: "跨網 IPv6 點對點直連（高速近道）", en: "Direct IPv6 Peer-to-Peer"),
+        "diag.path_p2p_v4_title": Entry(zhHans: "跨网点对点打洞直连（未绕中转）", zhHant: "跨網點對點打洞直連（未繞中轉）", en: "Direct IPv4 Hole-Punched P2P"),
+        "diag.path_p2p_desc": Entry(
+            zhHans: "两台电脑已成功直接牵线，不经过任何中转服务器，最高网速仅取决于对方宽带的上传速度。",
+            zhHant: "兩台電腦已成功直接牽線，不經過任何中轉伺服器，最高網速僅取決於對方寬頻的上傳速度。",
+            en: "Both computers are connected directly peer-to-peer without relay throttling; speed is only bounded by ISP upload bandwidth."
+        ),
+        "diag.path_tun_note": Entry(
+            zhHans: "（提示：本机开启了虚拟网卡 %@，如遇断流可将 OpenUU 设为直连）",
+            zhHant: "（提示：本機開啟了虛擬網卡 %@，如遇斷流可將 OpenUU 設為直連）",
+            en: "(Note: local VPN/TUN %@ is active; bypass OpenUU if drops occur.)"
+        ),
+        "diag.path_missed_lan_title": Entry(zhHans: "同在一个局域网，却绕了外网中转！", zhHant: "同在一個區域網路，卻繞了外網中轉！", en: "Same LAN Subnet Detected, Yet Routed via WAN Relay!"),
+        "diag.path_missed_lan_desc": Entry(
+            zhHans: "检测到你和对方拥有同网段内网地址，但内网直连未通而被迫绕行外网服务器。常见原因：本机或对方开了 VPN/代理、连了访客 Wi-Fi（AP 隔离），或对方防火墙拦截了 UDP 39481 端口。",
+            zhHant: "偵測到你和對方擁有同網段內網位址，但內網直連未通而被迫繞行外網伺服器。常見原因：本機或對方開了 VPN/代理、連了訪客 Wi-Fi（AP 隔離），或對方防火牆攔截了 UDP 39481 連接埠。",
+            en: "Both devices appear to share a local subnet, but direct LAN UDP failed and fell back to WAN relay. Check VPN/TUN proxies, Guest Wi-Fi AP isolation, or firewall rules on UDP port 39481."
+        ),
+        "diag.path_relay_tun_title": Entry(zhHans: "走了中转服务器（检测到本机开启了代理/VPN）", zhHant: "走了中轉伺服器（偵測到本機開啟了代理/VPN）", en: "Routed via Relay (Local VPN / TUN Proxy Active)"),
+        "diag.path_relay_tun_desc": Entry(
+            zhHans: "本机正在运行虚拟网卡代理（%@），很容易把点对点打洞流量拦掉导致被迫走中转变慢。建议关掉代理软件的 TUN 模式或把 OpenUU 加入直连白名单后再测。",
+            zhHant: "本機正在執行虛擬網卡代理（%@），很容易把點對點打洞流量攔掉導致被迫走中轉變慢。建議關掉代理軟體的 TUN 模式或把 OpenUU 加入直連白名單後再測。",
+            en: "An active virtual proxy adapter (%@) can block UDP hole-punching and force slower relay routing. Disable TUN mode or whitelist OpenUU for direct traffic."
+        ),
+        "diag.path_relay_title": Entry(zhHans: "当前走公共中转服务器（未能点对点直连）", zhHant: "目前走公共中轉伺服器（未能點對點直連）", en: "Routed via Public Encrypted Relay"),
+        "diag.path_relay_desc": Entry(
+            zhHans: "双方路由器防火墙限制较严（如多层内网/对称型 NAT），无法直接打洞牵线，画面需经中转服务器转发，带宽会比直连窄一些。",
+            zhHant: "雙方路由器防火牆限制較嚴（如多層內網/對稱型 NAT），無法直接打洞牽線，畫面需經中轉伺服器轉發，頻寬會比直連窄一些。",
+            en: "Strict NAT/firewalls on both networks prevented direct UDP hole-punching, so media is forwarded via relay with lower peak bandwidth."
+        ),
+        "diag.path_relay_peer_no_v6": Entry(
+            zhHans: "你本机已有 IPv6，若帮对方路由器也开启 IPv6，通常就能秒升级为高速直连！",
+            zhHant: "你本機已有 IPv6，若幫對方路由器也開啟 IPv6，通常就能秒升級為高速直連！",
+            en: "Your machine has IPv6 — enabling IPv6 on the remote router as well will usually unlock fast direct P2P!"
+        ),
+        "diag.path_relay_local_no_v6": Entry(
+            zhHans: "建议检查两边光猫/路由器是否开启了 IPv6，开启后国内跨网极易直接走高速点对点直连。",
+            zhHant: "建議檢查兩邊數據機/路由器是否開啟了 IPv6，開啟後跨網極易直接走高速點對點直連。",
+            en: "Enabling IPv6 on both routers (or deploying a self-hosted relay) can significantly boost throughput."
+        ),
+        "diag.lag_jitter_title": Entry(zhHans: "网络存在明显波动或丢包（平时 %d ms，卡顿峰值 %d ms）", zhHant: "網路存在明顯波動或掉包（平時 %d ms，卡頓峰值 %d ms）", en: "Latency Spikes or Packet Loss (Avg %d ms, Peak %d ms)"),
+        "diag.lag_jitter_desc": Entry(
+            zhHans: "延迟抖动达 %d ms、丢包 %@%% —— 这就是「鼠标每隔几秒突然顿一下」的元凶！通常是 Wi-Fi 隔墙干扰、手机热点不稳或后台正在下载导致。建议换 5GHz Wi-Fi / 插网线，或点上方「抗卡顿流畅模式」。",
+            zhHant: "延遲抖動達 %d ms、掉包 %@%% —— 這就是「滑鼠每隔幾秒突然頓一下」的元兇！通常是 Wi-Fi 隔牆干擾、手機熱點不穩或背景正在下載導致。建議換 5GHz Wi-Fi / 插網路線，或點上方「抗卡頓流暢模式」。",
+            en: "Jitter is %d ms with %@%% loss — the classic cause of periodic cursor freezes. Usually caused by weak Wi-Fi signal, cellular hotspot spikes, or background downloads. Use 5GHz Wi-Fi / Ethernet or enable Smooth Anti-Lag Mode."
+        ),
+        "diag.lag_high_rtt_title": Entry(zhHans: "物理往返延迟偏高（%d ms）", zhHant: "物理往返延遲偏高（%d ms）", en: "High Round-Trip Latency (%d ms)"),
+        "diag.lag_high_rtt_desc": Entry(
+            zhHans: "距离远、跨运营商或经过了较远的中转节点，点击与拖窗会有轻微慢半拍感，建议切为「抗卡顿流畅模式」减少画面排队。",
+            zhHant: "距離遠、跨電信商或經過了較遠的中轉節點，點擊與拖窗會有輕微慢半拍感，建議切為「抗卡頓流暢模式」減少畫面排隊。",
+            en: "Long physical distance, cross-ISP routing, or distant relay hop adds noticeable input delay. Smooth Anti-Lag Mode helps minimize queueing delay."
+        ),
+        "diag.lag_low_bw_title": Entry(zhHans: "可用传输带宽偏小（仅 %@ Mbps）", zhHant: "可用傳輸頻寬偏小（僅 %@ Mbps）", en: "Limited Video Bandwidth (%@ Mbps)"),
+        "diag.lag_low_bw_desc": Entry(
+            zhHans: "当前水管较细，看静态文档没问题，但大幅度拖动窗口或看视频时容易因带宽吃满而掉帧卡顿，建议切为「抗卡顿流畅模式」。",
+            zhHant: "目前水管較細，看靜態文件沒問題，但大幅度拖動視窗或看影片時容易因頻寬吃滿而掉幀卡頓，建議切為「抗卡頓流暢模式」。",
+            en: "Static text works fine, but fast window dragging or video playback can saturate this link and drop frames. Smooth Anti-Lag Mode is recommended."
+        ),
+        "diag.bw_sufficient": Entry(zhHans: "带宽充裕", zhHant: "頻寬充裕", en: "Ample Bandwidth"),
+        "diag.lag_good_title": Entry(zhHans: "延迟低且非常平稳（%d ms · %@）", zhHant: "延遲低且非常平穩（%d ms · %@）", en: "Low Latency & Stable (%d ms · %@)"),
+        "diag.lag_good_desc": Entry(
+            zhHans: "延迟抖动仅 %d ms，无明显丢包，鼠标键盘操作会非常跟手。",
+            zhHant: "延遲抖動僅 %d ms，無明顯掉包，滑鼠鍵盤操作會非常跟手。",
+            en: "Jitter is only %d ms with negligible packet loss — mouse and keyboard input will feel crisp and responsive."
+        ),
+        "diag.clarity_scaled_title": Entry(zhHans: "系统已自动降分辨率保流畅（当前清晰度约 %d%%）", zhHant: "系統已自動降解析度保流暢（目前清晰度約 %d%%）", en: "Auto Resolution Scaling Active (~%d%% Native Clarity)"),
+        "diag.clarity_scaled_desc": Entry(
+            zhHans: "破案了！画面发虚不是对方电脑糊，而是因为跨网/中转带宽或延迟受限，系统自动把编码分辨率缩到了 %@ (%@) 来防止鼠标卡死。若你正在看字、想让文字立刻变锐利，点上方「一键锁定原画清晰度」即可！",
+            zhHant: "破案了！畫面發虛不是對方電腦糊，而是因為跨網/中轉頻寬或延遲受限，系統自動把編碼解析度縮到了 %@ (%@) 來防止滑鼠卡死。若你正在看字、想讓文字立刻變銳利，點上方「一鍵鎖定原畫清晰度」即可！",
+            en: "Mystery solved: to keep input responsive over constrained bandwidth/latency, the encoder scaled down to %@ (%@). Click \"Lock High Clarity\" above if you prefer razor-sharp text!"
+        ),
+        "diag.clarity_h264_relay_title": Entry(zhHans: "中转链路下当前使用旧版 H.264 编码", zhHant: "中轉鏈路下目前使用舊版 H.264 編碼", en: "Using Legacy H.264 Codec Over Relay"),
+        "diag.clarity_h264_relay_desc": Entry(
+            zhHans: "在有限的中转网速下，H.264 比高效 HEVC (H.265) 更费流量，画面动态时容易起块发糊，点击上方调优按钮会自动优先启用 HEVC。",
+            zhHant: "在有限的中轉網速下，H.264 比高效 HEVC (H.265) 更費流量，畫面動態時容易起塊發糊，點擊上方調優按鈕會自動優先啟用 HEVC。",
+            en: "H.264 needs ~40% more bandwidth than HEVC (H.265) for the same sharpness; clicking a tuning preset above enables HEVC preference."
+        ),
+        "diag.clarity_win_no_hevc_desc": Entry(
+            zhHans: "检测到本机 Windows 缺少 HEVC (H.265) 硬件解码扩展，只能使用 H.264 传输；安装系统 HEVC 视频扩展后在低网速下会更清晰。",
+            zhHant: "偵測到本機 Windows 缺少 HEVC (H.265) 硬體解碼擴充功能，只能使用 H.264 傳輸；安裝系統 HEVC 視訊延伸模組後在低網速下會更清晰。",
+            en: "Local Windows lacks the HEVC (H.265) hardware decoder extension, forcing H.264; installing HEVC Video Extensions improves clarity on slow links."
+        ),
+        "diag.clarity_live_good_title": Entry(zhHans: "当前正以原生高清传输（%@ · %@）", zhHant: "目前正以原生高清傳輸（%@ · %@）", en: "Streaming at Crisp High Resolution (%@ · %@)"),
+        "diag.clarity_live_good_desc": Entry(
+            zhHans: "当前画面未触发大幅缩水降清，文字与图标边缘处于清晰档位。",
+            zhHant: "目前畫面未觸發大幅縮水降清，文字與圖示邊緣處於清晰檔位。",
+            en: "No aggressive downscaling is active — text and UI edges are rendering at high clarity."
+        ),
+        "diag.clarity_pred_uhd_title": Entry(zhHans: "带宽充沛，预计可满血跑 2K/原画 60 帧", zhHant: "頻寬充沛，預計可滿血跑 2K/原畫 60 幀", en: "Ready for Full 2K/Retina 60 FPS Native Clarity"),
+        "diag.clarity_pred_uhd_desc": Entry(
+            zhHans: "当前网速完全撑得起原画高分屏传输，连接后文字锐利、几乎无压缩痕迹。",
+            zhHant: "目前網速完全撐得起原畫高解析螢幕傳輸，連線後文字銳利、幾乎無壓縮痕跡。",
+            en: "Measured bandwidth easily supports native high-DPI streaming with sharp text and smooth motion."
+        ),
+        "diag.clarity_pred_relay_ok_title": Entry(zhHans: "中转网速尚可，远控时可能会轻微降分辨率保流畅", zhHant: "中轉網速尚可，遠控時可能會輕微降解析度保流暢", en: "Moderate Relay Speed — Adaptive Scaling May Engage"),
+        "diag.clarity_pred_relay_ok_desc": Entry(
+            zhHans: "由于当前走中转通道，连接后系统默认会适度限制最高分辨率以防卡顿；如果你主要看代码/文字，可在上方提前点「一键锁定原画清晰度」。",
+            zhHant: "由於目前走中轉通道，連線後系統預設會適度限制最高解析度以防卡頓；如果你主要看程式碼/文字，可在上方提前點「一鍵鎖定原畫清晰度」。",
+            en: "Over relay, OpenUU moderately caps resolution by default to prevent lag. Pre-select \"Lock High Clarity\" above for sharper text/code."
+        ),
+        "diag.clarity_pred_hd_title": Entry(zhHans: "预计可稳定运行 1080P～2K 高清画面", zhHant: "預計可穩定執行 1080P～2K 高清畫面", en: "Supports Stable 1080p–2K HD Streaming"),
+        "diag.clarity_pred_hd_desc": Entry(
+            zhHans: "当前带宽足以满足日常办公、写代码与网页浏览的清晰度需求。",
+            zhHant: "目前頻寬足以滿足日常辦公、寫程式碼與網頁瀏覽的清晰度需求。",
+            en: "Bandwidth is well suited for crisp everyday office work, coding, and browsing."
+        ),
+        "diag.clarity_pred_low_title": Entry(zhHans: "网速偏紧（%@ Mbps），连接后会自动降画质防卡死", zhHant: "網速偏緊（%@ Mbps），連線後會自動降畫質防卡死", en: "Tight Bandwidth (%@ Mbps) — Auto Downscaling Expected"),
+        "diag.clarity_pred_low_desc": Entry(
+            zhHans: "当前通道网速较低，远控时画面会自动缩小编码分辨率，文字看起来会偏软发虚；可按需求在上方选择「保清晰」或「保流畅」。",
+            zhHant: "目前通道網速較低，遠控時畫面會自動縮小編碼解析度，文字看起來會偏軟發虛；可按需求在上方選擇「保清晰」或「保流暢」。",
+            en: "Due to low throughput, resolution will scale down automatically and text may look softer; choose High Clarity or Smooth mode above based on your task."
+        ),
+        "diag.dev_perm_missing_title": Entry(zhHans: "对方电脑缺少屏幕录制或辅助控制权限！", zhHant: "對方電腦缺少螢幕錄製或輔助控制權限！", en: "Remote Host Is Missing Screen or Input Permissions!"),
+        "diag.dev_perm_missing_desc": Entry(
+            zhHans: "对方电脑的系统权限未开齐，会导致连接后黑屏、看不到窗口或鼠标点不动，请先在对方电脑的 OpenUU「安全与画质」页点击授权。",
+            zhHant: "對方電腦的系統權限未開齊，會導致連線後黑畫面、看不到視窗或滑鼠點不動，請先在對方電腦的 OpenUU「安全與畫質」頁點擊授權。",
+            en: "Missing macOS Screen Recording or Accessibility permissions on the remote host will cause black screens or unresponsive clicks. Grant them in the host's Settings."
+        ),
+        "diag.dev_slow_decode_title": Entry(zhHans: "本机显卡解码耗时偏高（平均 %@ ms/帧）", zhHant: "本機顯卡解碼耗時偏高（平均 %@ ms/幀）", en: "High Local Video Decode Time (%@ ms/frame)"),
+        "diag.dev_slow_decode_desc": Entry(
+            zhHans: "你手上这台电脑解码当前高分辨率画面有些吃力，也会引起掉帧不跟手，建议点上方「抗卡顿流畅模式」降低解码负担。",
+            zhHant: "你手上這台電腦解碼目前高解析度畫面有些吃力，也會引起掉幀不跟手，建議點上方「抗卡頓流暢模式」降低解碼負擔。",
+            en: "Your local machine is spending significant time decoding high-res frames; switching to Smooth Anti-Lag Mode lowers resolution and relieves GPU load."
+        ),
+        "diag.dev_good_title": Entry(zhHans: "双端权限与硬件编解码正常（被控端上限 %d 帧）", zhHant: "雙端權限與硬體編解碼正常（被控端上限 %d 幀）", en: "Permissions & Hardware Codecs Healthy (Host Cap %d FPS)"),
+        "diag.dev_good_desc": Entry(
+            zhHans: "被控端抓屏与控制权限齐全，本机硬件解码耗时健康，电脑性能不是瓶颈。",
+            zhHant: "被控端抓屏與控制權限齊全，本機硬體解碼耗時健康，電腦效能不是瓶頸。",
+            en: "Remote capture/input permissions are ready and local hardware decoding is fast — neither computer is bottlenecking the session."
+        ),
+        "diag.dev_legacy_host_title": Entry(
+            zhHans: "本机硬件解码就绪（对方 OpenUU 版本较旧）",
+            zhHant: "本機硬體解碼就緒（對方 OpenUU 版本較舊）",
+            en: "Local Hardware Decoder Ready (Remote Host on Older Version)"
+        ),
+        "diag.dev_legacy_host_desc": Entry(
+            zhHans: "对方设备尚未升级至含深度体检探针的版本，暂无法在未连接时读取对方带宽兆数与系统权限；升级对方 OpenUU 后可查看完整实测数据。",
+            zhHant: "對方裝置尚未升級至含深度體檢探針的版本，暫無法在未連線時讀取對方頻寬兆數與系統權限；升級對方 OpenUU 後可檢視完整實測數據。",
+            en: "The remote host is running an older OpenUU build without deep probe telemetry; updating OpenUU on the remote host unlocks exact Mbps & permission checks."
+        ),
+        "diag.hero_perm_title": Entry(zhHans: "查出问题：对方电脑还没开齐系统权限", zhHant: "查出問題：對方電腦還沒開齊系統權限", en: "Issue Found: Remote Host Needs OS Permissions"),
+        "diag.hero_missed_lan_title": Entry(zhHans: "查出原因：同处一个局域网却绕了外网中转", zhHant: "查出原因：同處一個區域網路卻繞了外網中轉", en: "Root Cause: Same LAN Yet Routed Over WAN Relay"),
+        "diag.hero_jitter_title": Entry(zhHans: "找到卡顿原因：网络存在间歇性抖动或丢包", zhHant: "找到卡頓原因：網路存在間歇性抖動或掉包", en: "Lag Cause Found: Network Jitter Spikes / Packet Loss"),
+        "diag.hero_blur_title": Entry(zhHans: "找到变糊原因：系统为保流畅自动降低了画面分辨率", zhHant: "找到變糊原因：系統為保流暢自動降低了畫面解析度", en: "Blur Cause Found: Adaptive Resolution Downscaling Active"),
+        "diag.hero_relay_title": Entry(zhHans: "当前走了中转服务器，网速受限可能影响清晰度", zhHant: "目前走了中轉伺服器，網速受限可能影響清晰度", en: "Routed via Relay — Bandwidth May Limit Peak Clarity"),
+        "diag.hero_high_rtt_title": Entry(zhHans: "链路通畅，但跨网物理延迟偏高", zhHant: "鏈路通暢，但跨網物理延遲偏高", en: "Link Stable, But Cross-Network Latency Is Elevated"),
+        "diag.hero_excellent_title": Entry(zhHans: "体检满分：直连通道极佳，可畅享高清丝滑远控！", zhHant: "體檢滿分：直連通道極佳，可暢享高清絲滑遠控！", en: "All Clear: Direct High-Speed Link Ready for Crisp 60 FPS!"),
+        "diag.hero_excellent_desc": Entry(
+            zhHans: "连接通道、延迟稳定性、可用带宽与双端硬件均处于理想状态，不管是写代码看小字还是高频操作都能满血运行。",
+            zhHant: "連線通道、延遲穩定性、可用頻寬與雙端硬體均處於理想狀態，不管是寫程式碼看小字還是高頻操作都能滿血執行。",
+            en: "Routing, latency jitter, throughput, and hardware codecs all look great — ideal for both sharp text work and fast interactive control."
+        ),
+        "diag.tech_toggle": Entry(zhHans: "查看底层专业网络与编解码参数", zhHant: "檢視底層專業網路與編解碼參數", en: "Show Technical Network & Codec Metrics"),
+        "diag.tech_protocol": Entry(zhHans: "传输协议与对端:", zhHant: "傳輸協定與對端:", en: "Protocol & Peer:"),
+        "diag.tech_rtt_detail": Entry(zhHans: "延迟分布与抖动:", zhHant: "延遲分佈與抖動:", en: "RTT Min/Avg/Max:"),
+        "diag.tech_bw_loss": Entry(zhHans: "下行带宽与丢包:", zhHant: "下行頻寬與掉包:", en: "Downlink & Loss:"),
+        "diag.tech_local_env": Entry(zhHans: "本机网络环境:", zhHant: "本機網路環境:", en: "Local Net Env:"),
+        "diag.tech_live_video": Entry(zhHans: "当前画面流参数:", zhHant: "目前畫面流參數:", en: "Live Video Stream:"),
     ]
 }

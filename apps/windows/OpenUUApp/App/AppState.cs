@@ -51,8 +51,10 @@ public sealed class AppState : ObservableBase, IDisposable
 
     public OpenUUBridge HostBridge { get; }
     public OpenUUBridge ProbeBridge { get; }
+    public OpenUUBridge DiagBridge { get; }
     public AppUpdater Updater { get; } = new();
     public MultiWindowCaptureManager CaptureManager { get; } = new();
+    public MobileViewportCoordinator MobileViewport { get; } = new();
     public InputInjector InputInjector { get; } = new();
     public SleepPreventer SleepPreventer { get; } = new();
     public ClipboardSyncManager ClipboardSync { get; } = new();
@@ -130,7 +132,11 @@ public sealed class AppState : ObservableBase, IDisposable
     public int ActiveStreamCount
     {
         get => _activeStreamCount;
-        private set => SetField(ref _activeStreamCount, value);
+        private set
+        {
+            if (SetField(ref _activeStreamCount, value))
+                SyncHostDiagState();
+        }
     }
 
     private ushort _hostPort = 39481;
@@ -191,6 +197,7 @@ public sealed class AppState : ObservableBase, IDisposable
                 CaptureManager.TargetFps = value;
                 _prefs.TargetFps = value;
                 SavePrefs();
+                SyncHostDiagState();
                 PushServicePatchIfActive(new ServiceHostConfigPatch { TargetFps = value });
             }
         }
@@ -221,6 +228,7 @@ public sealed class AppState : ObservableBase, IDisposable
                 CaptureManager.DynamicResolutionEnabled = value;
                 _prefs.DynamicRes = value;
                 SavePrefs();
+                SyncHostDiagState();
                 PushServicePatchIfActive(new ServiceHostConfigPatch { DynamicResolutionBoost = value });
             }
         }
@@ -636,7 +644,9 @@ public sealed class AppState : ObservableBase, IDisposable
 
         HostBridge = new OpenUUBridge(configDir: customConfigDir);
         ProbeBridge = new OpenUUBridge(configDir: customConfigDir);
+        DiagBridge = new OpenUUBridge(configDir: customConfigDir);
         DeviceBook = new DeviceBookStore(appDataDir);
+        SyncHostDiagState();
 
         OpenUULogger.Shared.OnEntryAppended = entry =>
         {
@@ -790,6 +800,7 @@ public sealed class AppState : ObservableBase, IDisposable
 
                 if (msg.StartsWith("client connected:", StringComparison.OrdinalIgnoreCase))
                 {
+                    MobileViewport.CancelDisconnectGrace();
                     _clientRequestedAudioEnabled = true;
                     _clientRequestedMuteHost = null;
                     CaptureManager.ClientQuality = new();
@@ -862,15 +873,45 @@ public sealed class AppState : ObservableBase, IDisposable
                 }
                 case "list_apps_req":
                 {
-                    System.Windows.Application.Current?.Dispatcher.BeginInvoke(PushHostAppListToClient);
+                    bool includeInstalled = evt.IncludeInstalled ?? false;
+                    System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => PushHostAppListToClient(includeInstalled));
+                    break;
+                }
+                case "mobile_viewport":
+                {
+                    _ = Task.Run(() =>
+                    {
+                        MobileViewport.HandleViewportRequest(evt);
+                        System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+                        {
+                            CaptureManager.SyncNow();
+                            if ((evt.FontZoomDelta ?? 0) != 0)
+                                PushHostAppListToClient(includeInstalled: false);
+                        });
+                    });
+                    break;
+                }
+                case "app_action":
+                {
+                    int action = evt.Action ?? 0;
+                    string bid = evt.BundleId ?? "";
+                    uint pid = evt.Pid ?? 0;
+                    uint wid = evt.WindowId ?? 0;
+                    _ = Task.Run(() =>
+                    {
+                        WindowCatalog.ExecuteAppAction(action, bid, pid, wid, CaptureManager, MobileViewport);
+                        System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => PushHostAppListToClient(includeInstalled: false));
+                    });
                     break;
                 }
                 case "start_session":
                 {
                     string bid = evt.BundleId ?? "";
+                    uint wid = evt.WindowId ?? 0;
                     System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
                     {
-                        CaptureManager.AddSharedApp(bid);
+                        if (wid != 0) CaptureManager.FocusAndShareSpecificWindow(bid, wid);
+                        else CaptureManager.AddSharedApp(bid);
                     });
                     break;
                 }
@@ -959,7 +1000,22 @@ public sealed class AppState : ObservableBase, IDisposable
         {
             ActiveStreamCount = items.Count;
             HostBridge.SendWindowTopology(items);
+            var firstNormal = items.FirstOrDefault(i => i.Kind == 0);
+            if (firstNormal != null && MobileViewport.CurrentSpec is { Enabled: true, TargetWindowId: 0 })
+            {
+                uint adopted = firstNormal.WindowId;
+                _ = Task.Run(() =>
+                {
+                    MobileViewport.FitNewlyAdoptedWindowIfNeeded(adopted);
+                    System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => CaptureManager.SyncNow());
+                });
+            }
         };
+        MobileViewport.OnWindowFitted = wid =>
+        {
+            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => CaptureManager.RequestKeyframe(wid));
+        };
+        InputInjector.OnBeforeCloseWindow = wid => MobileViewport.RestoreBeforeClosing(wid);
         CaptureManager.OnStatus = msg =>
         {
             System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => StatusLog = L10n.F("host.log_prefix", msg));
@@ -1364,6 +1420,7 @@ public sealed class AppState : ObservableBase, IDisposable
         var cfg = CurrentWanConfigModel();
         HostBridge.SetWanConfig(cfg);
         ProbeBridge.SetWanConfig(cfg);
+        DiagBridge.SetWanConfig(cfg);
         foreach (var s in _sessions.Values)
             s.Bridge.SetWanConfig(cfg);
         if (IsServiceModeActive)
@@ -1471,6 +1528,7 @@ public sealed class AppState : ObservableBase, IDisposable
             return;
         }
 
+        MobileViewport.RestoreAll();
         CaptureManager.StopAll();
         ActiveStreamCount = 0;
         HostLinkBadge = "";
@@ -1489,6 +1547,8 @@ public sealed class AppState : ObservableBase, IDisposable
         CaptureManager.StopAll();
         ActiveStreamCount = 0;
         HostBridge.SendWindowTopology(Array.Empty<WindowTopologyItem>());
+        if (MobileViewport.CurrentSpec?.Enabled == true)
+            MobileViewport.ScheduleDisconnectGraceRestore(TimeSpan.FromSeconds(15));
         StatusLog = L10n.T("state.host_streams_stopped");
     }
 
@@ -2024,14 +2084,16 @@ public sealed class AppState : ObservableBase, IDisposable
 
     private readonly SemaphoreSlim _appListPushGate = new(1, 1);
 
-    private void PushHostAppListToClient()
+    private void PushHostAppListToClient() => PushHostAppListToClient(includeInstalled: false);
+
+    private void PushHostAppListToClient(bool includeInstalled)
     {
         _ = Task.Run(async () =>
         {
             await _appListPushGate.WaitAsync().ConfigureAwait(false);
             try
             {
-                var apps = WindowCatalog.BuildHostAppSummaries();
+                var apps = WindowCatalog.BuildHostAppSummaries(includeInstalled, MobileViewport);
                 HostBridge.SendAppList(apps);
                 OpenUULogger.Shared.Info("HOST", $"sent app list count={apps.Count} admin={IsRunningAsAdministrator}");
 
@@ -2267,5 +2329,276 @@ public sealed class AppState : ObservableBase, IDisposable
 
         HostBridge.Dispose();
         ProbeBridge.Dispose();
+        DiagBridge.Dispose();
+    }
+
+    // ========================================================================
+    // Link Health Diagnostics ("链路检测")
+    // ========================================================================
+
+    public string? DiagSelectedDeviceId { get; private set; }
+    public string DiagPasswordInput { get; set; } = "";
+    public bool DiagRememberPassword { get; set; } = true;
+    public bool DiagNeedsPasswordPrompt { get; private set; }
+    public bool DiagIsRunning { get; private set; }
+    public string DiagStageKey { get; private set; } = "";
+    public double DiagProgressValue { get; private set; }
+    public LinkDiagReportModel? DiagReport { get; private set; }
+    public VideoStreamTelemetry? DiagLiveTelemetrySnapshot { get; private set; }
+    public string DiagOptimizationFeedback { get; private set; } = "";
+    private string? _activeDiagSessionId;
+
+    public void SyncHostDiagState()
+    {
+        HostBridge.UpdateHostDiagState(
+            activeStreams: (uint)Math.Max(0, _activeStreamCount),
+            targetFps: (uint)Math.Max(15, _targetFps),
+            dynamicResEnabled: DynamicResolutionBoost,
+            hasScreenPermission: true,
+            hasInputPermission: true
+        );
+    }
+
+    public List<ManagedRemoteDevice> GetSortedDiagnosticDevices()
+    {
+        return DeviceBook.Devices
+            .OrderByDescending(d => GetSession(d.Id)?.IsConnected == true)
+            .ThenByDescending(d => DeviceBook.GetPresence(d.Id).IsOnline())
+            .ThenByDescending(d => d.IsFavorite)
+            .ThenByDescending(d => d.LastConnectedMs)
+            .ToList();
+    }
+
+    public ManagedRemoteDevice? SelectedDiagnosticDevice =>
+        string.IsNullOrEmpty(DiagSelectedDeviceId)
+            ? null
+            : DeviceBook.Devices.FirstOrDefault(d => d.Id == DiagSelectedDeviceId);
+
+    public bool IsDeviceTrusted(ManagedRemoteDevice device)
+    {
+        string cleanTarget = DeviceCodeFormatter.SanitizeForUse(device.Target);
+        return TrustedPeers.Any(tp =>
+            (!string.IsNullOrEmpty(device.RemoteDeviceId) && tp.DeviceId == device.RemoteDeviceId) ||
+            (!string.IsNullOrEmpty(device.DeviceCode) && tp.DeviceCode == device.DeviceCode) ||
+            (!string.IsNullOrEmpty(cleanTarget) &&
+             (tp.DeviceCode == cleanTarget || tp.EndpointId == cleanTarget || tp.DeviceId == cleanTarget)));
+    }
+
+    public bool CanDiagnoseWithoutPasswordPrompt(ManagedRemoteDevice device)
+    {
+        if (GetSession(device.Id)?.IsConnected == true)
+            return true;
+        if (!string.IsNullOrWhiteSpace(device.SavedPassword))
+            return true;
+        return IsDeviceTrusted(device);
+    }
+
+    public void OpenLinkDiagnostics(ManagedRemoteDevice device)
+    {
+        SelectedTab = SidebarTab.LinkDiagnostics;
+        SelectDeviceForDiagnostics(device, autoStart: true);
+    }
+
+    public void SelectDeviceForDiagnostics(ManagedRemoteDevice device, bool autoStart = true)
+    {
+        CancelLinkDiagnostics(notifyUi: false);
+        DiagSelectedDeviceId = device.Id;
+        DiagReport = null;
+        DiagLiveTelemetrySnapshot = null;
+        DiagOptimizationFeedback = "";
+        DiagPasswordInput = device.SavedPassword;
+
+        if (CanDiagnoseWithoutPasswordPrompt(device))
+        {
+            DiagNeedsPasswordPrompt = false;
+            if (autoStart)
+            {
+                StartLinkDiagnostics();
+                return;
+            }
+        }
+        else
+        {
+            DiagNeedsPasswordPrompt = true;
+        }
+        StateMutated?.Invoke();
+    }
+
+    public void CancelLinkDiagnostics(bool notifyUi = true)
+    {
+        DiagBridge.CancelDiagnosis();
+        if (!string.IsNullOrEmpty(_activeDiagSessionId) && _sessions.TryGetValue(_activeDiagSessionId, out var sess))
+            sess.Bridge.CancelDiagnosis();
+
+        _activeDiagSessionId = null;
+        DiagIsRunning = false;
+        DiagStageKey = "";
+        DiagProgressValue = 0.0;
+        if (notifyUi)
+            StateMutated?.Invoke();
+    }
+
+    public void StartLinkDiagnostics(string? explicitPassword = null)
+    {
+        var device = SelectedDiagnosticDevice;
+        if (device == null) return;
+
+        CancelLinkDiagnostics(notifyUi: false);
+        DiagReport = null;
+        DiagOptimizationFeedback = "";
+
+        var sess = GetSession(device.Id);
+        if (sess is { IsConnected: true })
+        {
+            DiagNeedsPasswordPrompt = false;
+            DiagIsRunning = true;
+            DiagStageKey = "stage:latency";
+            DiagProgressValue = 0.35;
+            DiagLiveTelemetrySnapshot = sess.PrimaryVideoTelemetry;
+            _activeDiagSessionId = sess.Id;
+            string targetId = device.Id;
+
+            bool started = sess.Bridge.DiagnoseActiveSession(
+                onProgress: step =>
+                {
+                    System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+                    {
+                        if (DiagSelectedDeviceId != targetId || !DiagIsRunning) return;
+                        UpdateDiagStage(step);
+                        if (sess.PrimaryVideoTelemetry != null)
+                            DiagLiveTelemetrySnapshot = sess.PrimaryVideoTelemetry;
+                        StateMutated?.Invoke();
+                    });
+                },
+                onResult: report =>
+                {
+                    System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+                    {
+                        if (DiagSelectedDeviceId != targetId) return;
+                        _activeDiagSessionId = null;
+                        DiagIsRunning = false;
+                        DiagProgressValue = 1.0;
+                        if (sess.PrimaryVideoTelemetry != null)
+                            DiagLiveTelemetrySnapshot = sess.PrimaryVideoTelemetry;
+                        DiagReport = report;
+                        StateMutated?.Invoke();
+                    });
+                }
+            );
+
+            if (!started)
+            {
+                DiagIsRunning = false;
+                _activeDiagSessionId = null;
+            }
+            StateMutated?.Invoke();
+            return;
+        }
+
+        string typed = (explicitPassword ?? DiagPasswordInput).Trim();
+        string saved = device.SavedPassword.Trim();
+        string effectivePin = !string.IsNullOrEmpty(typed) ? typed : saved;
+
+        if (string.IsNullOrEmpty(effectivePin) && !IsDeviceTrusted(device))
+        {
+            DiagNeedsPasswordPrompt = true;
+            StateMutated?.Invoke();
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(typed) && DiagRememberPassword && typed != device.SavedPassword)
+        {
+            DeviceBook.AddOrUpdateDevice(
+                id: device.Id,
+                alias: device.Alias,
+                target: DeviceCodeFormatter.SanitizeForUse(device.Target),
+                port: device.Port,
+                savedPassword: typed,
+                groupTag: device.GroupTag,
+                isFavorite: device.IsFavorite,
+                notes: device.Notes
+            );
+        }
+
+        DiagNeedsPasswordPrompt = false;
+        DiagIsRunning = true;
+        DiagStageKey = "stage:handshake";
+        DiagProgressValue = 0.15;
+        DiagLiveTelemetrySnapshot = null;
+        DiagBridge.SetWanConfig(CurrentWanConfigModel());
+
+        string cleanTarget = DeviceCodeFormatter.SanitizeForUse(device.Target);
+        string devId = device.Id;
+        bool okStart = DiagBridge.DiagnoseTarget(
+            target: cleanTarget,
+            defaultPort: device.Port,
+            pin: effectivePin,
+            onProgress: step =>
+            {
+                System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+                {
+                    if (DiagSelectedDeviceId != devId || !DiagIsRunning) return;
+                    UpdateDiagStage(step);
+                    StateMutated?.Invoke();
+                });
+            },
+            onResult: report =>
+            {
+                System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
+                {
+                    if (DiagSelectedDeviceId != devId) return;
+                    DiagIsRunning = false;
+                    DiagProgressValue = 1.0;
+                    DiagReport = report;
+                    if (!report.Ok &&
+                        (report.Error.Contains("密码", StringComparison.OrdinalIgnoreCase) ||
+                         report.Error.Contains("pin", StringComparison.OrdinalIgnoreCase) ||
+                         report.Error.Contains("password", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        DiagNeedsPasswordPrompt = true;
+                    }
+                    StateMutated?.Invoke();
+                });
+            }
+        );
+
+        if (!okStart)
+            DiagIsRunning = false;
+
+        StateMutated?.Invoke();
+    }
+
+    private void UpdateDiagStage(string rawStep)
+    {
+        DiagStageKey = rawStep;
+        DiagProgressValue = rawStep switch
+        {
+            "stage:handshake" => 0.20,
+            "stage:path" => 0.38,
+            "stage:latency" => 0.58,
+            "stage:bandwidth" => 0.82,
+            "stage:summary" => 0.94,
+            _ => DiagProgressValue
+        };
+    }
+
+    public void ApplyDiagQualityOptimization(uint mode, bool preferHevc = true)
+    {
+        var device = SelectedDiagnosticDevice;
+        if (device == null) return;
+        var sess = EnsureSession(device);
+        sess.ApplyStreamQuality(mode, preferHevc);
+        string modeLabel = mode switch
+        {
+            1 => L10n.T("diag.preset_high_name"),
+            3 => L10n.T("diag.preset_smooth_name"),
+            2 => L10n.T("diag.preset_balanced_name"),
+            _ => L10n.T("diag.preset_auto_name")
+        };
+        DiagOptimizationFeedback = sess.IsConnected
+            ? L10n.F("diag.opt_applied_live", modeLabel)
+            : L10n.F("diag.opt_saved_next", modeLabel);
+        StatusLog = DiagOptimizationFeedback;
+        StateMutated?.Invoke();
     }
 }

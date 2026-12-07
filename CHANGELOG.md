@@ -4,6 +4,46 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.9.0-exp.1] - 2026-12-07 (Beta Pre-release / 测试分支 `feat/snug-mobile-interaction`)
+
+### English
+
+#### 📱 Snug-Style Mobile "Touch Fit Mode", 60/120Hz Inertial Scroll & App Library (iOS, Android, Mobile Web, macOS & Windows)
+- **Adaptive Mobile Touch Fit Mode (`MobileViewportCoordinator.swift`, `MobileViewportCoordinator.cs`, `proto/openuu.proto`)**:
+  - **macOS Host (`2× HiDPI` virtual display fitting)**: Dynamically provisions a `2× HiDPI` virtual display (`CGVirtualDisplay`, bypassing `2x - 1` logical sizes where macOS disables Retina) matched to the phone/tablet portrait or landscape viewport (`360–960 pt` width with `mobileMenuBarAllowance = 44 pt`), moves & resizes focused app windows onto the mobile viewport without physical screen flicker, prevents Dock drift onto the virtual display, and anchors viewport height to the full canvas when the mobile software keyboard opens so the host avoids resize oscillation while keeping the focused input visible.
+  - **Windows Host & `SYSTEM` Service (driverless proportional fitting)**: Proportionally fits target windows (`SetWindowPos` / `SW_RESTORE`) to the phone aspect ratio with zero kernel drivers across both interactive user sessions and `OpenUUService` (`--service-host`), skipping borderless/fullscreen games and non-resizable dialogs safely.
+  - **Crash-safe restoration ledger (`mobile_viewport_restore.json`)**: Persists original window geometry (`frame` + display ID / monitor state) and net `⌘+`/`⌘-` (`Ctrl++`/`Ctrl+-`) font zoom step deltas on disk, restoring every window cleanly on app switch, window close, session disconnect, or next Host launch after an unexpected crash.
+- **Native-feel Touch Gesture Engine & Quick HUD Controls (iOS, Android & Mobile Web)**:
+  - **Three touch modes**: Defaults to **Touch Fit Mode** on desktop hosts (auto-selecting **Direct Touch** when controlling Android hosts), alongside **Trackpad** and **Direct Touch**.
+  - **1:1 phased pixel scrolling & 60/120Hz momentum**: Single-finger drag drives continuous pixel-level phased scroll events (`began` / `changed` / `ended` + momentum `began` / `changed` / `ended` with sub-pixel remainder accumulation on macOS & Windows) via `CADisplayLink` (iOS), `withFrameNanos` (Android), and `requestAnimationFrame` (Mobile Web). Tapping during momentum coasting brakes scrolling immediately without triggering an accidental click; pinch-to-zoom engages two-finger pan while zoomed in, and long-press triggers drag or two-finger tap right-click.
+  - **Typography & clarity controls**: Added `A−` / `100%` / `A+` remote app font zoom buttons and **Compact / Standard / Large Text** logical width presets directly in the mobile control HUD across all 10 languages.
+- **Mobile App Library & Chinese Pinyin Search (`HostAppLibraryCatalog.swift`, `WindowCatalog.cs`, `RemoteWorkspaceViews.swift`, `RemoteWorkspaceView.kt`)**:
+  - Upgraded the mobile switcher into a full **App Library** with **Running** (ordered by live MRU `⌘Tab` / Z-order, pinned favorites, and expandable per-app window lists covering minimized, fullscreen, and other-Space windows plus **New Window / Close / Quit / Force Quit** actions) and **All Apps** (scanning `/Applications`, `/System/Applications`, `~/Applications` on macOS and Start Menu `.lnk` shortcuts via a pure managed binary ShellLink parser on Windows for instant cold-launch), with built-in **Chinese Pinyin full + initials search** (e.g. `wx` / `weixin` → 微信) on both iOS and Android.
+
+#### 🩺 Plain-Language Link Health Diagnostics (macOS, Windows & Rust Core)
+- **End-to-end link health inspection (`crates/openuu-core/src/ffi.rs`, `LinkDiagnosticsView.swift`, `LinkDiagnosisEvaluator.cs`)**:
+  - Added `DiagProbeRequest` / `DiagProbeResponse` telemetry probing (`openuu_diagnose_active_session` and non-evicting standalone `openuu_diagnose_target`) evaluating path mode (Direct LAN / WAN P2P / Relay), RTT & jitter stability, packet loss/retransmits, encoder/decoder frame pacing, and visual clarity with plain-language explanations and actionable tuning recommendations across macOS and Windows (all 10 languages).
+
+### 简体中文
+
+#### 📱 Snug 风格手机「触摸铺满」模式、60/120Hz 单指惯性滚动与应用资源库（iOS、Android、手机网页端、macOS & Windows）
+- **自适应手机「触摸铺满」视口引擎（`MobileViewportCoordinator.swift`、`MobileViewportCoordinator.cs`、`proto/openuu.proto`）**：
+  - **macOS 被控端（`2× HiDPI` 虚拟屏无闪烁铺满）**：按手机/平板实时横竖屏可用视口（逻辑宽度 `360–960 pt`，预留 `44 pt` 顶部菜单栏安全区并自动避开会导致 Retina 失效的 `2x - 1` 尺寸）动态配置 `2× HiDPI` 虚拟显示器，将目标应用窗口平滑迁入并铺满手机屏幕（物理屏幕零闪烁，且自动防止 macOS 程序坞漂移至虚拟屏）；手机软键盘弹出时自动锚定全画布高度，避免被控端窗口反复缩放抖动。
+  - **Windows 被控端与 `SYSTEM` 系统服务（免驱等比适配）**：无需安装任何内核虚拟显卡驱动，在普通桌面模式与 `OpenUUService` 后台服务模式下按手机宽高比自动等比调整目标窗口尺寸（自动跳过全屏独占游戏与固定尺寸弹窗）。
+  - **崩溃自愈窗口与字号还原账本（`mobile_viewport_restore.json`）**：落盘记录被接管窗口的原始位置尺寸与 `⌘+`/`⌘-`（`Ctrl++`/`Ctrl+-`）字号缩放净步数，在切换应用、关闭窗口、断开远控或进程异常重启后自动无损还原桌面现场。
+- **原生级单指手势引擎与清晰度/字号调节（iOS、Android & 手机浏览器端）**：
+  - **三种触控模式自由切换**：连接桌面端时默认启用 **「触摸铺满」**（连接 Android 被控端时自动使用「直接触控」），并可随时切换「触控板」与「直接触控」。
+  - **单指 1:1 像素级相位滚动与 60/120Hz 惯性滑行**：单指上下左右滑动直驱像素级连续滚轮相位事件（macOS/Windows 均支持亚像素余数累积与原生滚动/惯性相位），由 iOS `CADisplayLink`、Android `withFrameNanos` 与 Web `requestAnimationFrame` 驱动高刷惯性滑行；惯性滚动途中轻点屏幕立即刹停且绝不误触点击；双指捏合放大后支持双指平移画布，长按拖拽，双指轻点触发右键。
+  - **远端字号与清晰度档位**：控制面板内置 `A−` / `100%` / `A+` 远端应用字号缩放与 **「紧凑 / 标准 / 大字清晰」** 三档逻辑视口宽度预设（覆盖全部 10 种语言）。
+- **手机端「应用资源库」与中文拼音/首字母搜索（`HostAppLibraryCatalog.swift`、`WindowCatalog.cs`、`RemoteWorkspaceViews.swift`、`RemoteWorkspaceView.kt`）**：
+  - 全面升级手机端应用切换器为 **「运行中」+「全部应用」** 双栏资源库：支持实时 MRU（`⌘Tab` / Z 序）最近使用排序、常用置顶、展开管理单应用的全部子窗口（含最小化、全屏及其他桌面空间窗口）以及 **新建窗口 / 关闭窗口 / 退出 / 强制退出** 操作；「全部应用」支持扫描 macOS 应用目录与 Windows 开始菜单快捷方式（纯托管 `.lnk` 解析）一键冷启动未运行软件，并在 iOS 与 Android 端内置**中文全拼与首字母搜索**（如输入 `wx` 即可秒搜「微信」）。
+
+#### 🩺 通俗化「链路健康检测」与画质调优诊断（macOS、Windows & Rust 核心层）
+- **端到端链路探针与白话诊断报告（`crates/openuu-core/src/ffi.rs`、`LinkDiagnosticsView.swift`、`LinkDiagnosisEvaluator.cs`）**：
+  - 新增 `DiagProbeRequest` / `DiagProbeResponse` 实时与独立非抢占探测（`openuu_diagnose_active_session` / `openuu_diagnose_target`），对直连/P2P/中继路径模式、时延与抖动稳定性、丢包重传、编解码帧率节奏及画面清晰度进行分级评估，在 macOS 与 Windows 客户端（全部 10 种语言）输出通俗易懂的原因解读与一键优化建议。
+
+---
+
 ## [v0.8.3] - 2026-12-07
 
 ### English

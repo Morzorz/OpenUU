@@ -25,9 +25,10 @@ use crate::identity::{
 use crate::protocol::{pb, AudioCodec, AudioFrame, VideoCodec, VideoFrame, MAX_AUDIO_FRAME_LEN};
 use crate::transport::{
     accept_iroh_incoming_handshake, accept_quinn_incoming_handshake, bind_host_endpoint,
-    connect_to_host_pinned, connect_via_iroh_with_progress, dial_host_pinned,
-    dial_iroh_with_progress, format_iroh_tunnel_ready_step, resolve_host_socket_addr,
-    IncomingChannels, PeerSession, PendingClientTransport,
+    connect_to_host_pinned, connect_to_host_pinned_with_options, connect_via_iroh_with_progress,
+    dial_host_pinned, dial_iroh_with_progress, format_iroh_tunnel_ready_step,
+    resolve_host_socket_addr, HostDiagSnapshot, IncomingChannels, LinkDiagReport, PeerSession,
+    PendingClientTransport,
 };
 
 const HOST_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(12);
@@ -160,6 +161,13 @@ impl SharedIrohState {
             .ok()
             .and_then(|g| g.as_ref().filter(|e| !e.endpoint.is_closed()).map(|e| e.endpoint.clone()))
     }
+
+    fn cached_stun_outcome(&self) -> Option<StunProbeOutcome> {
+        self.entry
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|e| e.stun.clone()))
+    }
 }
 
 struct SharedIrohHostLease(Arc<SharedIrohState>);
@@ -254,6 +262,9 @@ pub struct OpenUURuntime {
     active_session: Arc<Mutex<Option<Arc<PeerSession>>>>,
     connect_attempt_seq: Arc<AtomicU64>,
     pending_connect_abort: Mutex<Option<tokio::task::AbortHandle>>,
+    diag_attempt_seq: Arc<AtomicU64>,
+    pending_diag_abort: Mutex<Option<tokio::task::AbortHandle>>,
+    host_diag_state: Arc<std::sync::RwLock<HostDiagSnapshot>>,
     audio_cb: AudioCbSlot,
     host_control_cb: ControlCbSlot,
     last_congestion_emit_ms: AtomicU64,
@@ -487,6 +498,31 @@ impl OpenUURuntime {
             }
         }
     }
+
+    fn begin_diag_attempt(&self) -> (u64, Arc<AtomicU64>) {
+        let attempt_id = self.diag_attempt_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Ok(mut guard) = self.pending_diag_abort.lock() {
+            if let Some(prev) = guard.take() {
+                prev.abort();
+            }
+        }
+        (attempt_id, Arc::clone(&self.diag_attempt_seq))
+    }
+
+    fn register_diag_abort(&self, handle: tokio::task::AbortHandle) {
+        if let Ok(mut guard) = self.pending_diag_abort.lock() {
+            *guard = Some(handle);
+        }
+    }
+
+    fn cancel_in_flight_diag(&self) {
+        self.diag_attempt_seq.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut guard) = self.pending_diag_abort.lock() {
+            if let Some(prev) = guard.take() {
+                prev.abort();
+            }
+        }
+    }
 }
 
 fn format_nine_digit_code(norm: &str) -> String {
@@ -539,6 +575,20 @@ struct WindowSummaryJson {
     icon_png_b64: String,
 }
 
+#[derive(Serialize, Deserialize, Clone)]
+struct AppWindowBriefJson {
+    #[serde(default)]
+    window_id: u32,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    title: String,
+    #[serde(default)]
+    is_minimized: bool,
+    #[serde(default)]
+    is_fullscreen: bool,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    location_hint: String,
+}
+
 #[derive(Serialize, Deserialize)]
 struct AppSummaryJson {
     #[serde(default, deserialize_with = "deserialize_null_default")]
@@ -551,12 +601,28 @@ struct AppSummaryJson {
     window_count: u32,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     icon_png_b64: String,
+    #[serde(default)]
+    is_installed_only: bool,
+    #[serde(default)]
+    mru_rank: u32,
+    #[serde(default)]
+    windows: Vec<AppWindowBriefJson>,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    english_name: String,
+    #[serde(default)]
+    cannot_quit: bool,
+    #[serde(default)]
+    zoom_steps: i32,
+    #[serde(default)]
+    is_zoomable: bool,
 }
 
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ControlEventJson {
-    ListAppsReq,
+    ListAppsReq {
+        include_installed: bool,
+    },
     ListAppsResp {
         apps: Vec<AppSummaryJson>,
     },
@@ -584,6 +650,8 @@ enum ControlEventJson {
         delta_y: f32,
         is_continuous: bool,
         modifiers: u32,
+        scroll_phase: u32,
+        momentum_phase: u32,
     },
     Key {
         window_id: u32,
@@ -667,6 +735,25 @@ enum ControlEventJson {
         link_mode: String,
         rtt_ms: u32,
         remote_addr: String,
+        peer_os: String,
+    },
+    MobileViewport {
+        enabled: bool,
+        canvas_width_pt: f32,
+        canvas_height_pt: f32,
+        device_pixel_ratio: f32,
+        preferred_base_width: u32,
+        device_kind: String,
+        target_window_id: u32,
+        font_zoom_delta: i32,
+        has_default_zoom_override: bool,
+        default_zoom_steps: i32,
+    },
+    AppAction {
+        action: i32,
+        bundle_id: String,
+        pid: u32,
+        window_id: u32,
     },
     Other {
         debug: String,
@@ -675,7 +762,9 @@ enum ControlEventJson {
 
 fn envelope_to_json(env: &pb::ControlEnvelope) -> String {
     let evt = match &env.payload {
-        Some(pb::control_envelope::Payload::ListAppsReq(_)) => ControlEventJson::ListAppsReq,
+        Some(pb::control_envelope::Payload::ListAppsReq(req)) => ControlEventJson::ListAppsReq {
+            include_installed: req.include_installed,
+        },
         Some(pb::control_envelope::Payload::ListAppsResp(resp)) => {
             ControlEventJson::ListAppsResp {
                 apps: resp
@@ -687,6 +776,23 @@ fn envelope_to_json(env: &pb::ControlEnvelope) -> String {
                         pid: a.pid,
                         window_count: a.window_count,
                         icon_png_b64: a.icon_png_b64.clone(),
+                        is_installed_only: a.is_installed_only,
+                        mru_rank: a.mru_rank,
+                        windows: a
+                            .windows
+                            .iter()
+                            .map(|w| AppWindowBriefJson {
+                                window_id: w.window_id,
+                                title: w.title.clone(),
+                                is_minimized: w.is_minimized,
+                                is_fullscreen: w.is_fullscreen,
+                                location_hint: w.location_hint.clone(),
+                            })
+                            .collect(),
+                        english_name: a.english_name.clone(),
+                        cannot_quit: a.cannot_quit,
+                        zoom_steps: a.zoom_steps,
+                        is_zoomable: a.is_zoomable,
                     })
                     .collect(),
             }
@@ -715,6 +821,8 @@ fn envelope_to_json(env: &pb::ControlEnvelope) -> String {
             delta_y: s.delta_y,
             is_continuous: s.is_continuous,
             modifiers: s.modifiers,
+            scroll_phase: s.scroll_phase,
+            momentum_phase: s.momentum_phase,
         },
         Some(pb::control_envelope::Payload::KeyEvent(k)) => ControlEventJson::Key {
             window_id: k.window_id,
@@ -818,6 +926,26 @@ fn envelope_to_json(env: &pb::ControlEnvelope) -> String {
                 }
             }
         }
+        Some(pb::control_envelope::Payload::MobileViewport(mv)) => {
+            ControlEventJson::MobileViewport {
+                enabled: mv.enabled,
+                canvas_width_pt: mv.canvas_width_pt,
+                canvas_height_pt: mv.canvas_height_pt,
+                device_pixel_ratio: mv.device_pixel_ratio,
+                preferred_base_width: mv.preferred_base_width,
+                device_kind: mv.device_kind.clone(),
+                target_window_id: mv.target_window_id,
+                font_zoom_delta: mv.font_zoom_delta,
+                has_default_zoom_override: mv.has_default_zoom_override,
+                default_zoom_steps: mv.default_zoom_steps,
+            }
+        }
+        Some(pb::control_envelope::Payload::AppAction(aa)) => ControlEventJson::AppAction {
+            action: aa.action,
+            bundle_id: aa.bundle_id.clone(),
+            pid: aa.pid,
+            window_id: aa.window_id,
+        },
         other => ControlEventJson::Other {
             debug: format!("{other:?}"),
         },
@@ -871,6 +999,7 @@ fn attach_session_callbacks(
 
     // Emit initial link quality immediately
     let initial_link = session.link_telemetry();
+    let peer_os_str = session.peer_os().to_string();
     emit_control_json(
         on_control,
         ctx,
@@ -878,6 +1007,7 @@ fn attach_session_callbacks(
             link_mode: initial_link.mode.as_str().to_string(),
             rtt_ms: initial_link.rtt_ms,
             remote_addr: initial_link.remote_addr.clone(),
+            peer_os: peer_os_str.clone(),
         },
     );
 
@@ -986,6 +1116,7 @@ fn attach_session_callbacks(
                         link_mode: cur.mode.as_str().to_string(),
                         rtt_ms: cur.rtt_ms,
                         remote_addr: cur.remote_addr,
+                        peer_os: peer_os_str.clone(),
                     },
                 );
             }
@@ -1088,6 +1219,9 @@ pub unsafe extern "C" fn openuu_runtime_create(device_name: *const c_char) -> *m
             active_session: Arc::new(Mutex::new(None)),
             connect_attempt_seq: Arc::new(AtomicU64::new(0)),
             pending_connect_abort: Mutex::new(None),
+            diag_attempt_seq: Arc::new(AtomicU64::new(0)),
+            pending_diag_abort: Mutex::new(None),
+            host_diag_state: Arc::new(std::sync::RwLock::new(HostDiagSnapshot::default())),
             audio_cb: Arc::new(Mutex::new(None)),
             host_control_cb: Arc::new(Mutex::new(None)),
             last_congestion_emit_ms: AtomicU64::new(0),
@@ -1146,6 +1280,9 @@ pub unsafe extern "C" fn openuu_runtime_create_with_dir(
             active_session: Arc::new(Mutex::new(None)),
             connect_attempt_seq: Arc::new(AtomicU64::new(0)),
             pending_connect_abort: Mutex::new(None),
+            diag_attempt_seq: Arc::new(AtomicU64::new(0)),
+            pending_diag_abort: Mutex::new(None),
+            host_diag_state: Arc::new(std::sync::RwLock::new(HostDiagSnapshot::default())),
             audio_cb: Arc::new(Mutex::new(None)),
             host_control_cb: Arc::new(Mutex::new(None)),
             last_congestion_emit_ms: AtomicU64::new(0),
@@ -1165,6 +1302,7 @@ pub unsafe extern "C" fn openuu_runtime_destroy(rt: *mut OpenUURuntime) {
     if !rt.is_null() {
         let boxed = Box::from_raw(rt);
         boxed.cancel_in_flight_connect();
+        boxed.cancel_in_flight_diag();
         boxed.host_running.store(false, Ordering::SeqCst);
         boxed.stop_host_wan_signal_and_release_lease();
         let prev_refs = boxed.shared_iroh.runtime_refs.fetch_sub(1, Ordering::SeqCst);
@@ -1554,6 +1692,7 @@ pub unsafe extern "C" fn openuu_start_host(
     let host_running_lan = Arc::clone(&rt.host_running);
     let limiter_lan = rt.pin_limiter.clone();
     let pin_lan = pin.clone();
+    let host_diag_lan = Arc::clone(&rt.host_diag_state);
     let lan_handshake_sem = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_HOST_HANDSHAKES));
     rt.tokio_rt.spawn(async move {
         while let Some(incoming) = endpoint.accept().await {
@@ -1569,6 +1708,7 @@ pub unsafe extern "C" fn openuu_start_host(
             let active_session = Arc::clone(&active_session_lan);
             let audio_cb = Arc::clone(&audio_cb_lan);
             let host_running = Arc::clone(&host_running_lan);
+            let host_diag_slot = Arc::clone(&host_diag_lan);
             let limiter = limiter_lan.clone();
             let pin = pin_lan.clone();
             tokio::spawn(async move {
@@ -1580,10 +1720,16 @@ pub unsafe extern "C" fn openuu_start_host(
                 )
                 .await
                 {
-                    Ok(Ok((session, channels, hello, verified_pk))) => {
+                    Ok(Ok((session, mut channels, hello, verified_pk))) => {
                         if !host_running.load(Ordering::SeqCst) {
                             session.close();
                             return;
+                        }
+                        if let Ok(g) = host_diag_slot.read() {
+                            let mut snap = g.clone();
+                            snap.host_name = cur_id.device_name.clone();
+                            snap.host_os = std::env::consts::OS.to_string();
+                            session.set_host_diag_snapshot(snap);
                         }
                         if let Some(pk) = verified_pk {
                             if let Ok(mut guard) = identity_arc.lock() {
@@ -1598,6 +1744,14 @@ pub unsafe extern "C" fn openuu_start_host(
                                     last_connected_ms: now_epoch_ms(),
                                 });
                             }
+                        }
+                        if hello.diagnostic_only {
+                            let _ = tokio::time::timeout(Duration::from_secs(16), async {
+                                while channels.control_rx.recv().await.is_some() {}
+                            })
+                            .await;
+                            session.close();
+                            return;
                         }
                         let conn_msg = format!("client connected: {} (LAN/IP)", hello.device_name);
                         attach_session_callbacks(
@@ -1644,6 +1798,7 @@ pub unsafe extern "C" fn openuu_start_host(
         let coord_status_slot = Arc::clone(&rt.coord_status);
         let active_session_wan = Arc::clone(&rt.active_session);
         let audio_cb_wan = Arc::clone(&rt.audio_cb);
+        let host_diag_wan = Arc::clone(&rt.host_diag_state);
         let host_running = Arc::clone(&rt.host_running);
         let limiter_wan = rt.pin_limiter.clone();
         let pin_wan = pin;
@@ -1677,6 +1832,10 @@ pub unsafe extern "C" fn openuu_start_host(
             if *stop_rx.borrow() || !host_running.load(Ordering::SeqCst) {
                 close_shared_iroh_if_idle(&shared_iroh_wan).await;
                 return;
+            }
+            if let Ok(mut g) = host_diag_wan.write() {
+                g.host_nat_type = stun_init.nat_type_code().to_string();
+                g.host_has_ipv6 = crate::wan::detect_local_network_env().has_global_ipv6;
             }
 
             // Publish initial ticket immediately (already includes STUN external IPv4 + LAN/IPv6 direct addrs!),
@@ -1866,6 +2025,7 @@ pub unsafe extern "C" fn openuu_start_host(
                 let identity_arc = Arc::clone(&identity_arc_wan);
                 let active_session = Arc::clone(&active_session_wan);
                 let audio_cb = Arc::clone(&audio_cb_wan);
+                let host_diag_slot = Arc::clone(&host_diag_wan);
                 let host_running_task = Arc::clone(&host_running);
                 let stop_rx_task = stop_rx.clone();
                 let limiter = limiter_wan.clone();
@@ -1879,10 +2039,16 @@ pub unsafe extern "C" fn openuu_start_host(
                     )
                     .await
                     {
-                        Ok(Ok((session, channels, hello, verified_pk))) => {
+                        Ok(Ok((session, mut channels, hello, verified_pk))) => {
                             if *stop_rx_task.borrow() || !host_running_task.load(Ordering::SeqCst) {
                                 session.close();
                                 return;
+                            }
+                            if let Ok(g) = host_diag_slot.read() {
+                                let mut snap = g.clone();
+                                snap.host_name = cur_id.device_name.clone();
+                                snap.host_os = std::env::consts::OS.to_string();
+                                session.set_host_diag_snapshot(snap);
                             }
                             if let Some(pk) = verified_pk {
                                 if let Ok(mut guard) = identity_arc.lock() {
@@ -1897,6 +2063,14 @@ pub unsafe extern "C" fn openuu_start_host(
                                         last_connected_ms: now_epoch_ms(),
                                     });
                                 }
+                            }
+                            if hello.diagnostic_only {
+                                let _ = tokio::time::timeout(Duration::from_secs(16), async {
+                                    while channels.control_rx.recv().await.is_some() {}
+                                })
+                                .await;
+                                session.close();
+                                return;
                             }
                             let link = session.link_telemetry();
                             let conn_msg = format!(
@@ -3130,6 +3304,778 @@ pub unsafe extern "C" fn openuu_disconnect(rt: *mut OpenUURuntime) {
     }
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn openuu_update_host_diag_state(
+    rt: *mut OpenUURuntime,
+    active_streams: u32,
+    target_fps: u32,
+    dynamic_res_enabled: bool,
+    has_screen_permission: bool,
+    has_input_permission: bool,
+) -> i32 {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if rt.is_null() {
+            return -1;
+        }
+        let rt_ref = &*rt;
+        let cur_id = rt_ref.snapshot_identity();
+        let prev_nat = rt_ref
+            .shared_iroh
+            .cached_stun_outcome()
+            .map(|s| s.nat_type_code().to_string())
+            .or_else(|| {
+                rt_ref
+                    .host_diag_state
+                    .read()
+                    .ok()
+                    .map(|g| g.host_nat_type.clone())
+                    .filter(|s| !s.is_empty() && s != "unknown")
+            })
+            .unwrap_or_else(|| "unknown".to_string());
+        let snap = HostDiagSnapshot {
+            host_name: cur_id.device_name,
+            host_os: std::env::consts::OS.to_string(),
+            active_streams,
+            target_fps: if target_fps > 0 { target_fps } else { 45 },
+            dynamic_res_enabled,
+            has_screen_permission,
+            has_input_permission,
+            host_nat_type: prev_nat,
+            host_has_ipv6: crate::wan::detect_local_network_env().has_global_ipv6,
+        };
+        if let Ok(mut g) = rt_ref.host_diag_state.write() {
+            *g = snap.clone();
+        }
+        if let Ok(g) = rt_ref.active_session.lock() {
+            if let Some(sess) = g.as_ref() {
+                sess.set_host_diag_snapshot(snap);
+            }
+        }
+        0
+    }))
+    .unwrap_or(-99)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_cancel_diagnosis(rt: *mut OpenUURuntime) {
+    if rt.is_null() {
+        return;
+    }
+    let rt_ref = &*rt;
+    rt_ref.cancel_in_flight_diag();
+}
+
+fn enrich_diag_report(
+    rep: &mut LinkDiagReport,
+    local_nat_opt: Option<&str>,
+    ticket_opt: Option<&OpenUUTicket>,
+) {
+    if let Some(nat) = local_nat_opt {
+        if !nat.is_empty() {
+            rep.local_nat_type = nat.to_string();
+        }
+    }
+    if let Some(t) = ticket_opt {
+        let cand = t.analyze_candidates();
+        if cand.has_global_ipv6 {
+            rep.remote_has_ipv6 = true;
+        }
+        if cand.has_public_ipv4 {
+            rep.remote_has_public_ipv4 = true;
+        }
+        if rep.remote_nat_type.is_empty() || rep.remote_nat_type == "unknown" {
+            rep.remote_nat_type = cand.nat_type_hint;
+        }
+    }
+}
+
+fn emit_diag_failure_report(
+    on_result: Option<OpenUUStatusCallback>,
+    ctx: SendPtr,
+    is_live_session: bool,
+    local_nat_opt: Option<&str>,
+    ticket_opt: Option<&OpenUUTicket>,
+    err_msg: impl Into<String>,
+) {
+    let local_env = crate::wan::detect_local_network_env();
+    let mut rep = LinkDiagReport {
+        ok: false,
+        error: err_msg.into(),
+        is_live_session,
+        local_has_ipv6: local_env.has_global_ipv6,
+        local_tun_detected: local_env.tun_detected,
+        local_tun_interface: local_env.tun_interface,
+        local_proxy_detected: local_env.proxy_detected,
+        local_proxy_detail: local_env.proxy_detail,
+        local_nat_type: "unknown".to_string(),
+        remote_nat_type: "unknown".to_string(),
+        ..LinkDiagReport::default()
+    };
+    enrich_diag_report(&mut rep, local_nat_opt, ticket_opt);
+    if let Ok(json) = serde_json::to_string(&rep) {
+        emit_status(on_result, ctx, &json);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_diagnose_active_session(
+    rt: *mut OpenUURuntime,
+    on_progress: Option<OpenUUStatusCallback>,
+    on_result: Option<OpenUUStatusCallback>,
+    user_ctx: *mut c_void,
+) -> i32 {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if rt.is_null() {
+            return -1;
+        }
+        let rt_ref = &*rt;
+        let Some(session) = rt_ref.active_session.lock().ok().and_then(|g| g.clone()) else {
+            return -3;
+        };
+        let shared_iroh = Arc::clone(&rt_ref.shared_iroh);
+        let peer_ep_id = session.iroh_connection().map(|c| c.remote_id().to_string());
+        let saved_ticket = rt_ref.identity.lock().ok().and_then(|id| {
+            let ep = peer_ep_id.as_deref().unwrap_or("");
+            id.trusted_peers
+                .values()
+                .find(|tp| (!ep.is_empty() && tp.endpoint_id == ep) || tp.device_name == session.peer_name())
+                .filter(|tp| tp.last_ticket.starts_with(TICKET_PREFIX))
+                .and_then(|tp| OpenUUTicket::decode(&tp.last_ticket).ok())
+        });
+        let ctx = SendPtr::new(user_ctx);
+        let (attempt_id, attempt_seq) = rt_ref.begin_diag_attempt();
+        let join = rt_ref.tokio_rt.spawn(async move {
+            let is_current = || attempt_seq.load(Ordering::SeqCst) == attempt_id;
+            let cached_nat = shared_iroh
+                .cached_stun_outcome()
+                .map(|s| s.nat_type_code().to_string())
+                .filter(|s| s != "unknown");
+            let nat_fut = async {
+                if let Some(n) = cached_nat {
+                    n
+                } else {
+                    crate::wan::probe_stun_nat_mapping(0)
+                        .await
+                        .nat_type_code()
+                        .to_string()
+                }
+            };
+            let diag_fut = session.run_link_diagnostics(true, 0, "", "", false, |step| {
+                if is_current() {
+                    emit_status(on_progress, ctx, step);
+                }
+            });
+            let (mut report, local_nat) = tokio::join!(diag_fut, nat_fut);
+            enrich_diag_report(&mut report, Some(&local_nat), saved_ticket.as_ref());
+            if is_current() {
+                if let Ok(json) = serde_json::to_string(&report) {
+                    emit_status(on_result, ctx, &json);
+                }
+            }
+        });
+        rt_ref.register_diag_abort(join.abort_handle());
+        0
+    }))
+    .unwrap_or(-99)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_diagnose_target(
+    rt: *mut OpenUURuntime,
+    target: *const c_char,
+    default_port: u16,
+    pin: *const c_char,
+    on_progress: Option<OpenUUStatusCallback>,
+    on_result: Option<OpenUUStatusCallback>,
+    user_ctx: *mut c_void,
+) -> i32 {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if rt.is_null() || target.is_null() || pin.is_null() {
+            return -1;
+        }
+        let rt_ref = &*rt;
+        let Ok(target_str) = CStr::from_ptr(target).to_str() else {
+            return -2;
+        };
+        let Ok(pin_str) = CStr::from_ptr(pin).to_str() else {
+            return -3;
+        };
+        let raw_target = target_str.trim().to_string();
+        if raw_target.is_empty() {
+            return -4;
+        }
+        let pin_owned = pin_str.trim().to_string();
+        let fallback_port = if default_port == 0 { 39481 } else { default_port };
+
+        let identity_arc = Arc::clone(&rt_ref.identity);
+        let discovery_arc = Arc::clone(&rt_ref.discovery);
+        let shared_iroh = Arc::clone(&rt_ref.shared_iroh);
+        let ctx = SendPtr::new(user_ctx);
+        let (attempt_id, attempt_seq) = rt_ref.begin_diag_attempt();
+
+        let join = rt_ref.tokio_rt.spawn(async move {
+            let is_current = || attempt_seq.load(Ordering::SeqCst) == attempt_id;
+            let emit_step = |msg: &str| {
+                if is_current() {
+                    emit_status(on_progress, ctx, msg);
+                }
+            };
+
+            let t_dial_start = Instant::now();
+            emit_step("stage:handshake");
+
+            let cur_id = identity_arc.lock().unwrap().clone();
+            let norm_code = normalize_device_code(&raw_target);
+
+            // 1. Same-LAN mDNS Fast Path
+            let predecoded_ticket = if raw_target.starts_with(TICKET_PREFIX) {
+                OpenUUTicket::decode(&raw_target).ok()
+            } else {
+                None
+            };
+            let lan_peer = discovery_arc.lock().ok().and_then(|g| {
+                let d = g.as_ref()?;
+                d.find_peer_by_code_or_id(&raw_target).or_else(|| {
+                    let t = predecoded_ticket.as_ref()?;
+                    if !t.device_code.is_empty() {
+                        if let Some(p) = d.find_peer_by_code_or_id(&t.device_code) {
+                            return Some(p);
+                        }
+                    }
+                    if !t.endpoint_id.is_empty() {
+                        if let Some(p) = d.find_peer_by_code_or_id(&t.endpoint_id) {
+                            return Some(p);
+                        }
+                    }
+                    if !t.device_id.is_empty() {
+                        return d.find_peer_by_code_or_id(&t.device_id);
+                    }
+                    None
+                })
+            });
+
+            if let Some(peer) = lan_peer.clone() {
+                if let Some(&lan_ip) = peer
+                    .addresses
+                    .iter()
+                    .find(|ip| ip.is_ipv4())
+                    .or_else(|| peer.addresses.first())
+                {
+                    let lan_addr = SocketAddr::new(lan_ip, peer.port);
+                    let expected_fp = cur_id
+                        .trusted_peers
+                        .get(&peer.device_id)
+                        .map(|tp| tp.cert_fingerprint.clone())
+                        .filter(|s| !s.is_empty());
+                    if let Ok(Ok((session, _ch, ack, _, _))) = tokio::time::timeout(
+                        Duration::from_millis(1800),
+                        connect_to_host_pinned_with_options(
+                            &cur_id,
+                            lan_addr,
+                            &pin_owned,
+                            expected_fp,
+                            true,
+                        ),
+                    )
+                    .await
+                    {
+                        if !is_current() {
+                            session.close();
+                            return;
+                        }
+                        let hs_ms = t_dial_start.elapsed().as_millis().min(99999) as u32;
+                        let mut report = session
+                            .run_link_diagnostics(
+                                false,
+                                hs_ms,
+                                &ack.device_name,
+                                &ack.os,
+                                true,
+                                |step| emit_step(step),
+                            )
+                            .await;
+                        let cached_nat = shared_iroh
+                            .cached_stun_outcome()
+                            .map(|s| s.nat_type_code().to_string());
+                        enrich_diag_report(
+                            &mut report,
+                            cached_nat.as_deref(),
+                            predecoded_ticket.as_ref(),
+                        );
+                        session.close();
+                        if is_current() {
+                            if let Ok(json) = serde_json::to_string(&report) {
+                                emit_status(on_result, ctx, &json);
+                            }
+                        }
+                        return;
+                    }
+                }
+            }
+
+            // 2. Resolve Ticket / EndpointAddr or Direct IP:Port
+            let extra_relays = parse_custom_relay_urls(&cur_id.wan_config.relay_url);
+            let mut resolved_ticket: Option<OpenUUTicket> = None;
+            let mut target_ep_addr: Option<EndpointAddr> = None;
+            let emit_fail = |t_opt: Option<&OpenUUTicket>, msg: String| {
+                if is_current() {
+                    let cached_nat = shared_iroh
+                        .cached_stun_outcome()
+                        .map(|s| s.nat_type_code().to_string());
+                    emit_diag_failure_report(
+                        on_result,
+                        ctx,
+                        false,
+                        cached_nat.as_deref(),
+                        t_opt,
+                        msg,
+                    );
+                }
+            };
+
+            if raw_target.starts_with(TICKET_PREFIX) {
+                match OpenUUTicket::decode(&raw_target) {
+                    Ok(t) => match t.to_endpoint_addr(&extra_relays) {
+                        Ok(addr) => {
+                            target_ep_addr = Some(addr);
+                            resolved_ticket = Some(t);
+                        }
+                        Err(e) => {
+                            emit_fail(Some(&t), format!("{e}"));
+                            return;
+                        }
+                    },
+                    Err(e) => {
+                        emit_fail(None, format!("{e}"));
+                        return;
+                    }
+                }
+            } else if norm_code.len() == 9 {
+                let mut rate_limited = false;
+                let trusted_entry = cur_id.find_trusted_by_code_or_id(&norm_code).cloned();
+
+                if !cur_id.wan_config.coord_url.trim().is_empty() {
+                    let mut resolve_res = if !pin_owned.trim().is_empty() {
+                        coord_resolve_code(
+                            &cur_id.wan_config.coord_url,
+                            cur_id.wan_config.allow_insecure_tls,
+                            &norm_code,
+                            &pin_owned,
+                        )
+                        .await
+                    } else {
+                        Err(crate::error::OpenUUError::PairingRejected(
+                            UNIFIED_AUTH_OR_CODE_ERR.into(),
+                        ))
+                    };
+
+                    if resolve_res.is_err() {
+                        let is_rl = matches!(
+                            resolve_res,
+                            Err(crate::error::OpenUUError::PairingRejected(ref m)) if m == RATE_LIMIT_ERR
+                        );
+                        if !is_rl {
+                            if let Some(ref tp) = trusted_entry {
+                                if !tp.endpoint_id.is_empty() {
+                                    if let Ok(ep_resp) = coord_resolve_endpoint(
+                                        &cur_id.wan_config.coord_url,
+                                        cur_id.wan_config.allow_insecure_tls,
+                                        &tp.endpoint_id,
+                                    )
+                                    .await
+                                    {
+                                        resolve_res = Ok(ep_resp);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    match resolve_res {
+                        Ok(resp) if resp.found && !resp.ticket.is_empty() => {
+                            if let Ok(t) = OpenUUTicket::decode(&resp.ticket) {
+                                if let Ok(addr) = t.to_endpoint_addr(&extra_relays) {
+                                    target_ep_addr = Some(addr);
+                                    resolved_ticket = Some(t);
+                                }
+                            }
+                        }
+                        Err(crate::error::OpenUUError::PairingRejected(ref m))
+                            if m == RATE_LIMIT_ERR =>
+                        {
+                            rate_limited = true;
+                        }
+                        _ => {}
+                    }
+                }
+
+                if !rate_limited && target_ep_addr.is_none() {
+                    if let Some(tp) = trusted_entry {
+                        if tp.last_ticket.starts_with(TICKET_PREFIX) {
+                            if let Ok(t) = OpenUUTicket::decode(&tp.last_ticket) {
+                                if let Ok(addr) = t.to_endpoint_addr(&extra_relays) {
+                                    target_ep_addr = Some(addr);
+                                    resolved_ticket = Some(t);
+                                }
+                            }
+                        }
+                        if target_ep_addr.is_none() && !tp.endpoint_id.is_empty() {
+                            if let Ok(pk) = PublicKey::from_str(&tp.endpoint_id) {
+                                let addrs: Vec<TransportAddr> = extra_relays
+                                    .iter()
+                                    .cloned()
+                                    .map(TransportAddr::Relay)
+                                    .collect();
+                                target_ep_addr = Some(EndpointAddr::from_parts(pk, addrs));
+                            }
+                        }
+                    }
+                }
+
+                if target_ep_addr.is_none() {
+                    let hint = if rate_limited {
+                        RATE_LIMIT_ERR
+                    } else {
+                        UNIFIED_AUTH_OR_CODE_ERR
+                    };
+                    emit_fail(resolved_ticket.as_ref(), hint.to_string());
+                    return;
+                }
+            } else if let Some(tp) = cur_id.find_trusted_by_code_or_id(&raw_target) {
+                if !cur_id.wan_config.coord_url.trim().is_empty() {
+                    let resolve_res = if !pin_owned.trim().is_empty() && tp.device_code.len() == 9 {
+                        coord_resolve_code(
+                            &cur_id.wan_config.coord_url,
+                            cur_id.wan_config.allow_insecure_tls,
+                            &tp.device_code,
+                            &pin_owned,
+                        )
+                        .await
+                    } else if !tp.endpoint_id.is_empty() {
+                        coord_resolve_endpoint(
+                            &cur_id.wan_config.coord_url,
+                            cur_id.wan_config.allow_insecure_tls,
+                            &tp.endpoint_id,
+                        )
+                        .await
+                    } else {
+                        Err(crate::error::OpenUUError::PairingRejected(
+                            UNIFIED_AUTH_OR_CODE_ERR.into(),
+                        ))
+                    };
+                    if let Ok(resp) = resolve_res {
+                        if resp.found {
+                            if let Ok(t) = OpenUUTicket::decode(&resp.ticket) {
+                                if let Ok(addr) = t.to_endpoint_addr(&extra_relays) {
+                                    target_ep_addr = Some(addr);
+                                    resolved_ticket = Some(t);
+                                }
+                            }
+                        }
+                    }
+                }
+                if target_ep_addr.is_none() && tp.last_ticket.starts_with(TICKET_PREFIX) {
+                    if let Ok(t) = OpenUUTicket::decode(&tp.last_ticket) {
+                        if let Ok(addr) = t.to_endpoint_addr(&extra_relays) {
+                            target_ep_addr = Some(addr);
+                            resolved_ticket = Some(t);
+                        }
+                    }
+                }
+                if target_ep_addr.is_none() && !tp.endpoint_id.is_empty() {
+                    if let Ok(pk) = PublicKey::from_str(&tp.endpoint_id) {
+                        let addrs: Vec<TransportAddr> = extra_relays
+                            .iter()
+                            .cloned()
+                            .map(TransportAddr::Relay)
+                            .collect();
+                        target_ep_addr = Some(EndpointAddr::from_parts(pk, addrs));
+                    }
+                }
+                if target_ep_addr.is_none() && !tp.last_ticket.is_empty() {
+                    let (h, p) = split_host_and_port(&tp.last_ticket, fallback_port);
+                    if let Ok(sa) = resolve_host_socket_addr(&h, p).await {
+                        let fp = Some(tp.cert_fingerprint.clone()).filter(|s| !s.is_empty());
+                        match connect_to_host_pinned_with_options(&cur_id, sa, &pin_owned, fp, true)
+                            .await
+                        {
+                            Ok((session, _ch, ack, _, _)) => {
+                                if !is_current() {
+                                    session.close();
+                                    return;
+                                }
+                                let hs_ms = t_dial_start.elapsed().as_millis().min(99999) as u32;
+                                let mut report = session
+                                    .run_link_diagnostics(
+                                        false,
+                                        hs_ms,
+                                        &ack.device_name,
+                                        &ack.os,
+                                        false,
+                                        |step| emit_step(step),
+                                    )
+                                    .await;
+                                let cached_nat = shared_iroh
+                                    .cached_stun_outcome()
+                                    .map(|s| s.nat_type_code().to_string());
+                                enrich_diag_report(
+                                    &mut report,
+                                    cached_nat.as_deref(),
+                                    resolved_ticket.as_ref(),
+                                );
+                                session.close();
+                                if is_current() {
+                                    if let Ok(json) = serde_json::to_string(&report) {
+                                        emit_status(on_result, ctx, &json);
+                                    }
+                                }
+                                return;
+                            }
+                            Err(e) => {
+                                emit_fail(resolved_ticket.as_ref(), format!("{e}"));
+                                return;
+                            }
+                        }
+                    }
+                }
+            } else if let Ok(pk) = PublicKey::from_str(&raw_target) {
+                let addrs: Vec<TransportAddr> = extra_relays
+                    .iter()
+                    .cloned()
+                    .map(TransportAddr::Relay)
+                    .collect();
+                target_ep_addr = Some(EndpointAddr::from_parts(pk, addrs));
+            } else {
+                // Direct IPv4 / IPv6 / DDNS hostname[:port]
+                let (host_part, port_part) = split_host_and_port(&raw_target, fallback_port);
+                match resolve_host_socket_addr(&host_part, port_part).await {
+                    Ok(addr) => {
+                        match connect_to_host_pinned_with_options(
+                            &cur_id, addr, &pin_owned, None, true,
+                        )
+                        .await
+                        {
+                            Ok((session, _ch, ack, _, _)) => {
+                                if !is_current() {
+                                    session.close();
+                                    return;
+                                }
+                                let hs_ms = t_dial_start.elapsed().as_millis().min(99999) as u32;
+                                let mut report = session
+                                    .run_link_diagnostics(
+                                        false,
+                                        hs_ms,
+                                        &ack.device_name,
+                                        &ack.os,
+                                        false,
+                                        |step| emit_step(step),
+                                    )
+                                    .await;
+                                let cached_nat = shared_iroh
+                                    .cached_stun_outcome()
+                                    .map(|s| s.nat_type_code().to_string());
+                                enrich_diag_report(&mut report, cached_nat.as_deref(), None);
+                                session.close();
+                                if is_current() {
+                                    if let Ok(json) = serde_json::to_string(&report) {
+                                        emit_status(on_result, ctx, &json);
+                                    }
+                                }
+                                return;
+                            }
+                            Err(e) => {
+                                emit_fail(None, format!("{e}"));
+                                return;
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        emit_fail(None, format!("{e}"));
+                        return;
+                    }
+                }
+            }
+
+            let Some(ep_addr) = target_ep_addr else {
+                emit_fail(
+                    resolved_ticket.as_ref(),
+                    UNIFIED_AUTH_OR_CODE_ERR.to_string(),
+                );
+                return;
+            };
+
+            // 3. Same-Subnet LAN check & Happy-Eyeballs race with `diagnostic_only = true`
+            let same_subnet_lan_sa: Option<(SocketAddr, Option<String>)> = resolved_ticket
+                .as_ref()
+                .filter(|t| t.lan_quic_port > 0)
+                .and_then(|t| {
+                    let my_lan_v4s = local_private_ipv4s();
+                    let lan_v4 = t.direct_addrs.iter().find_map(|sa| match sa.ip() {
+                        std::net::IpAddr::V4(v4)
+                            if my_lan_v4s
+                                .iter()
+                                .any(|mine| shares_ipv4_lan_subnet(*mine, v4)) =>
+                        {
+                            Some(v4)
+                        }
+                        _ => None,
+                    })?;
+                    let expected_fp = cur_id
+                        .trusted_peers
+                        .get(&t.device_id)
+                        .map(|tp| tp.cert_fingerprint.clone())
+                        .filter(|s| !s.is_empty())
+                        .or_else(|| Some(t.cert_fingerprint.clone()).filter(|s| !s.is_empty()));
+                    Some((
+                        SocketAddr::new(std::net::IpAddr::V4(lan_v4), t.lan_quic_port),
+                        expected_fp,
+                    ))
+                });
+            // Only local L2 mDNS multicast discovery (`lan_peer.is_some()`) proves two devices are physically
+            // on the same LAN. Never treat matching RFC1918 subnets (e.g. two different homes both using
+            // `192.168.1.x` or `192.168.31.x`) as proof of sharing a physical LAN!
+            let proven_same_lan = lan_peer.is_some();
+
+            if let Some((lan_sa, expected_fp)) = same_subnet_lan_sa {
+                if let Ok(Ok((session, _ch, ack, _, _))) = tokio::time::timeout(
+                    Duration::from_millis(900),
+                    connect_to_host_pinned_with_options(
+                        &cur_id,
+                        lan_sa,
+                        &pin_owned,
+                        expected_fp,
+                        true,
+                    ),
+                )
+                .await
+                {
+                    if !is_current() {
+                        session.close();
+                        return;
+                    }
+                    let hs_ms = t_dial_start.elapsed().as_millis().min(99999) as u32;
+                    let mut report = session
+                        .run_link_diagnostics(
+                            false,
+                            hs_ms,
+                            &ack.device_name,
+                            &ack.os,
+                            true,
+                            |step| emit_step(step),
+                        )
+                        .await;
+                    let cached_nat = shared_iroh
+                        .cached_stun_outcome()
+                        .map(|s| s.nat_type_code().to_string());
+                    enrich_diag_report(
+                        &mut report,
+                        cached_nat.as_deref(),
+                        resolved_ticket.as_ref(),
+                    );
+                    session.close();
+                    if is_current() {
+                        if let Ok(json) = serde_json::to_string(&report) {
+                            emit_status(on_result, ctx, &json);
+                        }
+                    }
+                    return;
+                }
+            }
+
+            let (client_ep, _client_lease) =
+                match acquire_shared_iroh_for_client(&shared_iroh, &identity_arc).await {
+                    Ok(pair) => pair,
+                    Err(e) => {
+                        emit_fail(resolved_ticket.as_ref(), format!("{e}"));
+                        return;
+                    }
+                };
+
+            let pending = match tokio::time::timeout(
+                Duration::from_secs(16),
+                dial_iroh_with_progress(&client_ep, ep_addr, |_| {}),
+            )
+            .await
+            {
+                Ok(Ok(p)) => p,
+                Ok(Err(e)) => {
+                    emit_fail(resolved_ticket.as_ref(), format!("{e}"));
+                    return;
+                }
+                Err(_) => {
+                    emit_fail(
+                        resolved_ticket.as_ref(),
+                        "连接超时：对方设备离线或中继/UDP 不可达".to_string(),
+                    );
+                    return;
+                }
+            };
+
+            match tokio::time::timeout(
+                CLIENT_HANDSHAKE_TIMEOUT,
+                pending.handshake_with_options(&cur_id, &pin_owned, true),
+            )
+            .await
+            {
+                Ok(Ok((session, _ch, ack, _, _))) => {
+                    if !is_current() {
+                        session.close();
+                        return;
+                    }
+                    let hs_ms = t_dial_start.elapsed().as_millis().min(99999) as u32;
+                    let cached_nat = shared_iroh
+                        .cached_stun_outcome()
+                        .map(|s| s.nat_type_code().to_string())
+                        .filter(|s| s != "unknown");
+                    let nat_fut = async {
+                        if let Some(n) = cached_nat {
+                            n
+                        } else {
+                            crate::wan::probe_stun_nat_mapping(0)
+                                .await
+                                .nat_type_code()
+                                .to_string()
+                        }
+                    };
+                    let diag_fut = session.run_link_diagnostics(
+                        false,
+                        hs_ms,
+                        &ack.device_name,
+                        &ack.os,
+                        proven_same_lan,
+                        |step| emit_step(step),
+                    );
+                    let (mut report, local_nat) = tokio::join!(diag_fut, nat_fut);
+                    enrich_diag_report(&mut report, Some(&local_nat), resolved_ticket.as_ref());
+                    session.close();
+                    if is_current() {
+                        if let Ok(json) = serde_json::to_string(&report) {
+                            emit_status(on_result, ctx, &json);
+                        }
+                    }
+                }
+                Ok(Err(e)) => {
+                    let msg = match e {
+                        crate::error::OpenUUError::PairingRejected(m) => m,
+                        other => format!("{other}"),
+                    };
+                    emit_fail(resolved_ticket.as_ref(), msg);
+                }
+                Err(_) => {
+                    emit_fail(
+                        resolved_ticket.as_ref(),
+                        "握手超时：远端主机未响应身份认证".to_string(),
+                    );
+                }
+            }
+        });
+
+        rt_ref.register_diag_abort(join.abort_handle());
+        0
+    }))
+    .unwrap_or(-99)
+}
+
 /// Notify the runtime that the OS default network interface changed (e.g. Wi-Fi <-> 5G or VPN toggle).
 /// - When the shared `iroh::Endpoint` is in use (Host running or active WAN client session), calls
 ///   `network_change()` (debounced across sibling bridges) to re-probe interfaces & relays without closing it.
@@ -3408,6 +4354,33 @@ pub unsafe extern "C" fn openuu_send_scroll_event(
     is_continuous: bool,
     modifiers: u32,
 ) -> i32 {
+    openuu_send_scroll_event_phased(
+        rt,
+        window_id,
+        x,
+        y,
+        delta_x,
+        delta_y,
+        is_continuous,
+        modifiers,
+        0,
+        0,
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_send_scroll_event_phased(
+    rt: *mut OpenUURuntime,
+    window_id: u32,
+    x: f32,
+    y: f32,
+    delta_x: f32,
+    delta_y: f32,
+    is_continuous: bool,
+    modifiers: u32,
+    scroll_phase: u32,
+    momentum_phase: u32,
+) -> i32 {
     if rt.is_null() {
         return -1;
     }
@@ -3421,6 +4394,8 @@ pub unsafe extern "C" fn openuu_send_scroll_event(
             delta_y,
             is_continuous,
             modifiers,
+            scroll_phase,
+            momentum_phase,
         }),
     )
 }
@@ -3551,12 +4526,92 @@ pub unsafe extern "C" fn openuu_send_window_topology_json(
 
 #[no_mangle]
 pub unsafe extern "C" fn openuu_request_app_list(rt: *mut OpenUURuntime) -> i32 {
+    openuu_request_app_list_ex(rt, false)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_request_app_list_ex(
+    rt: *mut OpenUURuntime,
+    include_installed: bool,
+) -> i32 {
     if rt.is_null() {
         return -1;
     }
     send_control_async(
         &*rt,
-        pb::control_envelope::Payload::ListAppsReq(pb::ListAppsRequest {}),
+        pb::control_envelope::Payload::ListAppsReq(pb::ListAppsRequest { include_installed }),
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_send_mobile_viewport(
+    rt: *mut OpenUURuntime,
+    enabled: bool,
+    canvas_width_pt: f32,
+    canvas_height_pt: f32,
+    device_pixel_ratio: f32,
+    preferred_base_width: u32,
+    device_kind: *const c_char,
+    target_window_id: u32,
+    font_zoom_delta: i32,
+    has_default_zoom_override: bool,
+    default_zoom_steps: i32,
+) -> i32 {
+    if rt.is_null() {
+        return -1;
+    }
+    let kind_str = if device_kind.is_null() {
+        "phone".to_string()
+    } else {
+        CStr::from_ptr(device_kind)
+            .to_str()
+            .unwrap_or("phone")
+            .to_string()
+    };
+    send_control_async(
+        &*rt,
+        pb::control_envelope::Payload::MobileViewport(pb::MobileViewportRequest {
+            enabled,
+            canvas_width_pt,
+            canvas_height_pt,
+            device_pixel_ratio,
+            preferred_base_width,
+            device_kind: kind_str,
+            target_window_id,
+            font_zoom_delta,
+            has_default_zoom_override,
+            default_zoom_steps,
+        }),
+    )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn openuu_send_app_action(
+    rt: *mut OpenUURuntime,
+    action: i32,
+    bundle_id: *const c_char,
+    pid: u32,
+    window_id: u32,
+) -> i32 {
+    if rt.is_null() {
+        return -1;
+    }
+    let bid = if bundle_id.is_null() {
+        String::new()
+    } else {
+        CStr::from_ptr(bundle_id)
+            .to_str()
+            .unwrap_or_default()
+            .to_string()
+    };
+    send_control_async(
+        &*rt,
+        pb::control_envelope::Payload::AppAction(pb::AppActionRequest {
+            action,
+            bundle_id: bid,
+            pid,
+            window_id,
+        }),
     )
 }
 
@@ -3795,6 +4850,23 @@ pub unsafe extern "C" fn openuu_send_app_list_json(
             pid: a.pid,
             window_count: a.window_count,
             icon_png_b64: a.icon_png_b64,
+            is_installed_only: a.is_installed_only,
+            mru_rank: a.mru_rank,
+            windows: a
+                .windows
+                .into_iter()
+                .map(|w| pb::AppWindowBrief {
+                    window_id: w.window_id,
+                    title: w.title,
+                    is_minimized: w.is_minimized,
+                    is_fullscreen: w.is_fullscreen,
+                    location_hint: w.location_hint,
+                })
+                .collect(),
+            english_name: a.english_name,
+            cannot_quit: a.cannot_quit,
+            zoom_steps: a.zoom_steps,
+            is_zoomable: a.is_zoomable,
         })
         .collect();
     send_control_async(
@@ -5561,6 +6633,324 @@ mod tests {
             assert_eq!(v["quality_mode"], 3);
             assert_eq!(v["prefer_hevc"], false);
             assert_eq!(v["hevc_unsupported"], true);
+
+            openuu_disconnect(client_rt);
+            openuu_stop_host(host_rt);
+            openuu_runtime_destroy(client_rt);
+            openuu_runtime_destroy(host_rt);
+            let _ = std::fs::remove_dir_all(&tmp_h);
+            let _ = std::fs::remove_dir_all(&tmp_c);
+        }
+    }
+
+    #[test]
+    fn ffi_link_diagnostics_live_and_non_evicting_standalone() {
+        unsafe {
+            let suffix = now_epoch_ms();
+            let tmp_h = std::env::temp_dir().join(format!("openuu_diag_h_{suffix}"));
+            let tmp_c1 = std::env::temp_dir().join(format!("openuu_diag_c1_{suffix}"));
+            let tmp_c2 = std::env::temp_dir().join(format!("openuu_diag_c2_{suffix}"));
+            let _ = std::fs::create_dir_all(&tmp_h);
+            let _ = std::fs::create_dir_all(&tmp_c1);
+            let _ = std::fs::create_dir_all(&tmp_c2);
+
+            let h_dir = CString::new(tmp_h.to_string_lossy().as_bytes()).unwrap();
+            let c1_dir = CString::new(tmp_c1.to_string_lossy().as_bytes()).unwrap();
+            let c2_dir = CString::new(tmp_c2.to_string_lossy().as_bytes()).unwrap();
+            let h_name = CString::new("DiagHost").unwrap();
+            let c1_name = CString::new("ActiveController").unwrap();
+            let c2_name = CString::new("StandaloneProber").unwrap();
+
+            let host_rt = openuu_runtime_create_with_dir(h_name.as_ptr(), h_dir.as_ptr());
+            let client1_rt = openuu_runtime_create_with_dir(c1_name.as_ptr(), c1_dir.as_ptr());
+            let client2_rt = openuu_runtime_create_with_dir(c2_name.as_ptr(), c2_dir.as_ptr());
+
+            extern "C" fn status_sink(ctx: *mut c_void, msg: *const c_char) {
+                let tx = unsafe { &*(ctx as *const std::sync::mpsc::Sender<String>) };
+                let s = unsafe { CStr::from_ptr(msg).to_string_lossy().into_owned() };
+                let _ = tx.send(s);
+            }
+
+            let (c1_status_tx, c1_status_rx) = std::sync::mpsc::channel::<String>();
+            let c1_status_ptr = &c1_status_tx as *const _ as *mut c_void;
+
+            let mut pin_buf = [0 as c_char; 16];
+            let port = openuu_start_host(
+                host_rt,
+                0,
+                pin_buf.as_mut_ptr(),
+                pin_buf.len(),
+                None,
+                None,
+                None,
+                std::ptr::null_mut(),
+            );
+            assert!(port > 0);
+            let pin = CStr::from_ptr(pin_buf.as_ptr()).to_str().unwrap().to_string();
+            assert_eq!(
+                openuu_update_host_diag_state(host_rt, 2, 60, true, true, false),
+                0
+            );
+
+            // 1. Connect Client 1 as an active controller session
+            let ip_c = CString::new("127.0.0.1").unwrap();
+            let pin_c = CString::new(pin.as_str()).unwrap();
+            assert_eq!(
+                openuu_connect_client(
+                    client1_rt,
+                    ip_c.as_ptr(),
+                    port,
+                    pin_c.as_ptr(),
+                    None,
+                    None,
+                    Some(status_sink),
+                    c1_status_ptr,
+                ),
+                0
+            );
+            let mut c1_connected = false;
+            for _ in 0..30 {
+                if let Ok(msg) = c1_status_rx.recv_timeout(Duration::from_millis(100)) {
+                    if msg.contains("connected to host") {
+                        c1_connected = true;
+                        break;
+                    }
+                }
+            }
+            assert!(c1_connected, "Client 1 must connect to Host");
+
+            // 2. Run standalone `openuu_diagnose_target` from Client 2 and ensure it succeeds AND does NOT evict Client 1!
+            let target_c = CString::new(format!("127.0.0.1:{port}")).unwrap();
+            let (diag2_res_tx, diag2_res_rx) = std::sync::mpsc::channel::<String>();
+            let diag2_res_ptr = &diag2_res_tx as *const _ as *mut c_void;
+            assert_eq!(
+                openuu_diagnose_target(
+                    client2_rt,
+                    target_c.as_ptr(),
+                    port,
+                    pin_c.as_ptr(),
+                    None,
+                    Some(status_sink),
+                    diag2_res_ptr,
+                ),
+                0
+            );
+            let raw_json2 = diag2_res_rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("standalone diagnosis must finish");
+            let rep2: LinkDiagReport = serde_json::from_str(&raw_json2).expect("valid report json");
+            assert!(rep2.ok, "standalone diagnosis must succeed: {}", rep2.error);
+            assert!(!rep2.is_live_session);
+            assert!(rep2.probe_supported);
+            assert_eq!(rep2.host_name, "DiagHost");
+            assert_eq!(rep2.host_target_fps, 60);
+            assert_eq!(rep2.host_active_streams, 2);
+            assert!(rep2.host_screen_perm_ok);
+            assert!(!rep2.host_input_perm_ok);
+            assert!(rep2.downlink_mbps > 0.0, "downlink_mbps must be > 0");
+            assert!(rep2.rtt_avg_ms >= 1);
+
+            // Ensure Client 1 was NOT disconnected by Client 2's diagnostic probe!
+            if let Ok(msg) = c1_status_rx.recv_timeout(Duration::from_millis(250)) {
+                assert!(
+                    !msg.contains("disconnected"),
+                    "Client 1 must NOT be evicted by diagnostic probe: {msg}"
+                );
+            }
+
+            // 3. Run `openuu_diagnose_active_session` directly on Client 1's live session!
+            let (diag1_res_tx, diag1_res_rx) = std::sync::mpsc::channel::<String>();
+            let diag1_res_ptr = &diag1_res_tx as *const _ as *mut c_void;
+            assert_eq!(
+                openuu_diagnose_active_session(
+                    client1_rt,
+                    None,
+                    Some(status_sink),
+                    diag1_res_ptr,
+                ),
+                0
+            );
+            let raw_json1 = diag1_res_rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("live session diagnosis must finish");
+            let rep1: LinkDiagReport = serde_json::from_str(&raw_json1).expect("valid live report");
+            assert!(rep1.ok);
+            assert!(rep1.is_live_session);
+            assert!(rep1.downlink_mbps > 0.0);
+            assert_eq!(rep1.host_target_fps, 60);
+
+            openuu_disconnect(client1_rt);
+            openuu_stop_host(host_rt);
+            openuu_runtime_destroy(client2_rt);
+            openuu_runtime_destroy(client1_rt);
+            openuu_runtime_destroy(host_rt);
+            let _ = std::fs::remove_dir_all(&tmp_h);
+            let _ = std::fs::remove_dir_all(&tmp_c1);
+            let _ = std::fs::remove_dir_all(&tmp_c2);
+        }
+    }
+
+    #[test]
+    fn ffi_mobile_viewport_phased_scroll_and_app_library_roundtrip() {
+        let _guard = FFI_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let suffix = uuid::Uuid::new_v4().to_string();
+        let tmp_h = std::env::temp_dir().join(format!("openuu-snug-host-{suffix}"));
+        let tmp_c = std::env::temp_dir().join(format!("openuu-snug-client-{suffix}"));
+        let _ = std::fs::remove_dir_all(&tmp_h);
+        let _ = std::fs::remove_dir_all(&tmp_c);
+
+        unsafe {
+            let h_dir = CString::new(tmp_h.to_string_lossy().as_ref()).unwrap();
+            let c_dir = CString::new(tmp_c.to_string_lossy().as_ref()).unwrap();
+            let h_name = CString::new("Snug-Host").unwrap();
+            let c_name = CString::new("Snug-Phone").unwrap();
+
+            let host_rt = openuu_runtime_create_with_dir(h_name.as_ptr(), h_dir.as_ptr());
+            let client_rt = openuu_runtime_create_with_dir(c_name.as_ptr(), c_dir.as_ptr());
+            let (h_ctrl_tx, h_ctrl_rx) = std_mpsc::channel::<String>();
+            let (c_ctrl_tx, c_ctrl_rx) = std_mpsc::channel::<String>();
+            let mut pin_buf = [0 as c_char; 16];
+            let port = openuu_start_host(
+                host_rt,
+                0,
+                pin_buf.as_mut_ptr(),
+                pin_buf.len(),
+                Some(test_ctrl_cb),
+                None,
+                None,
+                (&h_ctrl_tx as *const _) as *mut c_void,
+            );
+            assert!(port > 0);
+
+            let host_ip = CString::new("127.0.0.1").unwrap();
+            let pin_c = CString::new(CStr::from_ptr(pin_buf.as_ptr()).to_str().unwrap()).unwrap();
+            assert_eq!(
+                openuu_connect_client(
+                    client_rt,
+                    host_ip.as_ptr(),
+                    port,
+                    pin_c.as_ptr(),
+                    Some(test_ctrl_cb),
+                    None,
+                    None,
+                    (&c_ctrl_tx as *const _) as *mut c_void,
+                ),
+                0
+            );
+
+            // Wait for initial LinkQuality with peer_os populated
+            let mut got_peer_os = false;
+            for _ in 0..25 {
+                if let Ok(raw) = c_ctrl_rx.recv_timeout(Duration::from_millis(120)) {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        if v["type"] == "link_quality"
+                            && v["peer_os"].as_str() == Some(std::env::consts::OS)
+                        {
+                            got_peer_os = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            assert!(got_peer_os, "client must receive host peer_os in link_quality");
+
+            // Send mobile_viewport, phased scroll, list_apps_req(include_installed=true), and app_action
+            let kind_c = CString::new("phone").unwrap();
+            let bid_c = CString::new("com.apple.Terminal").unwrap();
+            assert_eq!(
+                openuu_send_mobile_viewport(
+                    client_rt,
+                    true,
+                    393.0,
+                    768.0,
+                    3.0,
+                    540,
+                    kind_c.as_ptr(),
+                    101,
+                    1,
+                    true,
+                    2,
+                ),
+                0
+            );
+            assert_eq!(
+                openuu_send_scroll_event_phased(
+                    client_rt, 101, 120.0, 240.0, 0.25, -14.75, true, 0, 2, 1
+                ),
+                0
+            );
+            assert_eq!(openuu_request_app_list_ex(client_rt, true), 0);
+            assert_eq!(openuu_send_app_action(client_rt, 1, bid_c.as_ptr(), 777, 101), 0);
+
+            let mut seen_vp = false;
+            let mut seen_scroll = false;
+            let mut seen_list = false;
+            let mut seen_action = false;
+            for _ in 0..20 {
+                if let Ok(raw) = h_ctrl_rx.recv_timeout(Duration::from_millis(250)) {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        match v["type"].as_str().unwrap_or("") {
+                            "mobile_viewport" => {
+                                assert_eq!(v["enabled"], true);
+                                assert_eq!(v["preferred_base_width"], 540);
+                                assert_eq!(v["device_kind"], "phone");
+                                assert_eq!(v["target_window_id"], 101);
+                                assert_eq!(v["font_zoom_delta"], 1);
+                                assert_eq!(v["default_zoom_steps"], 2);
+                                seen_vp = true;
+                            }
+                            "scroll" => {
+                                assert_eq!(v["scroll_phase"], 2);
+                                assert_eq!(v["momentum_phase"], 1);
+                                assert!((v["delta_y"].as_f64().unwrap() + 14.75).abs() < 0.01);
+                                seen_scroll = true;
+                            }
+                            "list_apps_req" => {
+                                assert_eq!(v["include_installed"], true);
+                                seen_list = true;
+                            }
+                            "app_action" => {
+                                assert_eq!(v["action"], 1);
+                                assert_eq!(v["bundle_id"], "com.apple.Terminal");
+                                assert_eq!(v["pid"], 777);
+                                seen_action = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                if seen_vp && seen_scroll && seen_list && seen_action {
+                    break;
+                }
+            }
+            assert!(seen_vp && seen_scroll && seen_list && seen_action);
+
+            // Host replies with rich AppInfo list
+            let apps_json = CString::new(
+                r#"[{"bundle_id":"com.apple.Terminal","name":"终端","pid":777,"window_count":1,"icon_png_b64":"","is_installed_only":false,"mru_rank":1,"windows":[{"window_id":101,"title":"zsh","is_minimized":false,"is_fullscreen":false,"location_hint":"主屏"}],"english_name":"Terminal","cannot_quit":false,"zoom_steps":2,"is_zoomable":true},{"bundle_id":"com.apple.Notes","name":"备忘录","pid":0,"window_count":0,"icon_png_b64":"","is_installed_only":true,"english_name":"Notes"}]"#,
+            )
+            .unwrap();
+            assert_eq!(openuu_send_app_list_json(host_rt, apps_json.as_ptr()), 0);
+
+            let mut got_rich_apps = false;
+            for _ in 0..15 {
+                if let Ok(raw) = c_ctrl_rx.recv_timeout(Duration::from_millis(250)) {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        if v["type"] == "list_apps_resp" {
+                            let arr = v["apps"].as_array().unwrap();
+                            assert_eq!(arr.len(), 2);
+                            assert_eq!(arr[0]["is_zoomable"], true);
+                            assert_eq!(arr[0]["zoom_steps"], 2);
+                            assert_eq!(arr[0]["windows"][0]["title"], "zsh");
+                            assert_eq!(arr[1]["is_installed_only"], true);
+                            assert_eq!(arr[1]["english_name"], "Notes");
+                            got_rich_apps = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            assert!(got_rich_apps, "client must receive rich app list response");
 
             openuu_disconnect(client_rt);
             openuu_stop_host(host_rt);

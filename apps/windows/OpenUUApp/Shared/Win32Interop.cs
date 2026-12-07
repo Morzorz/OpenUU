@@ -619,8 +619,43 @@ public static class Win32Interop
         return false;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
     [DllImport("user32.dll")]
     internal static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    internal static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    internal static RECT GetMonitorWorkArea(IntPtr hwnd)
+    {
+        try
+        {
+            uint flag = hwnd == IntPtr.Zero ? 1u /* MONITOR_DEFAULTTOPRIMARY */ : 2u /* MONITOR_DEFAULTTONEAREST */;
+            IntPtr hMon = MonitorFromWindow(hwnd, flag);
+            if (hMon != IntPtr.Zero)
+            {
+                var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                if (GetMonitorInfo(hMon, ref mi) && mi.rcWork.Width > 200 && mi.rcWork.Height > 200)
+                {
+                    return mi.rcWork;
+                }
+            }
+        }
+        catch
+        {
+        }
+        int w = Math.Max(800, GetSystemMetrics(SM_CXSCREEN));
+        int h = Math.Max(600, GetSystemMetrics(SM_CYSCREEN));
+        return new RECT { Left = 0, Top = 0, Right = w, Bottom = h };
+    }
 
     [DllImport("Shcore.dll")]
     private static extern int GetDpiForMonitor(IntPtr hmonitor, int dpiType, out uint dpiX, out uint dpiY);

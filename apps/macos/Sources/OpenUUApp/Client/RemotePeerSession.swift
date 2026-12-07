@@ -45,6 +45,34 @@ final class RemotePeerSession: ObservableObject, Identifiable {
     @Published var remoteHostName: String = ""
     @Published var remoteApps: [RemoteAppSummary] = []
     @Published var openWindowCount: Int = 0
+    @Published var qualityMode: StreamQualityMode = .auto
+    @Published var preferHEVC: Bool = true
+    @Published var latestVideoTelemetryByWindow: [UInt32: VideoStreamTelemetry] = [:]
+
+    var primaryVideoTelemetry: VideoStreamTelemetry? {
+        if let desk = latestVideoTelemetryByWindow[MultiWindowCaptureManager.fullDesktopWindowID] {
+            return desk
+        }
+        return latestVideoTelemetryByWindow.values.max(by: {
+            ($0.logicalWidth * $0.logicalHeight) < ($1.logicalWidth * $1.logicalHeight)
+        })
+    }
+
+    func applyStreamQuality(mode: StreamQualityMode, preferHEVC: Bool = true) {
+        self.qualityMode = mode
+        self.preferHEVC = preferHEVC
+        if phase.isConnected {
+            bridge.sendStreamQuality(
+                qualityMode: mode.rawValue,
+                preferHEVC: preferHEVC,
+                hevcUnsupported: false
+            )
+            for winID in windowToDockKey.keys where !locallyClosedWindows.contains(winID) {
+                bridge.requestKeyframe(windowID: winID)
+            }
+        }
+        onStateMutated?()
+    }
     @Published var isAudioMuted: Bool = false {
         didSet {
             audioPlayer.setMuted(isAudioMuted)
@@ -162,6 +190,13 @@ final class RemotePeerSession: ObservableObject, Identifiable {
                     self.phase = .connected
                     self.audioPlayer.setMuted(self.isAudioMuted)
                     self.bridge.sendAudioControl(enabled: !self.isAudioMuted, muteHost: self.muteHostSpeakers)
+                    if self.qualityMode != .auto || !self.preferHEVC {
+                        self.bridge.sendStreamQuality(
+                            qualityMode: self.qualityMode.rawValue,
+                            preferHEVC: self.preferHEVC,
+                            hevcUnsupported: false
+                        )
+                    }
                     self.bridge.requestAppList()
                     let remoteDevID = self.bridge.getIdentitySnapshot()?.trusted_peers.first?.device_id ?? ""
                     self.onConnected?(self, rawName, remoteDevID)
@@ -436,7 +471,13 @@ final class RemotePeerSession: ObservableObject, Identifiable {
 
         case .windowClosedByUser:
             guard let closedID = msg.windowID else { return }
+            latestVideoTelemetryByWindow.removeValue(forKey: closedID)
             handleWindowClosedByUser(closedID: closedID)
+
+        case .videoTelemetry:
+            if let winID = msg.windowID, let snap = msg.telemetry {
+                latestVideoTelemetryByWindow[winID] = snap
+            }
 
         case .firstWindowShown:
             let hasPending = (pendingActivationUntilByAppKey[appKey] ?? 0) >= CFAbsoluteTimeGetCurrent()
@@ -534,6 +575,7 @@ final class RemotePeerSession: ObservableObject, Identifiable {
                 self.earlyFallbackTasks.removeValue(forKey: winID)
                 guard !self.locallyClosedWindows.contains(winID),
                       self.windowToDockKey[winID] == nil,
+                      self.windowToDockKey.isEmpty,
                       let queued = self.earlyUnroutedVideo.removeValue(forKey: winID),
                       !queued.isEmpty else {
                     return
@@ -712,6 +754,7 @@ final class RemotePeerSession: ObservableObject, Identifiable {
     func cleanupSessionWindows() {
         audioPlayer.stop()
         remoteApps = []
+        latestVideoTelemetryByWindow.removeAll()
         linkBadge = ""
         isWanMode = false
         for task in earlyFallbackTasks.values {
@@ -932,8 +975,8 @@ final class RemotePeerSession: ObservableObject, Identifiable {
                 if windowToDockKey[item.window_id] == nil {
                     nextCascadeSlot += 1
                 }
-                bindWindow(item.window_id, to: key)
                 sendTopologySpec(for: item, to: key)
+                bindWindow(item.window_id, to: key)
                 flushEarlyVideoIfAny(for: item.window_id, to: key)
                 continue
             }
@@ -989,8 +1032,8 @@ final class RemotePeerSession: ObservableObject, Identifiable {
             if windowToDockKey[item.window_id] == nil {
                 nextCascadeSlot += 1
             }
-            bindWindow(item.window_id, to: targetKey)
             sendTopologySpec(for: item, to: targetKey)
+            bindWindow(item.window_id, to: targetKey)
             flushEarlyVideoIfAny(for: item.window_id, to: targetKey)
 
             if !wasPreviouslyKnown {
@@ -1031,8 +1074,8 @@ final class RemotePeerSession: ObservableObject, Identifiable {
             }()
 
             if let targetKey = parentKey {
-                bindWindow(item.window_id, to: targetKey)
                 sendTopologySpec(for: item, to: targetKey)
+                bindWindow(item.window_id, to: targetKey)
                 flushEarlyVideoIfAny(for: item.window_id, to: targetKey)
             }
         }

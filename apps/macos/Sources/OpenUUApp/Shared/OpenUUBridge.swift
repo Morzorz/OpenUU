@@ -59,6 +59,81 @@ struct DeviceProbeResultModel: Codable, Sendable {
     let remote_name: String
 }
 
+struct LinkDiagReportModel: Codable, Equatable, Sendable {
+    var ok: Bool = false
+    var error: String = ""
+    var is_live_session: Bool = false
+    var host_name: String = ""
+    var host_os: String = ""
+    var link_mode: String = ""
+    var transport_protocol: String = ""
+    var remote_addr: String = ""
+    var is_ipv6: Bool = false
+    var local_has_ipv6: Bool = false
+    var local_tun_detected: Bool = false
+    var local_tun_interface: String = ""
+    var local_proxy_detected: Bool = false
+    var local_proxy_detail: String = ""
+    var local_nat_type: String = "unknown"
+    var remote_nat_type: String = "unknown"
+    var remote_has_ipv6: Bool = false
+    var remote_has_public_ipv4: Bool = false
+    var same_lan_subnet_missed: Bool = false
+    var candidate_paths_count: UInt32 = 0
+    var rtt_min_ms: UInt32 = 0
+    var rtt_avg_ms: UInt32 = 0
+    var rtt_max_ms: UInt32 = 0
+    var jitter_ms: UInt32 = 0
+    var loss_percent: Float = 0
+    var handshake_ms: UInt32 = 0
+    var downlink_mbps: Float = 0
+    var probe_supported: Bool = false
+    var host_target_fps: UInt32 = 45
+    var host_dynamic_res: Bool = true
+    var host_screen_perm_ok: Bool = true
+    var host_input_perm_ok: Bool = true
+    var host_active_streams: UInt32 = 0
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try c.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        error = try c.decodeIfPresent(String.self, forKey: .error) ?? ""
+        is_live_session = try c.decodeIfPresent(Bool.self, forKey: .is_live_session) ?? false
+        host_name = try c.decodeIfPresent(String.self, forKey: .host_name) ?? ""
+        host_os = try c.decodeIfPresent(String.self, forKey: .host_os) ?? ""
+        link_mode = try c.decodeIfPresent(String.self, forKey: .link_mode) ?? ""
+        transport_protocol = try c.decodeIfPresent(String.self, forKey: .transport_protocol) ?? ""
+        remote_addr = try c.decodeIfPresent(String.self, forKey: .remote_addr) ?? ""
+        is_ipv6 = try c.decodeIfPresent(Bool.self, forKey: .is_ipv6) ?? false
+        local_has_ipv6 = try c.decodeIfPresent(Bool.self, forKey: .local_has_ipv6) ?? false
+        local_tun_detected = try c.decodeIfPresent(Bool.self, forKey: .local_tun_detected) ?? false
+        local_tun_interface = try c.decodeIfPresent(String.self, forKey: .local_tun_interface) ?? ""
+        local_proxy_detected = try c.decodeIfPresent(Bool.self, forKey: .local_proxy_detected) ?? false
+        local_proxy_detail = try c.decodeIfPresent(String.self, forKey: .local_proxy_detail) ?? ""
+        local_nat_type = try c.decodeIfPresent(String.self, forKey: .local_nat_type) ?? "unknown"
+        remote_nat_type = try c.decodeIfPresent(String.self, forKey: .remote_nat_type) ?? "unknown"
+        remote_has_ipv6 = try c.decodeIfPresent(Bool.self, forKey: .remote_has_ipv6) ?? false
+        remote_has_public_ipv4 = try c.decodeIfPresent(Bool.self, forKey: .remote_has_public_ipv4) ?? false
+        same_lan_subnet_missed = try c.decodeIfPresent(Bool.self, forKey: .same_lan_subnet_missed) ?? false
+        candidate_paths_count = try c.decodeIfPresent(UInt32.self, forKey: .candidate_paths_count) ?? 0
+        rtt_min_ms = try c.decodeIfPresent(UInt32.self, forKey: .rtt_min_ms) ?? 0
+        rtt_avg_ms = try c.decodeIfPresent(UInt32.self, forKey: .rtt_avg_ms) ?? 0
+        rtt_max_ms = try c.decodeIfPresent(UInt32.self, forKey: .rtt_max_ms) ?? 0
+        jitter_ms = try c.decodeIfPresent(UInt32.self, forKey: .jitter_ms) ?? 0
+        loss_percent = try c.decodeIfPresent(Float.self, forKey: .loss_percent) ?? 0
+        handshake_ms = try c.decodeIfPresent(UInt32.self, forKey: .handshake_ms) ?? 0
+        downlink_mbps = try c.decodeIfPresent(Float.self, forKey: .downlink_mbps) ?? 0
+        probe_supported = try c.decodeIfPresent(Bool.self, forKey: .probe_supported) ?? false
+        host_target_fps = try c.decodeIfPresent(UInt32.self, forKey: .host_target_fps) ?? 45
+        host_dynamic_res = try c.decodeIfPresent(Bool.self, forKey: .host_dynamic_res) ?? true
+        host_screen_perm_ok = try c.decodeIfPresent(Bool.self, forKey: .host_screen_perm_ok) ?? true
+        host_input_perm_ok = try c.decodeIfPresent(Bool.self, forKey: .host_input_perm_ok) ?? true
+        host_active_streams = try c.decodeIfPresent(UInt32.self, forKey: .host_active_streams) ?? 0
+    }
+}
+
 struct IdentitySnapshotModel: Codable, Sendable {
     let device_id: String
     let device_name: String
@@ -71,14 +146,98 @@ struct IdentitySnapshotModel: Codable, Sendable {
     let trusted_peers: [TrustedPeerModel]
 }
 
+struct RemoteAppWindowBrief: Codable, Identifiable, Hashable, Sendable {
+    let window_id: UInt32
+    let title: String
+    let is_minimized: Bool
+    let is_fullscreen: Bool
+    let location_hint: String
+
+    var id: UInt32 { window_id }
+
+    init(
+        window_id: UInt32,
+        title: String,
+        is_minimized: Bool = false,
+        is_fullscreen: Bool = false,
+        location_hint: String = ""
+    ) {
+        self.window_id = window_id
+        self.title = title
+        self.is_minimized = is_minimized
+        self.is_fullscreen = is_fullscreen
+        self.location_hint = location_hint
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        window_id = try c.decodeIfPresent(UInt32.self, forKey: .window_id) ?? 0
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        is_minimized = try c.decodeIfPresent(Bool.self, forKey: .is_minimized) ?? false
+        is_fullscreen = try c.decodeIfPresent(Bool.self, forKey: .is_fullscreen) ?? false
+        location_hint = try c.decodeIfPresent(String.self, forKey: .location_hint) ?? ""
+    }
+}
+
 struct RemoteAppSummary: Codable, Identifiable, Hashable, Sendable {
     let bundle_id: String
     let name: String
     let pid: UInt32
     let window_count: UInt32
     let icon_png_b64: String?
+    var is_installed_only: Bool = false
+    var mru_rank: UInt32 = 0
+    var windows: [RemoteAppWindowBrief] = []
+    var english_name: String = ""
+    var cannot_quit: Bool = false
+    var zoom_steps: Int32 = 0
+    var is_zoomable: Bool = false
 
     var id: String { "\(bundle_id)-\(pid)" }
+
+    init(
+        bundle_id: String,
+        name: String,
+        pid: UInt32,
+        window_count: UInt32,
+        icon_png_b64: String?,
+        is_installed_only: Bool = false,
+        mru_rank: UInt32 = 0,
+        windows: [RemoteAppWindowBrief] = [],
+        english_name: String = "",
+        cannot_quit: Bool = false,
+        zoom_steps: Int32 = 0,
+        is_zoomable: Bool = false
+    ) {
+        self.bundle_id = bundle_id
+        self.name = name
+        self.pid = pid
+        self.window_count = window_count
+        self.icon_png_b64 = icon_png_b64
+        self.is_installed_only = is_installed_only
+        self.mru_rank = mru_rank
+        self.windows = windows
+        self.english_name = english_name
+        self.cannot_quit = cannot_quit
+        self.zoom_steps = zoom_steps
+        self.is_zoomable = is_zoomable
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bundle_id = try c.decodeIfPresent(String.self, forKey: .bundle_id) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        pid = try c.decodeIfPresent(UInt32.self, forKey: .pid) ?? 0
+        window_count = try c.decodeIfPresent(UInt32.self, forKey: .window_count) ?? 0
+        icon_png_b64 = try c.decodeIfPresent(String.self, forKey: .icon_png_b64)
+        is_installed_only = try c.decodeIfPresent(Bool.self, forKey: .is_installed_only) ?? false
+        mru_rank = try c.decodeIfPresent(UInt32.self, forKey: .mru_rank) ?? 0
+        windows = try c.decodeIfPresent([RemoteAppWindowBrief].self, forKey: .windows) ?? []
+        english_name = try c.decodeIfPresent(String.self, forKey: .english_name) ?? ""
+        cannot_quit = try c.decodeIfPresent(Bool.self, forKey: .cannot_quit) ?? false
+        zoom_steps = try c.decodeIfPresent(Int32.self, forKey: .zoom_steps) ?? 0
+        is_zoomable = try c.decodeIfPresent(Bool.self, forKey: .is_zoomable) ?? false
+    }
 }
 
 struct ControlEventMessage: Codable, Sendable {
@@ -96,6 +255,8 @@ struct ControlEventMessage: Codable, Sendable {
     let delta_x: Float?
     let delta_y: Float?
     let is_continuous: Bool?
+    let scroll_phase: UInt32?
+    let momentum_phase: UInt32?
     let key_code: UInt32?
     let is_down: Bool?
     let is_repeat: Bool?
@@ -121,6 +282,20 @@ struct ControlEventMessage: Codable, Sendable {
     let link_mode: String?
     let rtt_ms: UInt32?
     let remote_addr: String?
+    let peer_os: String?
+    let include_installed: Bool?
+    let enabled: Bool?
+    let canvas_width_pt: Float?
+    let canvas_height_pt: Float?
+    let device_pixel_ratio: Float?
+    let preferred_base_width: UInt32?
+    let device_kind: String?
+    let target_window_id: UInt32?
+    let font_zoom_delta: Int32?
+    let has_default_zoom_override: Bool?
+    let default_zoom_steps: Int32?
+    let action: Int32?
+    let pid: UInt32?
     let audio_enabled: Bool?
     let mute_host: Bool?
     let quality_mode: UInt32?
@@ -159,6 +334,8 @@ final class OpenUUBridge: @unchecked Sendable {
     var onAudioFrame: ((EncodedAudioPacket) -> Void)?
     var onStatus: ((String) -> Void)?
     var onProbeResults: (([DeviceProbeResultModel]) -> Void)?
+    var onDiagProgress: ((String) -> Void)?
+    var onDiagResult: ((LinkDiagReportModel) -> Void)?
 
     init(deviceName: String = Host.current().localizedName ?? "OpenUU-Mac") {
         guard let rt = deviceName.withCString({ openuu_runtime_create($0) }) else {
@@ -294,6 +471,68 @@ final class OpenUUBridge: @unchecked Sendable {
 
     func disconnect() {
         openuu_disconnect(runtime)
+    }
+
+    func updateHostDiagState(
+        activeStreams: UInt32,
+        targetFPS: UInt32,
+        dynamicResEnabled: Bool,
+        hasScreenPermission: Bool,
+        hasInputPermission: Bool
+    ) {
+        _ = openuu_update_host_diag_state(
+            runtime,
+            activeStreams,
+            targetFPS,
+            dynamicResEnabled,
+            hasScreenPermission,
+            hasInputPermission
+        )
+    }
+
+    func cancelDiagnosis() {
+        openuu_cancel_diagnosis(runtime)
+    }
+
+    func diagnoseActiveSession(
+        onProgress: @escaping (String) -> Void,
+        onResult: @escaping (LinkDiagReportModel) -> Void
+    ) -> Bool {
+        self.onDiagProgress = onProgress
+        self.onDiagResult = onResult
+        let ctx = Unmanaged.passUnretained(self).toOpaque()
+        return openuu_diagnose_active_session(
+            runtime,
+            openuuDiagProgressTrampoline,
+            openuuDiagResultTrampoline,
+            ctx
+        ) == 0
+    }
+
+    func diagnoseTarget(
+        target: String,
+        defaultPort: UInt16 = 39481,
+        pin: String,
+        onProgress: @escaping (String) -> Void,
+        onResult: @escaping (LinkDiagReportModel) -> Void
+    ) -> Bool {
+        self.onDiagProgress = onProgress
+        self.onDiagResult = onResult
+        let ctx = Unmanaged.passUnretained(self).toOpaque()
+        let rc = target.withCString { targetPtr in
+            pin.withCString { pinPtr in
+                openuu_diagnose_target(
+                    runtime,
+                    targetPtr,
+                    defaultPort,
+                    pinPtr,
+                    openuuDiagProgressTrampoline,
+                    openuuDiagResultTrampoline,
+                    ctx
+                )
+            }
+        }
+        return rc == 0
     }
 
     func stopHost() {
@@ -485,8 +724,8 @@ final class OpenUUBridge: @unchecked Sendable {
         }
     }
 
-    func requestAppList() {
-        _ = openuu_request_app_list(runtime)
+    func requestAppList(includeInstalled: Bool = false) {
+        _ = openuu_request_app_list_ex(runtime, includeInstalled)
     }
 
     func sendAppList(_ apps: [RemoteAppSummary]) {
@@ -587,5 +826,21 @@ private func openuuProbeTrampoline(ctx: UnsafeMutableRawPointer?, jsonPtr: Unsaf
     if let data = str.data(using: .utf8),
        let items = try? JSONDecoder().decode([DeviceProbeResultModel].self, from: data) {
         bridge.onProbeResults?(items)
+    }
+}
+
+private func openuuDiagProgressTrampoline(ctx: UnsafeMutableRawPointer?, statusPtr: UnsafePointer<CChar>?) {
+    guard let ctx, let statusPtr else { return }
+    let bridge = Unmanaged<OpenUUBridge>.fromOpaque(ctx).takeUnretainedValue()
+    bridge.onDiagProgress?(String(cString: statusPtr))
+}
+
+private func openuuDiagResultTrampoline(ctx: UnsafeMutableRawPointer?, jsonPtr: UnsafePointer<CChar>?) {
+    guard let ctx, let jsonPtr else { return }
+    let bridge = Unmanaged<OpenUUBridge>.fromOpaque(ctx).takeUnretainedValue()
+    let str = String(cString: jsonPtr)
+    if let data = str.data(using: .utf8),
+       let report = try? JSONDecoder().decode(LinkDiagReportModel.self, from: data) {
+        bridge.onDiagResult?(report)
     }
 }

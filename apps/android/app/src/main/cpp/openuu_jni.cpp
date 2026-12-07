@@ -545,6 +545,74 @@ Java_ren_onekb_openuu_OpenUUNativeBridge_nativeRequestAppList(
 }
 
 extern "C" JNIEXPORT jint JNICALL
+Java_ren_onekb_openuu_OpenUUNativeBridge_nativeRequestAppListEx(
+    JNIEnv * /*env*/,
+    jclass /*clazz*/,
+    jlong handle,
+    jboolean include_installed
+) {
+    auto entry = lookup_entry(static_cast<uint64_t>(handle));
+    if (!entry || !entry->rt) return -1;
+    return openuu_request_app_list_ex(entry->rt, include_installed == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_ren_onekb_openuu_OpenUUNativeBridge_nativeSendMobileViewport(
+    JNIEnv *env,
+    jclass /*clazz*/,
+    jlong handle,
+    jboolean enabled,
+    jfloat canvas_width_pt,
+    jfloat canvas_height_pt,
+    jfloat device_pixel_ratio,
+    jint preferred_base_width,
+    jstring device_kind,
+    jint target_window_id,
+    jint font_zoom_delta,
+    jboolean has_default_zoom_override,
+    jint default_zoom_steps
+) {
+    auto entry = lookup_entry(static_cast<uint64_t>(handle));
+    if (!entry || !entry->rt) return -1;
+    std::string kind = jstring_to_utf8(env, device_kind);
+    return openuu_send_mobile_viewport(
+        entry->rt,
+        enabled == JNI_TRUE,
+        canvas_width_pt,
+        canvas_height_pt,
+        device_pixel_ratio,
+        static_cast<uint32_t>(preferred_base_width),
+        kind.c_str(),
+        static_cast<uint32_t>(target_window_id),
+        static_cast<int32_t>(font_zoom_delta),
+        has_default_zoom_override == JNI_TRUE,
+        static_cast<int32_t>(default_zoom_steps)
+    );
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_ren_onekb_openuu_OpenUUNativeBridge_nativeSendAppAction(
+    JNIEnv *env,
+    jclass /*clazz*/,
+    jlong handle,
+    jint action,
+    jstring bundle_id,
+    jint pid,
+    jint window_id
+) {
+    auto entry = lookup_entry(static_cast<uint64_t>(handle));
+    if (!entry || !entry->rt) return -1;
+    std::string bid = jstring_to_utf8(env, bundle_id);
+    return openuu_send_app_action(
+        entry->rt,
+        static_cast<int32_t>(action),
+        bid.c_str(),
+        static_cast<uint32_t>(pid),
+        static_cast<uint32_t>(window_id)
+    );
+}
+
+extern "C" JNIEXPORT jint JNICALL
 Java_ren_onekb_openuu_OpenUUNativeBridge_nativeStartRemoteSession(
     JNIEnv *env,
     jclass /*clazz*/,
@@ -621,6 +689,37 @@ Java_ren_onekb_openuu_OpenUUNativeBridge_nativeSendScrollEvent(
         delta_y,
         is_continuous == JNI_TRUE,
         static_cast<uint32_t>(modifiers)
+    );
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_ren_onekb_openuu_OpenUUNativeBridge_nativeSendScrollEventPhased(
+    JNIEnv * /*env*/,
+    jclass /*clazz*/,
+    jlong handle,
+    jint window_id,
+    jfloat x,
+    jfloat y,
+    jfloat delta_x,
+    jfloat delta_y,
+    jboolean is_continuous,
+    jint modifiers,
+    jint scroll_phase,
+    jint momentum_phase
+) {
+    auto entry = lookup_entry(static_cast<uint64_t>(handle));
+    if (!entry || !entry->rt) return -1;
+    return openuu_send_scroll_event_phased(
+        entry->rt,
+        static_cast<uint32_t>(window_id),
+        x,
+        y,
+        delta_x,
+        delta_y,
+        is_continuous == JNI_TRUE,
+        static_cast<uint32_t>(modifiers),
+        static_cast<uint32_t>(scroll_phase),
+        static_cast<uint32_t>(momentum_phase)
     );
 }
 

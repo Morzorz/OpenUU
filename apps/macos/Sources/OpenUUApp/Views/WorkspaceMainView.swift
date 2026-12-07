@@ -70,6 +70,12 @@ private struct WorkspaceBodyView: View {
                             onAddDevice: { showingAddDeviceSheet = true },
                             onEditDevice: { dev in editingDevice = dev }
                         )
+                    case .linkDiagnostics:
+                        LinkDiagnosticsView(
+                            state: state,
+                            deviceBook: deviceBook,
+                            onAddDevice: { showingAddDeviceSheet = true }
+                        )
                     case .securityQuality:
                         SecurityAndQualityView(state: state)
                     case .networkLogs:
@@ -320,6 +326,8 @@ private struct WorkspaceBodyView: View {
             return L10n.t("tab.remote_home.sub")
         case .deviceList:
             return L10n.t("tab.device_list.sub")
+        case .linkDiagnostics:
+            return L10n.t("tab.link_diagnostics.sub")
         case .securityQuality:
             return L10n.t("tab.security_quality.sub")
         case .networkLogs:
@@ -1227,6 +1235,9 @@ struct DeviceBookListView: View {
                                             onToggleStar: {
                                                 deviceBook.toggleFavorite(id: dev.id)
                                             },
+                                            onDiagnose: {
+                                                state.openLinkDiagnostics(for: dev)
+                                            },
                                             onEdit: {
                                                 onEditDevice(dev)
                                             },
@@ -1327,6 +1338,7 @@ private struct ManagedDeviceCardView: View {
     var onSelectSession: () -> Void
     var onDisconnect: () -> Void
     var onToggleStar: () -> Void
+    var onDiagnose: () -> Void
     var onEdit: () -> Void
     var onDelete: () -> Void
 
@@ -1374,6 +1386,12 @@ private struct ManagedDeviceCardView: View {
                 .buttonStyle(.plain)
 
                 Menu {
+                    Button {
+                        onDiagnose()
+                    } label: {
+                        Label(L10n.t("devices.menu_diagnose"), systemImage: "waveform.path.ecg")
+                    }
+                    Divider()
                     Button(L10n.t("devices.menu_edit"), action: onEdit)
                     Button(L10n.t("devices.menu_copy_addr")) {
                         let pb = NSPasteboard.general
@@ -1494,6 +1512,15 @@ private struct ManagedDeviceCardView: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+
+                    Button {
+                        onDiagnose()
+                    } label: {
+                        Image(systemName: "waveform.path.ecg")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help(L10n.t("devices.menu_diagnose"))
 
                     Button(L10n.t("btn.edit"), action: onEdit)
                         .buttonStyle(.bordered)

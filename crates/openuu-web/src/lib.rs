@@ -137,7 +137,10 @@ pub fn public_endpoint_id_from_secret(secret_hex: &str) -> Result<String, JsValu
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum OutgoingControlCmd {
-    ListAppsReq,
+    ListAppsReq {
+        #[serde(default)]
+        include_installed: bool,
+    },
     StartSession {
         bundle_id: String,
         #[serde(default)]
@@ -200,6 +203,40 @@ enum OutgoingControlCmd {
         is_continuous: bool,
         #[serde(default)]
         modifiers: u32,
+        #[serde(default)]
+        scroll_phase: u32,
+        #[serde(default)]
+        momentum_phase: u32,
+    },
+    MobileViewport {
+        enabled: bool,
+        #[serde(default)]
+        canvas_width_pt: f32,
+        #[serde(default)]
+        canvas_height_pt: f32,
+        #[serde(default)]
+        device_pixel_ratio: f32,
+        #[serde(default)]
+        preferred_base_width: u32,
+        #[serde(default)]
+        device_kind: String,
+        #[serde(default)]
+        target_window_id: u32,
+        #[serde(default)]
+        font_zoom_delta: i32,
+        #[serde(default)]
+        has_default_zoom_override: bool,
+        #[serde(default)]
+        default_zoom_steps: i32,
+    },
+    AppAction {
+        action: i32,
+        #[serde(default)]
+        bundle_id: String,
+        #[serde(default)]
+        pid: u32,
+        #[serde(default)]
+        window_id: u32,
     },
     Key {
         window_id: u32,
@@ -258,8 +295,8 @@ fn cmd_json_to_envelope(cmd_json: &str) -> Result<pb::ControlEnvelope, String> {
         serde_json::from_str(cmd_json).map_err(|e| format!("invalid control JSON: {e}"))?;
     let seq = OUTGOING_SEQ.fetch_add(1, Ordering::Relaxed);
     let payload = match cmd {
-        OutgoingControlCmd::ListAppsReq => {
-            pb::control_envelope::Payload::ListAppsReq(pb::ListAppsRequest {})
+        OutgoingControlCmd::ListAppsReq { include_installed } => {
+            pb::control_envelope::Payload::ListAppsReq(pb::ListAppsRequest { include_installed })
         }
         OutgoingControlCmd::StartSession {
             bundle_id,
@@ -336,6 +373,8 @@ fn cmd_json_to_envelope(cmd_json: &str) -> Result<pb::ControlEnvelope, String> {
             delta_y,
             is_continuous,
             modifiers,
+            scroll_phase,
+            momentum_phase,
         } => pb::control_envelope::Payload::ScrollEvent(pb::ScrollEvent {
             window_id,
             x,
@@ -344,6 +383,42 @@ fn cmd_json_to_envelope(cmd_json: &str) -> Result<pb::ControlEnvelope, String> {
             delta_y,
             is_continuous,
             modifiers,
+            scroll_phase,
+            momentum_phase,
+        }),
+        OutgoingControlCmd::MobileViewport {
+            enabled,
+            canvas_width_pt,
+            canvas_height_pt,
+            device_pixel_ratio,
+            preferred_base_width,
+            device_kind,
+            target_window_id,
+            font_zoom_delta,
+            has_default_zoom_override,
+            default_zoom_steps,
+        } => pb::control_envelope::Payload::MobileViewport(pb::MobileViewportRequest {
+            enabled,
+            canvas_width_pt,
+            canvas_height_pt,
+            device_pixel_ratio,
+            preferred_base_width,
+            device_kind,
+            target_window_id,
+            font_zoom_delta,
+            has_default_zoom_override,
+            default_zoom_steps,
+        }),
+        OutgoingControlCmd::AppAction {
+            action,
+            bundle_id,
+            pid,
+            window_id,
+        } => pb::control_envelope::Payload::AppAction(pb::AppActionRequest {
+            action,
+            bundle_id,
+            pid,
+            window_id,
         }),
         OutgoingControlCmd::Key {
             window_id,
@@ -407,12 +482,28 @@ fn cmd_json_to_envelope(cmd_json: &str) -> Result<pb::ControlEnvelope, String> {
 }
 
 #[derive(Serialize)]
+struct AppWindowBriefJson {
+    window_id: u32,
+    title: String,
+    is_minimized: bool,
+    is_fullscreen: bool,
+    location_hint: String,
+}
+
+#[derive(Serialize)]
 struct AppSummaryJson {
     bundle_id: String,
     name: String,
     pid: u32,
     window_count: u32,
     icon_png_b64: String,
+    is_installed_only: bool,
+    mru_rank: u32,
+    windows: Vec<AppWindowBriefJson>,
+    english_name: String,
+    cannot_quit: bool,
+    zoom_steps: i32,
+    is_zoomable: bool,
 }
 
 #[derive(Serialize)]
@@ -508,6 +599,23 @@ fn envelope_to_json(env: &pb::ControlEnvelope) -> String {
                         pid: a.pid,
                         window_count: a.window_count,
                         icon_png_b64: a.icon_png_b64.clone(),
+                        is_installed_only: a.is_installed_only,
+                        mru_rank: a.mru_rank,
+                        windows: a
+                            .windows
+                            .iter()
+                            .map(|w| AppWindowBriefJson {
+                                window_id: w.window_id,
+                                title: w.title.clone(),
+                                is_minimized: w.is_minimized,
+                                is_fullscreen: w.is_fullscreen,
+                                location_hint: w.location_hint.clone(),
+                            })
+                            .collect(),
+                        english_name: a.english_name.clone(),
+                        cannot_quit: a.cannot_quit,
+                        zoom_steps: a.zoom_steps,
+                        is_zoomable: a.is_zoomable,
                     })
                     .collect(),
             }
@@ -919,6 +1027,7 @@ impl OpenUUIrohSession {
                 os: "web".to_string(),
                 pairing_pin: cfg.pairing_pin,
                 public_key: public_key_proof,
+                diagnostic_only: false,
             })),
         };
         let hello_bytes = encode_framed_control(&hello).map_err(js_err)?;
@@ -1259,6 +1368,7 @@ mod interop_tests {
                 os: "web".into(),
                 pairing_pin: "123456".into(),
                 public_key: String::new(),
+                diagnostic_only: false,
             })),
         };
         ctrl_send

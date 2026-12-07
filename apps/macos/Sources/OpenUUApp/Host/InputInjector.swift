@@ -10,6 +10,11 @@ final class InputInjector: @unchecked Sendable {
     private var targetPID: pid_t = 0
     private var fallbackFrame: CGRect = .zero
     private var virtualDisplayID: CGDirectDisplayID = 0
+    private var mobileOnlyVirtualDisplay: Bool = false
+    private var mobileTargetWindowID: CGWindowID = 0
+    private var scrollRemainderX: Double = 0
+    private var scrollRemainderY: Double = 0
+    private var lastScrollWindowID: CGWindowID = 0
     private var windowContentInsets: [CGWindowID: CGPoint] = [:]
     private let injectQueue = DispatchQueue(label: "ren.onekb.openuu.input", qos: .userInteractive)
     private var savedHostCursorPosition: CGPoint?
@@ -29,6 +34,7 @@ final class InputInjector: @unchecked Sendable {
     var onCursorKindChanged: ((String) -> Void)?
     var onWindowResized: ((UInt32) -> Void)?
     var onNormalWindowInteracted: ((UInt32) -> Void)?
+    var onBeforeCloseWindow: ((CGWindowID) -> Void)?
     var onWindowLeftClickReleased: ((_ windowID: UInt32, _ relX: CGFloat, _ relY: CGFloat, _ winSize: CGSize) -> Void)?
     var onDragOutFilesDetected: (([URL]) -> Void)?
 
@@ -43,6 +49,13 @@ final class InputInjector: @unchecked Sendable {
     func setVirtualDisplayID(_ displayID: CGDirectDisplayID) {
         injectQueue.async { [weak self] in
             self?.virtualDisplayID = displayID
+        }
+    }
+
+    func setMobileViewportTarget(onlyMobileWindow: Bool, targetWindowID: CGWindowID) {
+        injectQueue.async { [weak self] in
+            self?.mobileOnlyVirtualDisplay = onlyMobileWindow
+            self?.mobileTargetWindowID = targetWindowID
         }
     }
 
@@ -272,13 +285,55 @@ final class InputInjector: @unchecked Sendable {
                 allowRelocate: true
             )
             let point = prepared.point
-            let dx = Int32(msg.delta_x ?? 0)
-            let dy = Int32(msg.delta_y ?? 0)
-            let units: CGScrollEventUnit = (msg.is_continuous ?? true) ? .pixel : .line
+            let rawDx = Double(msg.delta_x ?? 0)
+            let rawDy = Double(msg.delta_y ?? 0)
+            let isContinuous = msg.is_continuous ?? true
+            let scrollPhase = msg.scroll_phase ?? 0
+            let momentumPhase = msg.momentum_phase ?? 0
+            let units: CGScrollEventUnit = isContinuous ? .pixel : .line
+
+            let wheelX: Int32
+            let wheelY: Int32
+            if isContinuous {
+                if effectiveWinID != lastScrollWindowID || scrollPhase == 1 {
+                    scrollRemainderX = 0
+                    scrollRemainderY = 0
+                    lastScrollWindowID = effectiveWinID
+                }
+                scrollRemainderX += rawDx
+                scrollRemainderY += rawDy
+                let wx = scrollRemainderX.rounded(.towardZero)
+                let wy = scrollRemainderY.rounded(.towardZero)
+                scrollRemainderX -= wx
+                scrollRemainderY -= wy
+                if scrollPhase == 4 || momentumPhase == 3 {
+                    scrollRemainderX = 0
+                    scrollRemainderY = 0
+                }
+                wheelX = Int32(clamping: Int(wx))
+                wheelY = Int32(clamping: Int(wy))
+            } else {
+                wheelX = Int32(rawDx.rounded())
+                wheelY = Int32(rawDy.rounded())
+            }
+
+            if wheelX == 0 && wheelY == 0 && scrollPhase == 0 && momentumPhase == 0 {
+                return
+            }
+
             captureHostCursorBeforeWarp()
             CGWarpMouseCursorPosition(point)
             CGAssociateMouseAndMouseCursorPosition(1)
-            if let ev = CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0) {
+            if let ev = CGEvent(scrollWheelEvent2Source: nil, units: units, wheelCount: 2, wheel1: wheelY, wheel2: wheelX, wheel3: 0) {
+                if isContinuous {
+                    ev.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+                    if scrollPhase != 0 || momentumPhase != 0 {
+                        ev.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(scrollPhase))
+                        ev.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentumPhase))
+                    }
+                    ev.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: rawDy)
+                    ev.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: rawDx)
+                }
                 ev.location = point
                 ev.post(tap: .cghidEventTap)
             }
@@ -403,7 +458,7 @@ final class InputInjector: @unchecked Sendable {
                 rawFrame: resolved.frame,
                 windowLayer: resolved.layer
             )
-            injectUnicodeText(text)
+            injectUnicodeText(text, windowLayer: resolved.layer)
 
         case "resize_window":
             guard let w = msg.width, let h = msg.height, w >= 80, h >= 80 else { return }
@@ -628,7 +683,20 @@ final class InputInjector: @unchecked Sendable {
         var currentRaw = rawFrame
 
         let isRelocatableWindow = windowLayer == 0 || (windowLayer <= 25 && currentRaw.width >= 140 && currentRaw.height >= 120)
-        if allowRelocate, let vBounds = activeVirtualDisplayBounds() {
+        let activeVDForThisWindow: CGRect? = {
+            guard let vBounds = activeVirtualDisplayBounds() else { return nil }
+            if !mobileOnlyVirtualDisplay {
+                return vBounds
+            }
+            if windowID != 0 && windowID == mobileTargetWindowID {
+                return vBounds
+            }
+            if vBounds.insetBy(dx: -8, dy: -8).contains(CGPoint(x: currentRaw.midX, y: currentRaw.midY)) {
+                return vBounds
+            }
+            return nil
+        }()
+        if allowRelocate, let vBounds = activeVDForThisWindow {
             // Scheme C: normal windows MUST stay completely inside the virtual display so no part of the window
             // overflows onto the adjacent main display (where WindowServer clips it and clicks hit main-screen apps).
             if isRelocatableWindow && !vBounds.insetBy(dx: -2, dy: -2).contains(currentRaw) {
@@ -644,8 +712,8 @@ final class InputInjector: @unchecked Sendable {
         )
         var clickPoint = CGPoint(x: contentFrame.origin.x + relX, y: contentFrame.origin.y + relY)
 
-        if let vBounds = activeVirtualDisplayBounds() {
-            // Strictly clamp clickPoint inside the virtual display so a click in Scheme C never leaks onto the main screen.
+        if let vBounds = activeVDForThisWindow {
+            // Strictly clamp clickPoint inside the virtual display (and ≥2pt above bottom row so bottom Dock never moves).
             let safe = vBounds.insetBy(dx: 2, dy: 2)
             clickPoint.x = min(max(clickPoint.x, safe.minX), safe.maxX)
             clickPoint.y = min(max(clickPoint.y, safe.minY), safe.maxY)
@@ -745,6 +813,22 @@ final class InputInjector: @unchecked Sendable {
             return false
         }
 
+        // For keyboard / text injection (`clickPoint == nil`), never re-raise a layer-0 main window over an open
+        // floating popover (e.g. WeChat inline sticker suggestion or Emoji Picker search field), and avoid redundant
+        // `kAXRaiseAction` calls on every keystroke when `windowID` already holds focus inside the active app.
+        if clickPoint == nil {
+            if windowLayer == 0 && (targetAppHasOpenFloatingPopover() || isFloatingPopoverFocusedInsideApp(pid: pid)) {
+                if !wasActive {
+                    AXWindowLookup.activateProcess(pid)
+                    return true
+                }
+                return false
+            }
+            if wasActive && AXWindowLookup.focusedWindowID(pid: pid) == windowID {
+                return false
+            }
+        }
+
         if !wasActive {
             AXWindowLookup.activateProcess(pid, windowID: windowID)
         }
@@ -764,11 +848,25 @@ final class InputInjector: @unchecked Sendable {
         return !wasActive || raisedWindow
     }
 
+    private func isFloatingPopoverFocusedInsideApp(pid: pid_t) -> Bool {
+        guard let focusedID = AXWindowLookup.focusedWindowID(pid: pid),
+              focusedID != 0,
+              let resolved = resolveWindowTarget(for: focusedID) else {
+            return false
+        }
+        return resolved.pid == pid && resolved.layer > 0
+    }
+
     /// Ensures `windowID` is the focused AX window inside `pid` (without stealing global foreground focus in `silentMode`)
     /// so `postToPid` keyboard events (`Esc`, `←/→`, `⌘C`, IME text) hit the right child/chat window rather than `windows[0]`.
     private func ensureWindowFocusedInsideApp(windowID: CGWindowID, pid: pid_t, rawFrame: CGRect, windowLayer: Int) {
         guard windowID != 0, windowLayer <= 25 else { return }
         if AXWindowLookup.focusedWindowID(pid: pid) == windowID {
+            return
+        }
+        // When an interactive floating popover of the same app (e.g. WeChat Emoji Picker search box) currently holds
+        // AX keyboard focus, keep focus on that popover instead of raising the layer-0 parent window (which would dismiss it).
+        if windowLayer == 0 && isFloatingPopoverFocusedInsideApp(pid: pid) {
             return
         }
         if let matched = AXWindowLookup.find(pid: pid, windowID: windowID, frame: rawFrame),
@@ -819,6 +917,7 @@ final class InputInjector: @unchecked Sendable {
 
     /// Deterministically closes ONLY `windowID` without ever sending an unfocused `⌘W` that could close a sibling main window.
     private func closeSpecificRemoteWindow(windowID: CGWindowID, pid: pid_t, rawFrame: CGRect, windowLayer: Int) {
+        onBeforeCloseWindow?(windowID)
         let hasSibling = AXWindowLookup.hasOtherNormalOnScreenWindow(pid: pid, excluding: windowID)
 
         // For WeChat 4.0's frameless Qt Image/Video Viewer, ALWAYS dispatch `Esc` first so WeChat's C++
@@ -1200,7 +1299,7 @@ final class InputInjector: @unchecked Sendable {
         return "arrow"
     }
 
-    private func injectUnicodeText(_ text: String) {
+    private func injectUnicodeText(_ text: String, windowLayer: Int = 0) {
         let utf16 = Array(text.utf16)
         let chunkSize = 16
         var idx = 0
@@ -1215,7 +1314,7 @@ final class InputInjector: @unchecked Sendable {
                     down.postToPid(targetPID)
                     up.postToPid(targetPID)
                 } else {
-                    bringTargetWindowToFront(windowID: targetWindowID, rawFrame: fallbackFrame, windowLayer: 0, clickPoint: nil)
+                    bringTargetWindowToFront(windowID: targetWindowID, rawFrame: fallbackFrame, windowLayer: windowLayer, clickPoint: nil)
                     down.post(tap: .cghidEventTap)
                     up.post(tap: .cghidEventTap)
                 }

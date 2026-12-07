@@ -5,6 +5,11 @@ import Foundation
 /// Dedicated `NSWindow` subclass for remote proxy windows so `MainPanelCoordinator` can cleanly distinguish
 /// remote app windows from OpenUU's own main control panel window during Dock clicks and app activation.
 final class RemoteProxyNSWindow: NSWindow {
+    var isFloatingPopover = false
+
+    override var canBecomeKey: Bool { !isFloatingPopover }
+    override var canBecomeMain: Bool { !isFloatingPopover }
+
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
@@ -25,8 +30,12 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
     private let interactiveView: ProxyInteractiveView
     private var currentWindowID: UInt32 = 0
     private var hasAutoSized = false
+    private var lastReceivedPixelSize: (width: UInt16, height: UInt16)?
     private(set) var isFloatingPopover = false
     private(set) var isOverlayPreview = false
+    var hasKnownTopologySpec = true
+    var shouldSuppressFocusSteal: (() -> Bool)?
+    var hasActiveMarkedText: Bool { interactiveView.hasMarkedText() }
     var remoteLogicalSize: CGSize { interactiveView.remoteLogicalSize }
     private var popoverPlacement: (parentFrame: NSRect, relX: CGFloat, relY: CGFloat, fallbackSize: CGSize)?
     var onWindowClosedByUser: ((UInt32) -> Void)?
@@ -40,6 +49,10 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
         get { interactiveView.onBeforePasteShortcut }
         set { interactiveView.onBeforePasteShortcut = newValue }
     }
+    var onTelemetrySnapshot: ((VideoStreamTelemetry) -> Void)? {
+        get { interactiveView.onTelemetrySnapshot }
+        set { interactiveView.onTelemetrySnapshot = newValue }
+    }
     private var isClosingProgrammatically = false
     private var isLiveResizing = false
     private var isApplyingProgrammaticFrame = false
@@ -52,11 +65,16 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
         renderer: VideoDisplayRenderer = VideoDisplayRenderer(),
         title: String = "OpenUU Remote App",
         origin: NSPoint = NSPoint(x: 200, y: 200),
+        isFloatingPopover: Bool = false,
+        isOverlayPreview: Bool = false,
         onDebugLog: ((String) -> Void)? = nil
     ) {
         self.bridge = bridge
         self.renderer = renderer
+        self.isFloatingPopover = isFloatingPopover
+        self.isOverlayPreview = isOverlayPreview
         self.interactiveView = ProxyInteractiveView(bridge: bridge, renderer: renderer, onDebugLog: onDebugLog)
+        self.interactiveView.isFloatingPopover = isFloatingPopover
 
         let window = RemoteProxyNSWindow(
             contentRect: NSRect(x: origin.x, y: origin.y, width: 960, height: 680),
@@ -64,13 +82,16 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
+        window.isFloatingPopover = isFloatingPopover
         window.title = title
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
-        window.hidesOnDeactivate = false
+        window.hidesOnDeactivate = isFloatingPopover
+        window.level = isFloatingPopover ? (isOverlayPreview ? .popUpMenu : .floating) : .normal
+        window.ignoresMouseEvents = isFloatingPopover && isOverlayPreview
         window.isMovableByWindowBackground = false
         window.acceptsMouseMovedEvents = true
         window.standardWindowButton(.closeButton)?.isHidden = true
@@ -182,6 +203,9 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
         self.isOverlayPreview = isOverlayPreview
         interactiveView.isFloatingPopover = isFloating
         guard let win = window else { return }
+        if let proxyWin = win as? RemoteProxyNSWindow {
+            proxyWin.isFloatingPopover = isFloating
+        }
         win.hidesOnDeactivate = isFloating
         if isFloating {
             // Secondary hover preview popovers (e.g. WeChat sticker hover preview above the emoji picker)
@@ -189,6 +213,9 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
             // the emoji picker underneath is never interrupted.
             win.level = isOverlayPreview ? .popUpMenu : .floating
             win.ignoresMouseEvents = isOverlayPreview
+            if win.isKeyWindow {
+                win.resignKey()
+            }
         } else {
             win.level = .normal
             win.ignoresMouseEvents = false
@@ -238,7 +265,7 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
            abs(win.frame.height - newFrame.height) > 0.5 {
             win.setFrame(newFrame, display: true)
         }
-        if isOverlayPreview {
+        if isOverlayPreview && hasAutoSized && NSApp.isActive {
             win.orderFront(nil)
         }
     }
@@ -247,14 +274,24 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
         fatalError("init(coder:) has not been implemented")
     }
 
+    func completeDeferredAutoSizeIfNeeded() {
+        guard hasKnownTopologySpec, !hasAutoSized,
+              let px = lastReceivedPixelSize, currentWindowID != 0 else {
+            return
+        }
+        syncRemoteFrameSize(windowID: currentWindowID, width: px.width, height: px.height)
+    }
+
     func syncRemoteFrameSize(windowID: UInt32, width: UInt16, height: UInt16) {
         currentWindowID = windowID
         interactiveView.remoteWindowID = windowID
+        lastReceivedPixelSize = (width, height)
         let logicalW = max(50, CGFloat(width) / 2.0)
         let logicalH = max(50, CGFloat(height) / 2.0)
         let sizeChanged = abs(interactiveView.remoteLogicalSize.width - logicalW) > 2 ||
                           abs(interactiveView.remoteLogicalSize.height - logicalH) > 2
         interactiveView.remoteLogicalSize = CGSize(width: logicalW, height: logicalH)
+        guard hasKnownTopologySpec else { return }
 
         let recentlyResizedByUser = isLiveResizing || (CFAbsoluteTimeGetCurrent() - lastUserResizeEndedAt < 0.7)
         if (!hasAutoSized || (sizeChanged && !recentlyResizedByUser)), let win = window {
@@ -290,26 +327,37 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
                 win.setContentSize(NSSize(width: targetW, height: targetH))
             }
             isApplyingProgrammaticFrame = false
-            if isOverlayPreview {
+            if isFloatingPopover {
+                // Floating popovers (e.g. WeChat inline sticker suggestions, emoji picker, hover previews,
+                // context menus) must NEVER become Key Window or steal focus from the parent window, otherwise
+                // macOS deactivates NSTextInputContext and aborts in-progress Chinese IME pinyin composition.
                 if NSApp.isActive {
                     win.orderFront(nil)
                 }
-            } else if wasFirstAutoSize && !isFloatingPopover {
-                MainPanelCoordinator.shared.markRemoteWindowFocusRequested()
-                if let onFirstNormalWindowShown {
-                    onFirstNormalWindowShown(windowID)
-                } else if #available(macOS 14.0, *) {
-                    NSApp.activate()
+            } else if wasFirstAutoSize {
+                if shouldSuppressFocusSteal?() == true {
+                    if NSApp.isActive {
+                        win.orderFront(nil)
+                    }
                 } else {
-                    NSApp.activate(ignoringOtherApps: true)
-                }
-                win.makeKeyAndOrderFront(nil)
-                if win.firstResponder !== interactiveView {
-                    win.makeFirstResponder(interactiveView)
+                    MainPanelCoordinator.shared.markRemoteWindowFocusRequested()
+                    if let onFirstNormalWindowShown {
+                        onFirstNormalWindowShown(windowID)
+                    } else if #available(macOS 14.0, *) {
+                        NSApp.activate()
+                    } else {
+                        NSApp.activate(ignoringOtherApps: true)
+                    }
+                    win.makeKeyAndOrderFront(nil)
+                    if win.firstResponder !== interactiveView {
+                        win.makeFirstResponder(interactiveView)
+                    }
                 }
             } else if NSApp.isActive {
-                win.makeKeyAndOrderFront(nil)
-                if win.firstResponder !== interactiveView {
+                if !win.isVisible {
+                    win.orderFront(nil)
+                }
+                if win.isKeyWindow && win.firstResponder !== interactiveView {
                     win.makeFirstResponder(interactiveView)
                 }
             }
@@ -370,6 +418,8 @@ final class ProxyInteractiveView: NSView, @preconcurrency NSTextInputClient, NSD
     private let dropOverlay = FileDropOverlayView()
     private var isDebugHUDEnabled = false
     private var lastTelemetry: VideoStreamTelemetry?
+    private var lastTelemetryIPCAt: CFAbsoluteTime = 0
+    var onTelemetrySnapshot: ((VideoStreamTelemetry) -> Void)?
     private var hudIdleTimer: Timer?
     private var isHoverBarVisible = false
     private var lastHoverSentAt: CFAbsoluteTime = 0
@@ -404,6 +454,13 @@ final class ProxyInteractiveView: NSView, @preconcurrency NSTextInputClient, NSD
                 self.lastTelemetry = snapshot
                 if self.isDebugHUDEnabled && !self.isFloatingPopover {
                     self.debugHUD.update(with: snapshot, isIdle: false)
+                }
+                if !self.isFloatingPopover {
+                    let now = CFAbsoluteTimeGetCurrent()
+                    if now - self.lastTelemetryIPCAt >= 0.75 {
+                        self.lastTelemetryIPCAt = now
+                        self.onTelemetrySnapshot?(snapshot)
+                    }
                 }
             }
         }

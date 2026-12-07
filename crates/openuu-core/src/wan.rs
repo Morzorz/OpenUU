@@ -346,6 +346,164 @@ pub fn shares_ipv4_lan_subnet(a: Ipv4Addr, b: Ipv4Addr) -> bool {
     oa[0] == ob[0] && oa[1] == ob[1] && oa[2] == ob[2]
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LocalNetEnvSnapshot {
+    pub has_global_ipv6: bool,
+    pub tun_detected: bool,
+    pub tun_interface: String,
+    pub proxy_detected: bool,
+    pub proxy_detail: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TicketCandidateAnalysis {
+    pub has_global_ipv6: bool,
+    pub has_public_ipv4: bool,
+    pub nat_type_hint: String,
+}
+
+impl OpenUUTicket {
+    /// Inspects advertised `direct_addrs` in a remote Host's `OpenUUTicket` to infer its IPv6
+    /// availability, public IPv4 STUN mapping presence, and router NAT symmetry (works even when
+    /// diagnosing older Hosts that predate `DiagProbeResponse.host_nat_type`).
+    pub fn analyze_candidates(&self) -> TicketCandidateAnalysis {
+        let mut has_global_ipv6 = false;
+        let mut pub_v4s: Vec<SocketAddr> = Vec::new();
+        for &sa in &self.direct_addrs {
+            match addr_priority(sa.ip()) {
+                0 => has_global_ipv6 = true,
+                1 => {
+                    if !pub_v4s.contains(&sa) {
+                        pub_v4s.push(sa);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let has_public_ipv4 = !pub_v4s.is_empty();
+        let expected_iroh_port = if self.lan_quic_port > 0 && self.lan_quic_port < u16::MAX {
+            self.lan_quic_port + 1
+        } else {
+            DEFAULT_IROH_HOST_PORT
+        };
+        let nat_type_hint = if pub_v4s.is_empty() {
+            "udp_blocked".to_string()
+        } else if pub_v4s.len() >= 3
+            || (pub_v4s.len() == 2
+                && pub_v4s
+                    .iter()
+                    .all(|sa| sa.port() != expected_iroh_port && sa.port() != DEFAULT_IROH_HOST_PORT))
+        {
+            "symmetric".to_string()
+        } else {
+            "cone".to_string()
+        };
+        TicketCandidateAnalysis {
+            has_global_ipv6,
+            has_public_ipv4,
+            nat_type_hint,
+        }
+    }
+}
+
+fn detect_local_proxy_listener() -> Option<String> {
+    for key in [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+    ] {
+        if let Ok(val) = std::env::var(key) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Some(format!("{key}={trimmed}"));
+            }
+        }
+    }
+
+    const COMMON_LOCAL_PROXIES: &[(u16, &str)] = &[
+        (7897, "Clash Verge / Mihomo"),
+        (7890, "Clash / Mihomo"),
+        (6152, "Surge"),
+        (10808, "v2rayN / Xray"),
+        (10809, "v2rayN HTTP"),
+        (2080, "Sing-box / NekoBox"),
+        (1087, "V2Ray / Shadowsocks"),
+    ];
+    for &(port, label) in COMMON_LOCAL_PROXIES {
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        if std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(8)).is_ok() {
+            return Some(format!("{label} (127.0.0.1:{port})"));
+        }
+    }
+    None
+}
+
+/// Inspects local OS network interfaces and local proxy listeners to determine whether native
+/// Global Unicast IPv6 is available and whether an active VPN / TUN virtual proxy adapter or
+/// local system proxy client (Clash / Surge / Sing-box / v2rayN) is active.
+pub fn detect_local_network_env() -> LocalNetEnvSnapshot {
+    let mut snap = LocalNetEnvSnapshot::default();
+    if let Some(proxy) = detect_local_proxy_listener() {
+        snap.proxy_detected = true;
+        snap.proxy_detail = proxy;
+    }
+    let Ok(ifaces) = if_addrs::get_if_addrs() else {
+        return snap;
+    };
+    for iface in ifaces {
+        if iface.is_loopback() {
+            continue;
+        }
+        let name_raw = iface.name.trim();
+        let name = name_raw.to_ascii_lowercase();
+        let is_tun_name = name.starts_with("utun")
+            || name.starts_with("tun")
+            || name.starts_with("tap")
+            || name.starts_with("wintun")
+            || name.contains("clash")
+            || name.contains("mihomo")
+            || name.contains("sing-box")
+            || name.contains("singtun")
+            || name.contains("surge")
+            || name.contains("wireguard")
+            || name.starts_with("wg");
+
+        match iface.ip() {
+            IpAddr::V4(v4) => {
+                if v4.is_loopback() || v4.is_unspecified() || v4.is_link_local() {
+                    continue;
+                }
+                let o = v4.octets();
+                let is_fake_ip_range = o[0] == 198 && (o[1] == 18 || o[1] == 19);
+                // Note: macOS system `utun0..3` (iCloud/IDS) only carry `fe80::` link-local IPv6;
+                // an IPv4 address on a `utun`/`tun`/`wintun` adapter indicates an active VPN/TUN tunnel.
+                if is_fake_ip_range || is_tun_name {
+                    snap.tun_detected = true;
+                    if snap.tun_interface.is_empty() || is_fake_ip_range {
+                        snap.tun_interface = format!("{name_raw} ({v4})");
+                    }
+                }
+            }
+            IpAddr::V6(v6) => {
+                let seg = v6.segments();
+                let is_clash_v6 = seg[0] == 0xfdfe && seg[1] == 0xdcba && seg[2] == 0x9876;
+                if is_clash_v6 {
+                    snap.tun_detected = true;
+                    if snap.tun_interface.is_empty() {
+                        snap.tun_interface = format!("{name_raw} ({v6})");
+                    }
+                } else if !is_tun_name && addr_priority(IpAddr::V6(v6)) == 0 {
+                    snap.has_global_ipv6 = true;
+                }
+            }
+        }
+    }
+    snap
+}
+
 pub fn parse_custom_relay_urls(raw: &str) -> Vec<RelayUrl> {
     raw.split(|c: char| c == ',' || c == ';' || c.is_whitespace())
         .map(str::trim)
@@ -363,6 +521,22 @@ pub struct StunProbeOutcome {
     pub bound_v4_port: u16,
     pub external_addrs: Vec<SocketAddr>,
     pub symmetric_nat: bool,
+}
+
+impl StunProbeOutcome {
+    pub fn nat_type_code(&self) -> &'static str {
+        if self.external_addrs.is_empty() {
+            if self.bound_v4_port == 0 {
+                "unknown"
+            } else {
+                "udp_blocked"
+            }
+        } else if self.symmetric_nat {
+            "symmetric"
+        } else {
+            "cone"
+        }
+    }
 }
 
 pub(crate) fn build_stun_binding_request(tx_id: &[u8; 12]) -> [u8; 20] {
@@ -1628,6 +1802,46 @@ mod tests {
             ticket.direct_addrs
         );
         assert_eq!(ticket.cert_fingerprint, id.cert_fingerprint);
+        let cand = ticket.analyze_candidates();
+        assert!(cand.has_public_ipv4);
+        assert_eq!(cand.nat_type_hint, "cone");
         ep.close().await;
+    }
+
+    #[test]
+    fn ticket_candidate_analysis_distinguishes_cone_symmetric_and_ipv6() {
+        let id = DeviceIdentity::ephemeral("Diag-Host").unwrap();
+        let sym_ticket = OpenUUTicket {
+            v: 1,
+            endpoint_id: id.endpoint_id_str(),
+            device_id: id.device_id.clone(),
+            device_name: id.device_name.clone(),
+            device_code: id.device_code.clone(),
+            relay_urls: vec!["https://openuu-relay.1kb.ren/".to_string()],
+            direct_addrs: vec![
+                "113.108.55.66:51001".parse().unwrap(),
+                "113.108.55.66:51002".parse().unwrap(),
+                "113.108.55.66:39482".parse().unwrap(),
+                "192.168.1.10:39482".parse().unwrap(),
+            ],
+            lan_quic_port: 39481,
+            cert_fingerprint: String::new(),
+        };
+        let sym = sym_ticket.analyze_candidates();
+        assert!(!sym.has_global_ipv6);
+        assert!(sym.has_public_ipv4);
+        assert_eq!(sym.nat_type_hint, "symmetric");
+
+        let blocked_v6_ticket = OpenUUTicket {
+            direct_addrs: vec![
+                "[240e:390:1234::88]:39482".parse().unwrap(),
+                "192.168.1.10:39482".parse().unwrap(),
+            ],
+            ..sym_ticket
+        };
+        let v6_only = blocked_v6_ticket.analyze_candidates();
+        assert!(v6_only.has_global_ipv6);
+        assert!(!v6_only.has_public_ipv4);
+        assert_eq!(v6_only.nat_type_hint, "udp_blocked");
     }
 }

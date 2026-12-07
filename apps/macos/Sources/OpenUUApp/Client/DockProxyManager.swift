@@ -804,7 +804,9 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
             guard let spec = msg.windowSpec else { return }
             knownWindows[spec.windowID] = spec
             if let ctrl = proxyWindows[spec.windowID] {
+                ctrl.hasKnownTopologySpec = true
                 applyWindowSpec(spec, to: ctrl)
+                ctrl.completeDeferredAutoSizeIfNeeded()
             }
 
         case .closeWindow:
@@ -964,17 +966,28 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
         }
 
         let winTitle = (spec?.title.isEmpty == false) ? spec!.title : title
+        let isFloating = spec?.kind == 2
+        let isOverlay = spec?.isOverlayPreview ?? false
         let controller = ProxyWindowController(
             bridge: inputSink,
             renderer: fastVideoRouter.renderer(for: windowID),
             title: winTitle,
             origin: initialOrigin,
+            isFloatingPopover: isFloating,
+            isOverlayPreview: isOverlay,
             onDebugLog: { [weak self] logMsg in
                 self?.ipcClient.sendControl(
                     ProxyToParentControl(kind: .debugLog, text: logMsg)
                 )
             }
         )
+        // If a normal window is already open in this proxy process and a video frame arrives before its
+        // `.windowTopologyItem` IPC message, defer auto-sizing/showing until `spec` confirms whether it is a popover.
+        controller.hasKnownTopologySpec = (spec != nil) || !hasEverHostedNormalWindow
+        controller.shouldSuppressFocusSteal = { [weak self, weak controller] in
+            guard let self else { return false }
+            return self.proxyWindows.values.contains { $0 !== controller && $0.hasActiveMarkedText }
+        }
         controller.setDebugHUDVisible(showDebugHUD)
         controller.setAudioMuted(isAudioMuted)
         controller.onToggleAudioMute = { [weak self] in
@@ -982,6 +995,11 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
         }
         controller.onBeforePasteShortcut = { [weak self] in
             self?.ipcClient.sendControl(ProxyToParentControl(kind: .beforePasteShortcut))
+        }
+        controller.onTelemetrySnapshot = { [weak self] snap in
+            self?.ipcClient.sendControl(
+                ProxyToParentControl(kind: .videoTelemetry, windowID: windowID, telemetry: snap)
+            )
         }
         controller.onWindowMovedByUser = { [weak self] in
             self?.refreshFloatingPopoversPlacement()
@@ -1032,10 +1050,20 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
             controller.updateWindowTitle(spec.title)
         }
         let isFloatingPopover = spec.kind == 2
+        let wasKey = controller.window?.isKeyWindow == true
         controller.configureFloatingPopover(
             isFloating: isFloatingPopover,
             isOverlayPreview: spec.isOverlayPreview
         )
+        if isFloatingPopover && wasKey {
+            if spec.parentWindowID != 0,
+               let parentWin = proxyWindows[spec.parentWindowID]?.window,
+               parentWin.canBecomeKey {
+                parentWin.makeKey()
+            } else if let normalWin = proxyWindows.values.first(where: { !$0.isFloatingPopover && $0.window?.isVisible == true })?.window {
+                normalWin.makeKey()
+            }
+        }
         if isFloatingPopover, spec.parentWindowID != 0,
            let parentCtrl = proxyWindows[spec.parentWindowID],
            let parentWin = parentCtrl.window {
@@ -1083,7 +1111,10 @@ final class DockProxyRunner: NSObject, NSApplicationDelegate {
 
     private func focusHostedWindows(preferredWindowID: UInt32?, fromPID: Int32? = nil) {
         activateCurrentProcessCooperatively(fromPID: fromPID)
-        if let winID = preferredWindowID, let ctrl = proxyWindows[winID], let win = ctrl.window {
+        if let winID = preferredWindowID,
+           let ctrl = proxyWindows[winID],
+           !ctrl.isFloatingPopover,
+           let win = ctrl.window {
             if win.isMiniaturized {
                 win.deminiaturize(nil)
             }

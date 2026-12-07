@@ -191,11 +191,59 @@ final class MultiWindowCaptureManager {
                 _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: cfg)
                 try? await Task.sleep(for: .milliseconds(450))
             }
+        } else if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            OpenUULogger.shared.info("CAPTURE", "addSharedApp: cold-launching installed app bundle_id=\(bundleID) url=\(appURL.path)")
+            let cfg = NSWorkspace.OpenConfiguration()
+            cfg.activates = true
+            _ = try? await NSWorkspace.shared.openApplication(at: appURL, configuration: cfg)
+            for _ in 0..<45 {
+                try? await Task.sleep(for: .milliseconds(180))
+                if let launched = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+                    let pid = launched.processIdentifier
+                    let hasWin = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []).contains { info in
+                        (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid &&
+                        ((info[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 1) == 0
+                    } || (AXIsProcessTrusted() && !AXWindowLookup.windows(pid: pid).isEmpty)
+                    if hasWin {
+                        break
+                    }
+                }
+            }
         } else {
-            OpenUULogger.shared.warn("CAPTURE", "addSharedApp: app not running bundle_id=\(bundleID)")
+            OpenUULogger.shared.warn("CAPTURE", "addSharedApp: app not running or installed bundle_id=\(bundleID)")
         }
         await syncAppWindows(forcePublish: true)
         ensurePolling()
+    }
+
+    /// Launches/activates `bundleID` and focuses a specific `windowID` (unminimizing/raising it if needed).
+    func focusAndShareSpecificWindow(bundleID: String, windowID: UInt32) async {
+        guard !bundleID.isEmpty else { return }
+        if windowID != 0 {
+            primaryWindowByBundle[bundleID] = windowID
+            suppressedWindows.removeValue(forKey: windowID)
+            minimizedWindows.removeValue(forKey: windowID)
+        }
+        await addSharedApp(bundleID: bundleID)
+        if windowID != 0, AXIsProcessTrusted() {
+            let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(windowID)) as? [[String: Any]])?.first
+            let pid = (info?[kCGWindowOwnerPID as String] as? NSNumber).map { pid_t($0.int32Value) }
+                ?? NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.processIdentifier
+                ?? 0
+            if pid > 0 {
+                let frame = (info?[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }
+                if let axWin = AXWindowLookup.find(pid: pid, windowID: CGWindowID(windowID), frame: frame) {
+                    if AXWindowLookup.isMinimized(axWin) {
+                        AXWindowLookup.unminimize(axWin)
+                        try? await Task.sleep(for: .milliseconds(150))
+                    }
+                    AXWindowLookup.activateProcess(pid, windowID: CGWindowID(windowID))
+                    AXWindowLookup.raise(axWin)
+                    lastInteractedWindowID = windowID
+                    await syncAppWindows(forcePublish: true)
+                }
+            }
+        }
     }
 
     private func startFullDesktopSharing() async {
@@ -1054,6 +1102,9 @@ final class MultiWindowCaptureManager {
             }
 
             for item in rescueItems where suppressedWindows[item.windowID] == nil {
+                if let vdm = virtualDisplayManager, vdm.isMobileViewportActive, vdm.isWindowOnVirtualDisplay(item.frame) {
+                    continue
+                }
                 let winArea = max(1.0, item.frame.width * item.frame.height)
                 let center = CGPoint(x: item.frame.midX, y: item.frame.midY)
                 let isOnPhysical = physicalBounds.contains { disp in

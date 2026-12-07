@@ -230,14 +230,64 @@ struct IdentitySnapshotModel: Codable, Sendable {
     let trusted_peers: [TrustedPeerModel]
 }
 
+enum RemoteAppActionCode {
+    static let launchOrActivate: Int32 = 0
+    static let newWindow: Int32 = 1
+    static let closeWindow: Int32 = 2
+    static let quitApp: Int32 = 3
+    static let forceQuitApp: Int32 = 4
+}
+
+struct RemoteAppWindowBrief: Codable, Identifiable, Hashable, Sendable {
+    let window_id: UInt32
+    let title: String
+    let is_minimized: Bool
+    let is_fullscreen: Bool
+    let location_hint: String
+
+    var id: UInt32 { window_id }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        window_id = try c.decodeIfPresent(UInt32.self, forKey: .window_id) ?? 0
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        is_minimized = try c.decodeIfPresent(Bool.self, forKey: .is_minimized) ?? false
+        is_fullscreen = try c.decodeIfPresent(Bool.self, forKey: .is_fullscreen) ?? false
+        location_hint = try c.decodeIfPresent(String.self, forKey: .location_hint) ?? ""
+    }
+}
+
 struct RemoteAppSummary: Codable, Identifiable, Hashable, Sendable {
     let bundle_id: String
     let name: String
     let pid: UInt32
     let window_count: UInt32
     let icon_png_b64: String?
+    let is_installed_only: Bool
+    let mru_rank: UInt32
+    let windows: [RemoteAppWindowBrief]
+    let english_name: String
+    let cannot_quit: Bool
+    let zoom_steps: Int32
+    let is_zoomable: Bool
 
     var id: String { "\(bundle_id)-\(pid)" }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bundle_id = try c.decodeIfPresent(String.self, forKey: .bundle_id) ?? ""
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        pid = try c.decodeIfPresent(UInt32.self, forKey: .pid) ?? 0
+        window_count = try c.decodeIfPresent(UInt32.self, forKey: .window_count) ?? 0
+        icon_png_b64 = try c.decodeIfPresent(String.self, forKey: .icon_png_b64)
+        is_installed_only = try c.decodeIfPresent(Bool.self, forKey: .is_installed_only) ?? false
+        mru_rank = try c.decodeIfPresent(UInt32.self, forKey: .mru_rank) ?? 0
+        windows = try c.decodeIfPresent([RemoteAppWindowBrief].self, forKey: .windows) ?? []
+        english_name = try c.decodeIfPresent(String.self, forKey: .english_name) ?? ""
+        cannot_quit = try c.decodeIfPresent(Bool.self, forKey: .cannot_quit) ?? false
+        zoom_steps = try c.decodeIfPresent(Int32.self, forKey: .zoom_steps) ?? 0
+        is_zoomable = try c.decodeIfPresent(Bool.self, forKey: .is_zoomable) ?? false
+    }
 }
 
 struct WindowTopologyItem: Codable, Identifiable, Equatable, Hashable, Sendable {
@@ -407,6 +457,8 @@ struct ControlEventMessage: Codable, Sendable {
     let delta_x: Float?
     let delta_y: Float?
     let is_continuous: Bool?
+    let scroll_phase: UInt32?
+    let momentum_phase: UInt32?
     let key_code: UInt32?
     let is_down: Bool?
     let is_repeat: Bool?
@@ -428,6 +480,7 @@ struct ControlEventMessage: Codable, Sendable {
     let link_mode: String?
     let rtt_ms: UInt32?
     let remote_addr: String?
+    let peer_os: String?
     let audio_enabled: Bool?
     let mute_host: Bool?
     let quality_mode: UInt32?
@@ -595,8 +648,43 @@ final class OpenUUBridge: @unchecked Sendable {
         }
     }
 
-    func requestAppList() {
-        _ = openuu_request_app_list(runtime)
+    func requestAppList(includeInstalled: Bool = false) {
+        _ = openuu_request_app_list_ex(runtime, includeInstalled)
+    }
+
+    func sendMobileViewport(
+        enabled: Bool,
+        canvasWidthPt: Float,
+        canvasHeightPt: Float,
+        devicePixelRatio: Float,
+        preferredBaseWidth: UInt32 = 0,
+        deviceKind: String = "phone",
+        targetWindowID: UInt32 = 0,
+        fontZoomDelta: Int32 = 0,
+        hasDefaultZoomOverride: Bool = false,
+        defaultZoomSteps: Int32 = 2
+    ) {
+        deviceKind.withCString { kindPtr in
+            _ = openuu_send_mobile_viewport(
+                runtime,
+                enabled,
+                canvasWidthPt,
+                canvasHeightPt,
+                devicePixelRatio,
+                preferredBaseWidth,
+                kindPtr,
+                targetWindowID,
+                fontZoomDelta,
+                hasDefaultZoomOverride,
+                defaultZoomSteps
+            )
+        }
+    }
+
+    func sendAppAction(action: Int32, bundleID: String, pid: UInt32 = 0, windowID: UInt32 = 0) {
+        bundleID.withCString { bidPtr in
+            _ = openuu_send_app_action(runtime, action, bidPtr, pid, windowID)
+        }
     }
 
     func startRemoteSession(bundleID: String, windowID: UInt32 = 0) {
@@ -628,9 +716,22 @@ final class OpenUUBridge: @unchecked Sendable {
         deltaX: Float,
         deltaY: Float,
         isContinuous: Bool = true,
-        modifiers: UInt32 = 0
+        modifiers: UInt32 = 0,
+        scrollPhase: UInt32 = 0,
+        momentumPhase: UInt32 = 0
     ) {
-        _ = openuu_send_scroll_event(runtime, windowID, x, y, deltaX, deltaY, isContinuous, modifiers)
+        _ = openuu_send_scroll_event_phased(
+            runtime,
+            windowID,
+            x,
+            y,
+            deltaX,
+            deltaY,
+            isContinuous,
+            modifiers,
+            scrollPhase,
+            momentumPhase
+        )
     }
 
     func sendKey(

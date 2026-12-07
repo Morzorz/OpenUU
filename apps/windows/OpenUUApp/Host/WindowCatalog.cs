@@ -24,6 +24,7 @@ public sealed class ShareableWindowItem
     public bool IsPopup { get; init; }
     public Win32Interop.RECT PhysicalBounds { get; init; }
     public double DpiScale { get; init; } = 1.0;
+    public int ZOrderIndex { get; init; }
 
     public float LogicalWidth => MathF.Max(1f, (float)(PhysicalBounds.Width / DpiScale));
     public float LogicalHeight => MathF.Max(1f, (float)(PhysicalBounds.Height / DpiScale));
@@ -124,6 +125,7 @@ public static partial class WindowCatalog
     {
         int myPid = Environment.ProcessId;
         var results = new List<ShareableWindowItem>();
+        int zIndex = 0;
 
         Win32Interop.EnumWindowsProc enumProc = (hwnd, _) =>
         {
@@ -187,7 +189,8 @@ public static partial class WindowCatalog
                     IsGenericRuntime = meta.IsGenericRuntime,
                     IsPopup = false,
                     PhysicalBounds = bounds,
-                    DpiScale = scale
+                    DpiScale = scale,
+                    ZOrderIndex = zIndex++
                 });
             }
             catch
@@ -365,7 +368,8 @@ public static partial class WindowCatalog
                     IsGenericRuntime = meta.IsGenericRuntime,
                     IsPopup = isMenuOrPopup,
                     PhysicalBounds = bounds,
-                    DpiScale = scale
+                    DpiScale = scale,
+                    ZOrderIndex = zIndex++
                 });
             }
             catch
@@ -380,26 +384,44 @@ public static partial class WindowCatalog
         return results;
     }
 
-    public static List<RemoteAppSummary> BuildHostAppSummaries()
+    private sealed record CachedStartMenuApp(
+        string AppId,
+        string Name,
+        string EnglishName,
+        string ExePath,
+        string IconB64
+    );
+
+    private static List<CachedStartMenuApp> _installedAppsCache = new();
+    private static long _lastInstalledScanTickMs;
+    private static readonly object InstalledCacheLock = new();
+
+    public static List<RemoteAppSummary> BuildHostAppSummaries(
+        bool includeInstalled = false,
+        MobileViewportCoordinator? zoomCoord = null
+    )
     {
         var normalWins = FetchNormalWindows();
-        var grouped = new Dictionary<string, (ShareableWindowItem Sample, uint Count)>(StringComparer.OrdinalIgnoreCase);
+        var grouped = new Dictionary<string, List<ShareableWindowItem>>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var w in normalWins)
         {
-            if (grouped.TryGetValue(w.AppId, out var ex))
+            if (!grouped.TryGetValue(w.AppId, out var list))
             {
-                grouped[w.AppId] = (ex.Sample, ex.Count + 1);
+                list = new List<ShareableWindowItem>();
+                grouped[w.AppId] = list;
             }
-            else
-            {
-                grouped[w.AppId] = (w, 1);
-            }
+            list.Add(w);
         }
 
-        var apps = grouped.Select(kv =>
+        var runningExePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var runningItems = grouped.Select(kv =>
         {
-            var sample = kv.Value.Sample;
+            var wins = kv.Value.OrderBy(x => x.ZOrderIndex).ToList();
+            var sample = wins[0];
+            if (!string.IsNullOrEmpty(sample.ExePath))
+                runningExePaths.Add(sample.ExePath);
+
             string iconB64 = "";
             try
             {
@@ -415,18 +437,79 @@ public static partial class WindowCatalog
             catch
             {
             }
-            return new RemoteAppSummary
+
+            var briefs = wins.Select(w => new RemoteAppWindowBrief
             {
-                BundleId = kv.Key,
-                Name = sample.AppName,
-                Pid = sample.Pid,
-                WindowCount = kv.Value.Count,
-                IconPngB64 = iconB64
-            };
+                WindowId = w.WindowId,
+                Title = string.IsNullOrWhiteSpace(w.Title) ? sample.AppName : w.Title,
+                IsMinimized = Win32Interop.IsIconic(w.Hwnd),
+                IsFullscreen = Win32Interop.IsZoomed(w.Hwnd),
+                LocationHint = Win32Interop.IsIconic(w.Hwnd) ? "已最小化" : ""
+            }).ToList();
+
+            string engName = !string.IsNullOrEmpty(sample.ExePath)
+                ? Path.GetFileNameWithoutExtension(sample.ExePath)
+                : sample.AppName;
+            bool cannotQuit = string.Equals(engName, "explorer", StringComparison.OrdinalIgnoreCase);
+            bool isZoomable = MobileViewportCoordinator.IsZoomableApp(kv.Key, sample.ExePath);
+            int zoomSteps = isZoomable ? (zoomCoord?.GetCurrentZoomSteps(kv.Key, sample.ExePath) ?? 2) : 0;
+
+            return (
+                MinZ: wins.Min(x => x.ZOrderIndex),
+                Summary: new RemoteAppSummary
+                {
+                    BundleId = kv.Key,
+                    Name = sample.AppName,
+                    Pid = sample.Pid,
+                    WindowCount = (uint)wins.Count,
+                    IconPngB64 = iconB64,
+                    IsInstalledOnly = false,
+                    Windows = briefs,
+                    EnglishName = engName,
+                    CannotQuit = cannotQuit,
+                    ZoomSteps = zoomSteps,
+                    IsZoomable = isZoomable
+                }
+            );
         })
-        .OrderByDescending(a => a.BundleId == WeChatBundleId)
-        .ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
+        .OrderBy(x => x.MinZ)
         .ToList();
+
+        var apps = new List<RemoteAppSummary>(runningItems.Count + 32);
+        for (int i = 0; i < runningItems.Count; i++)
+        {
+            var s = runningItems[i].Summary;
+            s.MruRank = (uint)(i + 1);
+            apps.Add(s);
+        }
+
+        if (includeInstalled)
+        {
+            var installed = GetCachedInstalledStartMenuApps();
+            var runningIds = new HashSet<string>(apps.Select(a => a.BundleId), StringComparer.OrdinalIgnoreCase);
+            foreach (var inst in installed)
+            {
+                if (runningIds.Contains(inst.AppId) || runningExePaths.Contains(inst.ExePath))
+                    continue;
+                bool isZoomable = MobileViewportCoordinator.IsZoomableApp(inst.AppId, inst.ExePath);
+                int zoomSteps = isZoomable ? (zoomCoord?.GetCurrentZoomSteps(inst.AppId, inst.ExePath) ?? 2) : 0;
+                apps.Add(new RemoteAppSummary
+                {
+                    BundleId = inst.AppId,
+                    Name = inst.Name,
+                    Pid = 0,
+                    WindowCount = 0,
+                    IconPngB64 = inst.IconB64,
+                    IsInstalledOnly = true,
+                    MruRank = 0,
+                    Windows = new List<RemoteAppWindowBrief>(),
+                    EnglishName = inst.EnglishName,
+                    CannotQuit = false,
+                    ZoomSteps = zoomSteps,
+                    IsZoomable = isZoomable
+                });
+            }
+        }
 
         string hostName = "PC";
         try { hostName = Environment.MachineName; } catch { }
@@ -440,10 +523,232 @@ public static partial class WindowCatalog
             Name = L10n.F("host.cat_full_desktop", hostName),
             Pid = 0,
             WindowCount = 1,
-            IconPngB64 = deskIcon
+            IconPngB64 = deskIcon,
+            CannotQuit = true,
+            EnglishName = "Full Desktop"
         });
 
         return apps;
+    }
+
+    private static List<CachedStartMenuApp> GetCachedInstalledStartMenuApps()
+    {
+        lock (InstalledCacheLock)
+        {
+            long now = Environment.TickCount64;
+            if (_installedAppsCache.Count > 0 && now - _lastInstalledScanTickMs < 60_000)
+            {
+                return _installedAppsCache;
+            }
+            _lastInstalledScanTickMs = now;
+
+            var roots = new[]
+            {
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
+                Environment.GetFolderPath(Environment.SpecialFolder.Programs)
+            };
+            string myExe = Environment.ProcessPath ?? "";
+            var seenExe = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var list = new List<CachedStartMenuApp>();
+
+            foreach (string root in roots)
+            {
+                if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) continue;
+                IEnumerable<string> lnkFiles;
+                try
+                {
+                    lnkFiles = Directory.EnumerateFiles(root, "*.lnk", SearchOption.AllDirectories);
+                }
+                catch
+                {
+                    continue;
+                }
+                foreach (string lnk in lnkFiles)
+                {
+                    if (list.Count >= 120) break;
+                    string shortcutName = Path.GetFileNameWithoutExtension(lnk);
+                    if (shortcutName.Contains("Uninstall", StringComparison.OrdinalIgnoreCase) ||
+                        shortcutName.Contains("卸载", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string? targetExe = TryExtractExePathFromLnk(lnk);
+                    if (string.IsNullOrEmpty(targetExe) ||
+                        !targetExe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+                        !File.Exists(targetExe) ||
+                        string.Equals(targetExe, myExe, StringComparison.OrdinalIgnoreCase) ||
+                        !seenExe.Add(targetExe))
+                    {
+                        continue;
+                    }
+
+                    string eng = Path.GetFileNameWithoutExtension(targetExe);
+                    if (eng.StartsWith("unins", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    string iconB64 = "";
+                    try
+                    {
+                        iconB64 = IconCompositor.ExtractWindowOrExeIconBase64(
+                            IntPtr.Zero,
+                            targetExe,
+                            null,
+                            null,
+                            false,
+                            shortcutName
+                        );
+                    }
+                    catch
+                    {
+                    }
+
+                    list.Add(new CachedStartMenuApp(
+                        AppId: "exe:" + targetExe,
+                        Name: shortcutName,
+                        EnglishName: eng,
+                        ExePath: targetExe,
+                        IconB64: iconB64
+                    ));
+                }
+            }
+
+            list.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase));
+            _installedAppsCache = list;
+            return list;
+        }
+    }
+
+    /// <summary>
+    /// Pure managed MS-SHLLINK (<c>.lnk</c>) scanner that extracts a local <c>X:\...\*.exe</c> target path without COM.
+    /// Safe on both STA UI threads and background <c>SYSTEM</c> service worker threads.
+    /// </summary>
+    private static string? TryExtractExePathFromLnk(string lnkPath)
+    {
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(lnkPath);
+            if (bytes.Length < 76 || bytes[0] != 0x4C) return null;
+
+            string? best = null;
+            // Scan UTF-16LE sequences for `X:\...\*.exe`
+            string utf16 = Encoding.Unicode.GetString(bytes);
+            foreach (Match m in Regex.Matches(utf16, @"[A-Za-z]:\\[^\0""<>|\r\n]{2,240}?\.exe", RegexOptions.IgnoreCase))
+            {
+                if (File.Exists(m.Value))
+                {
+                    best = m.Value;
+                    break;
+                }
+            }
+            if (best != null) return best;
+
+            // Fallback: scan ANSI/Default sequences in LinkInfo LocalBasePath
+            string ansi = Encoding.Default.GetString(bytes);
+            foreach (Match m in Regex.Matches(ansi, @"[A-Za-z]:\\[^\0""<>|\r\n]{2,240}?\.exe", RegexOptions.IgnoreCase))
+            {
+                if (File.Exists(m.Value))
+                    return m.Value;
+            }
+        }
+        catch
+        {
+        }
+        return null;
+    }
+
+    public static void ExecuteAppAction(
+        int action,
+        string bundleId,
+        uint pid,
+        uint windowId,
+        MultiWindowCaptureManager captureManager,
+        MobileViewportCoordinator viewportCoordinator
+    )
+    {
+        switch (action)
+        {
+            case 0: // LAUNCH_OR_ACTIVATE
+                captureManager.FocusAndShareSpecificWindow(bundleId, windowId);
+                if (windowId != 0)
+                    viewportCoordinator.FitNewlyAdoptedWindowIfNeeded(windowId);
+                break;
+
+            case 1: // NEW_WINDOW
+            {
+                string? exe = ResolveExeForAppId(bundleId, pid);
+                if (!string.IsNullOrEmpty(exe) && File.Exists(exe))
+                {
+                    try
+                    {
+                        Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true });
+                        Thread.Sleep(550);
+                    }
+                    catch
+                    {
+                    }
+                }
+                captureManager.AddSharedApp(bundleId);
+                break;
+            }
+
+            case 2: // CLOSE_WINDOW
+                if (windowId != 0)
+                {
+                    viewportCoordinator.RestoreBeforeClosing(windowId);
+                    IntPtr hwnd = new(unchecked((int)windowId));
+                    if (Win32Interop.IsWindow(hwnd))
+                    {
+                        Win32Interop.PostMessage(hwnd, Win32Interop.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                        Thread.Sleep(180);
+                    }
+                    captureManager.SyncNow();
+                }
+                break;
+
+            case 3: // QUIT_APP
+            case 4: // FORCE_QUIT_APP
+            {
+                bool force = action == 4;
+                if (viewportCoordinator.CurrentSpec is { TargetWindowId: > 0 } sp)
+                    viewportCoordinator.RestoreBeforeClosing(sp.TargetWindowId);
+                try
+                {
+                    if (pid > 0)
+                    {
+                        using var proc = Process.GetProcessById((int)pid);
+                        if (!string.Equals(proc.ProcessName, "explorer", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (force) proc.Kill();
+                            else if (!proc.CloseMainWindow()) proc.Kill();
+                            proc.WaitForExit(1200);
+                        }
+                    }
+                }
+                catch
+                {
+                }
+                captureManager.SyncNow();
+                break;
+            }
+        }
+    }
+
+    public static string? ResolveExeForAppId(string appId, uint pid)
+    {
+        if (appId.StartsWith("exe:", StringComparison.OrdinalIgnoreCase))
+            return appId[4..];
+        if (pid > 0)
+        {
+            try
+            {
+                using var p = Process.GetProcessById((int)pid);
+                if (p.MainModule?.FileName is { Length: > 0 } fn) return fn;
+            }
+            catch
+            {
+            }
+        }
+        var win = FetchNormalWindows().FirstOrDefault(w => w.AppId.Equals(appId, StringComparison.OrdinalIgnoreCase));
+        return win?.ExePath;
     }
 
     private static ResolvedAppMeta ResolveProcessMetadata(uint pid, IntPtr hwnd, string fallbackTitle)

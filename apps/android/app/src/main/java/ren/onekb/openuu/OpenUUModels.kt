@@ -167,9 +167,48 @@ object MacKeyCodes {
     }
 }
 
-enum class TouchMode(private val labelKey: String) {
-    DIRECT_TOUCH("mode.direct_touch"),
-    TRACKPAD("mode.trackpad");
+object RemoteAppActionCode {
+    const val LAUNCH_OR_ACTIVATE = 0
+    const val NEW_WINDOW = 1
+    const val CLOSE_WINDOW = 2
+    const val QUIT_APP = 3
+    const val FORCE_QUIT_APP = 4
+}
+
+enum class TouchMode(
+    val prefValue: String,
+    private val labelKey: String,
+    private val shortLabelKey: String
+) {
+    SNUG_TOUCH("snug", "mode.snug_touch", "mode.snug_touch_short"),
+    TRACKPAD("trackpad", "mode.trackpad", "mode.trackpad"),
+    DIRECT_TOUCH("direct", "mode.direct_touch", "mode.direct_touch");
+
+    val label: String get() = L10n.t(labelKey)
+    val shortLabel: String get() = L10n.t(shortLabelKey)
+
+    companion object {
+        fun fromPref(raw: String?): TouchMode =
+            entries.firstOrNull { it.prefValue == raw } ?: SNUG_TOUCH
+    }
+}
+
+enum class MobileDensityPreset(val prefValue: String, private val labelKey: String) {
+    AUTO("auto", "ws.density_auto"),
+    SHARP("sharp", "ws.density_sharp"),
+    WIDE("wide", "ws.density_wide");
+
+    val label: String get() = L10n.t(labelKey)
+
+    companion object {
+        fun fromPref(raw: String?): MobileDensityPreset =
+            entries.firstOrNull { it.prefValue == raw } ?: AUTO
+    }
+}
+
+enum class RemoteAppLibraryTab(private val labelKey: String) {
+    RUNNING("ws.tab_running"),
+    ALL("ws.tab_all_apps");
 
     val label: String get() = L10n.t(labelKey)
 }
@@ -407,21 +446,67 @@ data class DiscoveredPeer(
     }
 }
 
+data class RemoteAppWindowBrief(
+    val windowId: Int,
+    val title: String,
+    val isMinimized: Boolean = false,
+    val isFullscreen: Boolean = false,
+    val locationHint: String = ""
+) {
+    val unsignedWindowId: UInt get() = windowId.toUInt()
+
+    companion object {
+        fun fromJson(obj: JSONObject): RemoteAppWindowBrief = RemoteAppWindowBrief(
+            windowId = obj.optLong("window_id", 0L).toInt(),
+            title = obj.optString("title", ""),
+            isMinimized = obj.optBoolean("is_minimized", false),
+            isFullscreen = obj.optBoolean("is_fullscreen", false),
+            locationHint = obj.optString("location_hint", "")
+        )
+    }
+}
+
 data class RemoteAppSummary(
     val bundleId: String,
     val name: String,
     val pid: Long,
     val windowCount: Int,
-    val iconPngB64: String
+    val iconPngB64: String,
+    val isInstalledOnly: Boolean = false,
+    val mruRank: Int = 0,
+    val windows: List<RemoteAppWindowBrief> = emptyList(),
+    val englishName: String = "",
+    val cannotQuit: Boolean = false,
+    val zoomSteps: Int = 0,
+    val isZoomable: Boolean = false
 ) {
     companion object {
-        fun fromJson(obj: JSONObject): RemoteAppSummary = RemoteAppSummary(
-            bundleId = obj.optString("bundle_id", ""),
-            name = obj.optString("name", ""),
-            pid = obj.optLong("pid", 0L),
-            windowCount = obj.optInt("window_count", 0),
-            iconPngB64 = obj.optString("icon_png_b64", "")
-        )
+        fun fromJson(obj: JSONObject): RemoteAppSummary {
+            val winArr = obj.optJSONArray("windows")
+            val wins = if (winArr != null) {
+                buildList {
+                    for (i in 0 until winArr.length()) {
+                        winArr.optJSONObject(i)?.let { add(RemoteAppWindowBrief.fromJson(it)) }
+                    }
+                }
+            } else {
+                emptyList()
+            }
+            return RemoteAppSummary(
+                bundleId = obj.optString("bundle_id", ""),
+                name = obj.optString("name", ""),
+                pid = obj.optLong("pid", 0L),
+                windowCount = obj.optInt("window_count", 0),
+                iconPngB64 = obj.optString("icon_png_b64", ""),
+                isInstalledOnly = obj.optBoolean("is_installed_only", false),
+                mruRank = obj.optInt("mru_rank", 0),
+                windows = wins,
+                englishName = obj.optString("english_name", ""),
+                cannotQuit = obj.optBoolean("cannot_quit", false),
+                zoomSteps = obj.optInt("zoom_steps", 0),
+                isZoomable = obj.optBoolean("is_zoomable", false)
+            )
+        }
     }
 }
 
@@ -576,7 +661,7 @@ data class RemoteNotificationBanner(
 )
 
 sealed class ControlEvent {
-    data object ListAppsReq : ControlEvent()
+    data class ListAppsReq(val includeInstalled: Boolean = false) : ControlEvent()
     data class ListAppsResp(val apps: List<RemoteAppSummary>) : ControlEvent()
     data class StartSession(val bundleId: String, val windowId: Int) : ControlEvent()
     data class StopSession(val windowId: Int) : ControlEvent()
@@ -608,7 +693,9 @@ sealed class ControlEvent {
         val deltaX: Float,
         val deltaY: Float,
         val isContinuous: Boolean,
-        val modifiers: Int
+        val modifiers: Int,
+        val scrollPhase: Int = 0,
+        val momentumPhase: Int = 0
     ) : ControlEvent()
     data class Key(
         val windowId: Int,
@@ -619,7 +706,12 @@ sealed class ControlEvent {
     ) : ControlEvent()
     data class TextCommit(val windowId: Int, val text: String) : ControlEvent()
     data class WindowTopology(val windows: List<WindowTopologyItem>) : ControlEvent()
-    data class LinkQuality(val linkMode: String, val rttMs: Int, val remoteAddr: String) : ControlEvent()
+    data class LinkQuality(
+        val linkMode: String,
+        val rttMs: Int,
+        val remoteAddr: String,
+        val peerOs: String = ""
+    ) : ControlEvent()
     data class Cursor(val kind: String, val hotspotX: Float, val hotspotY: Float) : ControlEvent()
     data class ClipboardSync(
         val contentHash: String,
@@ -651,7 +743,9 @@ sealed class ControlEvent {
             return try {
                 val obj = JSONObject(json)
                 when (val type = obj.optString("type", "")) {
-                    "list_apps_req" -> ListAppsReq
+                    "list_apps_req" -> ListAppsReq(
+                        includeInstalled = obj.optBoolean("include_installed", false)
+                    )
                     "list_apps_resp" -> {
                         val arr = obj.optJSONArray("apps") ?: JSONArray()
                         val list = buildList {
@@ -707,7 +801,9 @@ sealed class ControlEvent {
                         deltaX = obj.optDouble("delta_x", 0.0).toFloat(),
                         deltaY = obj.optDouble("delta_y", 0.0).toFloat(),
                         isContinuous = obj.optBoolean("is_continuous", true),
-                        modifiers = obj.optInt("modifiers", 0)
+                        modifiers = obj.optInt("modifiers", 0),
+                        scrollPhase = obj.optInt("scroll_phase", 0),
+                        momentumPhase = obj.optInt("momentum_phase", 0)
                     )
                     "key" -> Key(
                         windowId = obj.optLong("window_id", 0L).toInt(),
@@ -732,7 +828,8 @@ sealed class ControlEvent {
                     "link_quality" -> LinkQuality(
                         linkMode = obj.optString("link_mode", "lan"),
                         rttMs = obj.optInt("rtt_ms", 0),
-                        remoteAddr = obj.optString("remote_addr", "")
+                        remoteAddr = obj.optString("remote_addr", ""),
+                        peerOs = obj.optString("peer_os", "")
                     )
                     "cursor" -> Cursor(
                         kind = obj.optString("kind", "arrow"),

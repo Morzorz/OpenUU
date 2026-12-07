@@ -51,6 +51,7 @@ public partial class ProxyWindow : Window
     public bool IsOverlayPreview { get; private set; }
     public bool MapCtrlToMacCommand { get; set; } = true;
     public System.Windows.Size RemoteLogicalSize { get; private set; } = new(960, 640);
+    public VideoStreamTelemetry? LatestTelemetry => _lastTelemetry;
 
     public Action<uint>? OnWindowClosedByUser { get; set; }
     public Action? OnWindowMovedByUser { get; set; }

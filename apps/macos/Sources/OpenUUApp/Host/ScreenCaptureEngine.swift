@@ -23,7 +23,7 @@ enum StreamNetworkTier: String, Sendable {
     }
 }
 
-enum StreamQualityMode: UInt32, Sendable, Equatable {
+enum StreamQualityMode: UInt32, CaseIterable, Sendable, Equatable {
     case auto = 0
     case high = 1
     case balanced = 2
@@ -151,7 +151,7 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
                     targetMaxPx = min(targetMaxPx, 1600.0)
                 }
             case .high:
-                targetMaxPx = min(targetMaxPx, 2560.0)
+                targetMaxPx = max(targetMaxPx, networkTier == .lan ? 3200.0 : 2560.0)
             case .balanced:
                 targetMaxPx = min(targetMaxPx, 1920.0)
             case .smooth:
@@ -504,6 +504,7 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
             guard let self, self.clientQuality != quality else { return }
             self.clientQuality = quality
             self.reconcileLiveStreamParameters()
+            self.requestKeyframeOnQueue()
         }
     }
 
@@ -620,7 +621,13 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
                 bps = min(bps, 2_400_000)
             }
         case .high:
-            bps = min(bps, 10_000_000)
+            let hiTarget = Int(Double(pixels) * (networkTier == .lan ? 4.2 : 2.3) * fpsFactor)
+            let hiCap = switch networkTier {
+            case .lan: 16_000_000
+            case .wanDirect: 10_000_000
+            case .wanRelay: 4_800_000
+            }
+            bps = min(hiCap, max(bps, hiTarget))
         case .balanced:
             let bal = max(1_200_000, Int(Double(pixels) * 1.85 * fpsFactor))
             bps = min(bps, min(3_600_000, bal))

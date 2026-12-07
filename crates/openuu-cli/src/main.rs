@@ -792,7 +792,9 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
                 .send_control(&pb::ControlEnvelope {
                     seq: 2,
                     payload: Some(pb::control_envelope::Payload::ListAppsReq(
-                        pb::ListAppsRequest {},
+                        pb::ListAppsRequest {
+                            include_installed: false,
+                        },
                     )),
                 })
                 .await?;
@@ -991,6 +993,8 @@ async fn async_main(args: Vec<String>) -> Result<(), Box<dyn std::error::Error>>
                         delta_y: -120.0,
                         is_continuous: true,
                         modifiers: 0,
+                        scroll_phase: 0,
+                        momentum_phase: 0,
                     }),
                 ),
                 (

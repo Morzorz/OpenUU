@@ -4,7 +4,7 @@ import CoreMedia
 import Foundation
 
 /// Real-time video stream telemetry displayed in the bottom-left Debug HUD overlay.
-struct VideoStreamTelemetry: Sendable {
+struct VideoStreamTelemetry: Codable, Equatable, Sendable {
     let codecName: String
     let fps: Int
     let hostFPS: Int

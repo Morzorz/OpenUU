@@ -747,7 +747,7 @@ class AndroidHostService : Service(), NativeCallbackListener {
     override fun onControl(json: String) {
         val evt = ControlEvent.parse(json)
         when (evt) {
-            ControlEvent.ListAppsReq -> {
+            is ControlEvent.ListAppsReq -> {
                 serviceScope.launch { pushInstalledAppsToClient(force = true) }
             }
             is ControlEvent.StartSession -> {

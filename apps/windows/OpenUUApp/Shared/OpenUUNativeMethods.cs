@@ -120,6 +120,38 @@ internal static unsafe class OpenUUNativeMethods
     internal static extern void openuu_disconnect(IntPtr rt);
 
     [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int openuu_update_host_diag_state(
+        IntPtr rt,
+        uint activeStreams,
+        uint targetFps,
+        [MarshalAs(UnmanagedType.I1)] bool dynamicResEnabled,
+        [MarshalAs(UnmanagedType.I1)] bool hasScreenPermission,
+        [MarshalAs(UnmanagedType.I1)] bool hasInputPermission
+    );
+
+    [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int openuu_diagnose_active_session(
+        IntPtr rt,
+        StatusCallback? onProgress,
+        StatusCallback? onResult,
+        IntPtr userCtx
+    );
+
+    [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int openuu_diagnose_target(
+        IntPtr rt,
+        byte* targetUtf8,
+        ushort defaultPort,
+        byte* pinUtf8,
+        StatusCallback? onProgress,
+        StatusCallback? onResult,
+        IntPtr userCtx
+    );
+
+    [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern void openuu_cancel_diagnosis(IntPtr rt);
+
+    [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern void openuu_stop_host(IntPtr rt);
 
     [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
@@ -197,6 +229,20 @@ internal static unsafe class OpenUUNativeMethods
     );
 
     [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int openuu_send_scroll_event_phased(
+        IntPtr rt,
+        uint windowId,
+        float x,
+        float y,
+        float deltaX,
+        float deltaY,
+        [MarshalAs(UnmanagedType.I1)] bool isContinuous,
+        uint modifiers,
+        uint scrollPhase,
+        uint momentumPhase
+    );
+
+    [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int openuu_send_key_event(
         IntPtr rt,
         uint windowId,
@@ -269,6 +315,36 @@ internal static unsafe class OpenUUNativeMethods
 
     [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int openuu_request_app_list(IntPtr rt);
+
+    [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int openuu_request_app_list_ex(
+        IntPtr rt,
+        [MarshalAs(UnmanagedType.I1)] bool includeInstalled
+    );
+
+    [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int openuu_send_mobile_viewport(
+        IntPtr rt,
+        [MarshalAs(UnmanagedType.I1)] bool enabled,
+        float canvasWidthPt,
+        float canvasHeightPt,
+        float devicePixelRatio,
+        uint preferredBaseWidth,
+        byte* deviceKindUtf8,
+        uint targetWindowId,
+        int fontZoomDelta,
+        [MarshalAs(UnmanagedType.I1)] bool hasDefaultZoomOverride,
+        int defaultZoomSteps
+    );
+
+    [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
+    internal static extern int openuu_send_app_action(
+        IntPtr rt,
+        int action,
+        byte* bundleIdUtf8,
+        uint pid,
+        uint windowId
+    );
 
     [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]
     internal static extern int openuu_send_app_list_json(IntPtr rt, byte* appsJsonUtf8);

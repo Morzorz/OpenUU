@@ -110,6 +110,53 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
     }
 
     public bool AutoOpenFullDesktopOnConnect { get; set; }
+    public uint QualityMode { get; private set; } = 0;
+    public bool PreferHevc { get; private set; } = true;
+
+    public VideoStreamTelemetry? PrimaryVideoTelemetry
+    {
+        get
+        {
+            if (_proxyWindows.TryGetValue(MultiWindowCaptureManager.FullDesktopWindowId, out var deskWin) && deskWin.LatestTelemetry != null)
+                return deskWin.LatestTelemetry;
+
+            VideoStreamTelemetry? best = null;
+            int bestArea = -1;
+            foreach (var win in _proxyWindows.Values)
+            {
+                if (win.IsFloatingPopover || win.LatestTelemetry == null) continue;
+                var t = win.LatestTelemetry;
+                int area = t.LogicalWidth * t.LogicalHeight;
+                if (area > bestArea)
+                {
+                    bestArea = area;
+                    best = t;
+                }
+            }
+            return best;
+        }
+    }
+
+    public void ApplyStreamQuality(uint mode, bool preferHevc = true)
+    {
+        QualityMode = mode;
+        PreferHevc = preferHevc;
+        if (IsConnected)
+        {
+            bool hevcSupported = VideoDisplayRenderer.ProbeHevcDecoderSupported();
+            Bridge.SendStreamQuality(
+                qualityMode: mode,
+                maxLongEdge: 0,
+                maxFps: 0,
+                maxBitrateKbps: 0,
+                preferHevc: preferHevc && hevcSupported,
+                hevcUnsupported: !hevcSupported
+            );
+            foreach (var wid in _proxyWindows.Keys.ToList())
+                Bridge.RequestKeyframe(wid);
+        }
+        OnStateMutated?.Invoke();
+    }
 
     private bool _remoteIsMacOs = true;
     private bool _mapCtrlToMacCommandPref = true;
@@ -285,18 +332,20 @@ public sealed class RemotePeerSession : ObservableBase, IDisposable
                     Phase = RemoteSessionPhase.Connected;
                     AudioPlayer.SetMuted(_isAudioMuted);
                     Bridge.SendAudioControl(enabled: !_isAudioMuted, muteHost: _muteHostSpeakers);
-                    // Send HEVC capability before RequestAppList / StartSession so updated Hosts emit H.264 from frame 1.
-                    if (!VideoDisplayRenderer.ProbeHevcDecoderSupported())
+                    // Send HEVC capability & any pre-selected quality preset before RequestAppList / StartSession.
+                    bool hevcSupported = VideoDisplayRenderer.ProbeHevcDecoderSupported();
+                    if (!hevcSupported || QualityMode != 0)
                     {
                         Bridge.SendStreamQuality(
-                            qualityMode: 0,
+                            qualityMode: QualityMode,
                             maxLongEdge: 0,
                             maxFps: 0,
                             maxBitrateKbps: 0,
-                            preferHevc: false,
-                            hevcUnsupported: true
+                            preferHevc: PreferHevc && hevcSupported,
+                            hevcUnsupported: !hevcSupported
                         );
-                        OpenUULogger.Shared.Info("VIDEO", $"[{Alias}] HEVC decoder unavailable; requested H.264 stream from host");
+                        if (!hevcSupported)
+                            OpenUULogger.Shared.Info("VIDEO", $"[{Alias}] HEVC decoder unavailable; requested H.264 stream from host");
                     }
                     Bridge.RequestAppList();
 

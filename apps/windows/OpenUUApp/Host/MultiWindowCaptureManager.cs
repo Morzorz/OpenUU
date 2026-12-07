@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows.Threading;
 
 namespace OpenUU.Host;
@@ -145,6 +146,37 @@ public sealed class MultiWindowCaptureManager : IDisposable
             return;
         }
 
+        if (appId.StartsWith("exe:", StringComparison.OrdinalIgnoreCase))
+        {
+            string exePath = appId[4..];
+            if (File.Exists(exePath))
+            {
+                try
+                {
+                    var proc = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exePath)
+                    {
+                        UseShellExecute = true
+                    });
+                    for (int i = 0; i < 25; i++)
+                    {
+                        Thread.Sleep(160);
+                        var launched = WindowCatalog.FetchNormalWindows()
+                            .FirstOrDefault(w => string.Equals(w.ExePath, exePath, StringComparison.OrdinalIgnoreCase) ||
+                                                 (proc != null && w.Pid == (uint)proc.Id));
+                        if (launched != null)
+                        {
+                            appId = launched.AppId;
+                            break;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    OpenUULogger.Shared.Warn("CAPTURE", $"failed to launch installed exe '{exePath}': {ex.Message}");
+                }
+            }
+        }
+
         foreach (var k in _suppressedWindows.Where(kv => kv.Value.AppId.Equals(appId, StringComparison.OrdinalIgnoreCase)).Select(kv => kv.Key).ToList())
         {
             _suppressedWindows.Remove(k);
@@ -167,6 +199,28 @@ public sealed class MultiWindowCaptureManager : IDisposable
         SyncAppWindows(forcePublish: true);
         EnsurePolling();
     }
+
+    public void FocusAndShareSpecificWindow(string appId, uint windowId)
+    {
+        if (windowId != 0)
+            _suppressedWindows.Remove(windowId);
+        AddSharedApp(appId);
+        if (windowId != 0)
+        {
+            IntPtr hwnd = new(unchecked((int)windowId));
+            if (Win32Interop.IsWindow(hwnd))
+            {
+                if (Win32Interop.IsIconic(hwnd))
+                    Win32Interop.ShowWindow(hwnd, Win32Interop.SW_RESTORE);
+                Win32Interop.BringWindowToTop(hwnd);
+                Win32Interop.SetForegroundWindow(hwnd);
+                NotifyWindowInteracted(windowId);
+                SyncAppWindows(forcePublish: true);
+            }
+        }
+    }
+
+    public void SyncNow() => SyncAppWindows(forcePublish: true);
 
     private void StartFullDesktopSharing()
     {

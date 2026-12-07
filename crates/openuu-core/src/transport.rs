@@ -12,6 +12,7 @@ use quinn::{Connection, Endpoint, EndpointConfig, RecvStream, SendStream, Transp
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tracing::{debug, warn};
 
@@ -220,6 +221,81 @@ impl SessionBackend {
             Self::Iroh(c) => inspect_iroh_connection(c),
         }
     }
+
+    pub fn detailed_transport_metrics(&self) -> (LinkTelemetry, String, bool, u32, u64, u64) {
+        match self {
+            Self::Quinn(c) => {
+                let tel = self.link_telemetry();
+                let addr = c.remote_address();
+                let is_v6 = addr.is_ipv6();
+                let proto = match (tel.mode, is_v6) {
+                    (LinkMode::Lan, true) => "QUIC LAN (IPv6 UDP)",
+                    (LinkMode::Lan, false) => "QUIC LAN (IPv4 UDP)",
+                    (_, true) => "QUIC Direct (IPv6 UDP)",
+                    (_, false) => "QUIC Direct (IPv4 UDP)",
+                };
+                let st = c.stats();
+                (
+                    tel,
+                    proto.to_string(),
+                    is_v6,
+                    1,
+                    st.path.sent_packets,
+                    st.path.lost_packets,
+                )
+            }
+            Self::Iroh(c) => {
+                let tel = inspect_iroh_connection(c);
+                let paths = c.paths();
+                let cand_cnt = (paths.len() as u32).max(1);
+                let selected = paths
+                    .iter()
+                    .find(|p| p.is_selected())
+                    .or_else(|| paths.iter().next());
+                if let Some(p) = selected {
+                    let pst = p.stats();
+                    if p.is_relay() {
+                        (
+                            tel,
+                            "Iroh Relay (HTTPS/QUIC)".to_string(),
+                            false,
+                            cand_cnt,
+                            pst.sent_packets,
+                            pst.lost_packets,
+                        )
+                    } else if let iroh::TransportAddr::Ip(sa) = p.remote_addr() {
+                        let is_v6 = sa.is_ipv6();
+                        let proto = if is_lan_or_private_ip(sa.ip()) {
+                            "Iroh LAN P2P (UDP)"
+                        } else if is_v6 {
+                            "Iroh P2P (IPv6 Direct)"
+                        } else {
+                            "Iroh P2P (IPv4 Hole-Punch)"
+                        };
+                        (
+                            tel,
+                            proto.to_string(),
+                            is_v6,
+                            cand_cnt,
+                            pst.sent_packets,
+                            pst.lost_packets,
+                        )
+                    } else {
+                        (
+                            tel,
+                            "Iroh P2P".to_string(),
+                            false,
+                            cand_cnt,
+                            pst.sent_packets,
+                            pst.lost_packets,
+                        )
+                    }
+                } else {
+                    (tel, "Iroh Relay".to_string(), false, cand_cnt, 0, 0)
+                }
+            }
+        }
+    }
 }
 
 impl BackendSendStream {
@@ -361,6 +437,93 @@ fn extract_quinn_peer_cert_fingerprint(conn: &Connection) -> Option<String> {
     Some(sha256_hex(first.as_ref()))
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HostDiagSnapshot {
+    pub host_name: String,
+    pub host_os: String,
+    pub active_streams: u32,
+    pub target_fps: u32,
+    pub dynamic_res_enabled: bool,
+    pub has_screen_permission: bool,
+    pub has_input_permission: bool,
+    pub host_nat_type: String,
+    pub host_has_ipv6: bool,
+}
+
+impl Default for HostDiagSnapshot {
+    fn default() -> Self {
+        let local_env = crate::wan::detect_local_network_env();
+        Self {
+            host_name: String::new(),
+            host_os: std::env::consts::OS.to_string(),
+            active_streams: 0,
+            target_fps: 45,
+            dynamic_res_enabled: true,
+            has_screen_permission: true,
+            has_input_permission: true,
+            host_nat_type: "unknown".to_string(),
+            host_has_ipv6: local_env.has_global_ipv6,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LinkDiagReport {
+    pub ok: bool,
+    pub error: String,
+    pub is_live_session: bool,
+    pub host_name: String,
+    pub host_os: String,
+    pub link_mode: String,
+    pub transport_protocol: String,
+    pub remote_addr: String,
+    pub is_ipv6: bool,
+    pub local_has_ipv6: bool,
+    pub local_tun_detected: bool,
+    pub local_tun_interface: String,
+    pub local_proxy_detected: bool,
+    pub local_proxy_detail: String,
+    pub local_nat_type: String,
+    pub remote_nat_type: String,
+    pub remote_has_ipv6: bool,
+    pub remote_has_public_ipv4: bool,
+    pub same_lan_subnet_missed: bool,
+    pub candidate_paths_count: u32,
+    pub rtt_min_ms: u32,
+    pub rtt_avg_ms: u32,
+    pub rtt_max_ms: u32,
+    pub jitter_ms: u32,
+    pub loss_percent: f32,
+    pub handshake_ms: u32,
+    pub downlink_mbps: f32,
+    pub probe_supported: bool,
+    pub host_target_fps: u32,
+    pub host_dynamic_res: bool,
+    pub host_screen_perm_ok: bool,
+    pub host_input_perm_ok: bool,
+    pub host_active_streams: u32,
+}
+
+fn diag_echo_pattern_512k() -> &'static [u8] {
+    static BUF: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    BUF.get_or_init(|| {
+        // Deterministic incompressible xorshift64 stream so middleboxes never inflate throughput via zero-compression
+        let mut out = vec![0u8; 512 * 1024];
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        for chunk in out.chunks_exact_mut(8) {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            chunk.copy_from_slice(&x.to_le_bytes());
+        }
+        out
+    })
+}
+
+type DiagWaiterMap =
+    Arc<std::sync::Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<pb::DiagProbeResponse>>>>;
+
 /// A live multiplexed QUIC session (used symmetrically by both Host and Client over LAN Quinn or WAN Iroh),
 /// with optional transparent WebRTC P2P data-plane upgrade (`str0m`) for browser clients.
 pub struct PeerSession {
@@ -372,9 +535,22 @@ pub struct PeerSession {
     dropped_pframe_windows: Arc<std::sync::Mutex<std::collections::HashSet<u32>>>,
     reset_on_next_idr_windows: Arc<std::sync::Mutex<std::collections::HashSet<u32>>>,
     idr_inflight: std::sync::atomic::AtomicBool,
+    host_diag: Arc<std::sync::RwLock<HostDiagSnapshot>>,
+    diag_waiters: DiagWaiterMap,
+    next_diag_probe_id: std::sync::atomic::AtomicU64,
+    peer_os: String,
+    peer_name: String,
 }
 
 impl PeerSession {
+    pub fn peer_os(&self) -> &str {
+        &self.peer_os
+    }
+
+    pub fn peer_name(&self) -> &str {
+        &self.peer_name
+    }
+
     pub fn link_telemetry(&self) -> LinkTelemetry {
         if let Ok(guard) = self.webrtc_bridge.read() {
             if let Some(handle) = guard.as_ref() {
@@ -384,6 +560,26 @@ impl PeerSession {
             }
         }
         self.backend.link_telemetry()
+    }
+
+    pub fn detailed_transport_metrics(&self) -> (LinkTelemetry, String, bool, u32, u64, u64) {
+        if let Ok(guard) = self.webrtc_bridge.read() {
+            if let Some(handle) = guard.as_ref() {
+                if let Some(tel) = handle.link_telemetry() {
+                    let is_v6 = tel.remote_addr.starts_with('[')
+                        || tel.remote_addr.matches(':').count() > 1;
+                    return (
+                        tel,
+                        "WebRTC P2P (UDP)".to_string(),
+                        is_v6,
+                        1,
+                        0,
+                        0,
+                    );
+                }
+            }
+        }
+        self.backend.detailed_transport_metrics()
     }
 
     pub fn is_webrtc_p2p_active(&self) -> bool {
@@ -398,6 +594,305 @@ impl PeerSession {
         match &self.backend {
             SessionBackend::Iroh(c) => Some(c),
             SessionBackend::Quinn(_) => None,
+        }
+    }
+
+    pub fn set_host_diag_snapshot(&self, snap: HostDiagSnapshot) {
+        if let Ok(mut guard) = self.host_diag.write() {
+            *guard = snap;
+        }
+    }
+
+    async fn send_single_diag_probe(
+        &self,
+        echo_bytes: u32,
+        timeout_dur: Duration,
+    ) -> Option<(Duration, pb::DiagProbeResponse)> {
+        let probe_id = self
+            .next_diag_probe_id
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if let Ok(mut guard) = self.diag_waiters.lock() {
+            guard.insert(probe_id, tx);
+        }
+        let now_us = crate::identity::now_epoch_ms() * 1000;
+        let req_env = pb::ControlEnvelope {
+            seq: probe_id,
+            payload: Some(pb::control_envelope::Payload::DiagProbeReq(
+                pb::DiagProbeRequest {
+                    probe_id,
+                    client_send_us: now_us,
+                    echo_bytes,
+                    uplink_padding: Vec::new(),
+                },
+            )),
+        };
+        let framed = match encode_control(&req_env) {
+            Ok(bytes) => Bytes::from(bytes),
+            Err(_) => {
+                if let Ok(mut guard) = self.diag_waiters.lock() {
+                    guard.remove(&probe_id);
+                }
+                return None;
+            }
+        };
+        let t0 = Instant::now();
+        if self.control_in_tx.send((framed, true)).await.is_err() {
+            if let Ok(mut guard) = self.diag_waiters.lock() {
+                guard.remove(&probe_id);
+            }
+            return None;
+        }
+        match tokio::time::timeout(timeout_dur, rx).await {
+            Ok(Ok(resp)) => Some((t0.elapsed(), resp)),
+            _ => {
+                if let Ok(mut guard) = self.diag_waiters.lock() {
+                    guard.remove(&probe_id);
+                }
+                None
+            }
+        }
+    }
+
+    /// Runs a non-disruptive end-to-end link health, latency, jitter, packet-loss, and Host->Client
+    /// video-direction throughput check over this `PeerSession`.
+    pub async fn run_link_diagnostics<F>(
+        self: &Arc<Self>,
+        is_live_session: bool,
+        handshake_ms: u32,
+        fallback_host_name: &str,
+        fallback_host_os: &str,
+        same_lan_candidate_present: bool,
+        mut on_progress: F,
+    ) -> LinkDiagReport
+    where
+        F: FnMut(&str),
+    {
+        // 1. On fresh standalone Iroh connections starting on Relay, allow ~750ms for parallel UDP/IPv6 hole-punch upgrade
+        if !is_live_session
+            && self.iroh_connection().is_some()
+            && self.link_telemetry().mode == LinkMode::WanRelay
+        {
+            on_progress("stage:path");
+            for _ in 0..5 {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                if self.link_telemetry().mode != LinkMode::WanRelay {
+                    break;
+                }
+            }
+        }
+
+        // 2. Latency & Jitter Sampling
+        on_progress("stage:latency");
+        let mut rtt_samples_ms: Vec<f64> = Vec::with_capacity(12);
+        let mut timed_out_probes: u32 = 0;
+        let mut total_probes_sent: u32 = 1;
+        let mut probe_supported = false;
+        let mut host_meta = HostDiagSnapshot {
+            host_name: fallback_host_name.to_string(),
+            host_os: fallback_host_os.to_string(),
+            ..HostDiagSnapshot::default()
+        };
+
+        if let Some((dt, first_resp)) = self
+            .send_single_diag_probe(64, Duration::from_millis(950))
+            .await
+        {
+            probe_supported = true;
+            rtt_samples_ms.push(dt.as_secs_f64() * 1000.0);
+            if !first_resp.host_name.is_empty() {
+                host_meta.host_name = first_resp.host_name;
+            }
+            if !first_resp.host_os.is_empty() {
+                host_meta.host_os = first_resp.host_os;
+            }
+            host_meta.active_streams = first_resp.active_streams;
+            host_meta.target_fps = if first_resp.target_fps > 0 {
+                first_resp.target_fps
+            } else {
+                45
+            };
+            host_meta.dynamic_res_enabled = first_resp.dynamic_res_enabled;
+            host_meta.has_screen_permission = first_resp.has_screen_permission;
+            host_meta.has_input_permission = first_resp.has_input_permission;
+            if !first_resp.host_nat_type.is_empty() {
+                host_meta.host_nat_type = first_resp.host_nat_type;
+            }
+            host_meta.host_has_ipv6 = first_resp.host_has_ipv6;
+
+            for _ in 0..9 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                total_probes_sent += 1;
+                if let Some((d, _)) = self
+                    .send_single_diag_probe(64, Duration::from_millis(900))
+                    .await
+                {
+                    rtt_samples_ms.push(d.as_secs_f64() * 1000.0);
+                } else {
+                    timed_out_probes += 1;
+                }
+            }
+        } else {
+            // Backward-compatible fallback for older v0.8.0-v0.8.3 Hosts without DiagProbeReq
+            for _ in 0..6 {
+                let rtt = self.link_telemetry().rtt_ms;
+                if rtt > 0 {
+                    rtt_samples_ms.push(rtt as f64);
+                }
+                tokio::time::sleep(Duration::from_millis(75)).await;
+            }
+        }
+
+        // 3. Video-Direction (Host -> Client) Bandwidth & QUIC Loss Burst
+        let (_, _, _, _, sent_before, lost_before) = self.detailed_transport_metrics();
+        let mut downlink_mbps: f32 = 0.0;
+
+        if probe_supported {
+            on_progress("stage:bandwidth");
+            let run_pipelined_burst = |sess: Arc<Self>, count: usize, chunk_bytes: u32| async move {
+                let t_start = Instant::now();
+                let mut tasks = Vec::with_capacity(count);
+                for _ in 0..count {
+                    let s = Arc::clone(&sess);
+                    tasks.push(tokio::spawn(async move {
+                        s.send_single_diag_probe(chunk_bytes, Duration::from_millis(2400))
+                            .await
+                            .map(|(_, r)| r.downlink_payload.len())
+                            .unwrap_or(0)
+                    }));
+                }
+                let mut rx_bytes: usize = 0;
+                for t in tasks {
+                    if let Ok(n) = t.await {
+                        rx_bytes += n;
+                    }
+                }
+                (rx_bytes, t_start.elapsed())
+            };
+
+            let (bytes1, dt1) = run_pipelined_burst(Arc::clone(self), 2, 131_072).await;
+            let mut best_mbps = if bytes1 > 0 && dt1.as_secs_f64() > 0.001 {
+                (bytes1 as f64 * 8.0) / (dt1.as_secs_f64() * 1_000_000.0)
+            } else {
+                0.0
+            };
+
+            if !is_live_session && bytes1 >= 200_000 && dt1 < Duration::from_millis(80) {
+                // Fast LAN / Fiber P2P: run a 4 x 384 KiB (1.5 MiB) burst so high-speed links saturate accurately
+                let (bytes2, dt2) = run_pipelined_burst(Arc::clone(self), 4, 393_216).await;
+                if bytes2 > 0 && dt2.as_secs_f64() > 0.001 {
+                    let mbps2 = (bytes2 as f64 * 8.0) / (dt2.as_secs_f64() * 1_000_000.0);
+                    best_mbps = best_mbps.max(mbps2);
+                }
+            } else if bytes1 >= 200_000 && dt1 < Duration::from_millis(340) {
+                // Moderate broadband or active live session: run a gentle 2 x 256 KiB (512 KiB) confirmation burst
+                let (bytes2, dt2) = run_pipelined_burst(Arc::clone(self), 2, 262_144).await;
+                if bytes2 > 0 && dt2.as_secs_f64() > 0.001 {
+                    let mbps2 = (bytes2 as f64 * 8.0) / (dt2.as_secs_f64() * 1_000_000.0);
+                    best_mbps = best_mbps.max(mbps2);
+                }
+            }
+            downlink_mbps = (best_mbps * 10.0).round() as f32 / 10.0;
+        }
+
+        // 4. Finalize Path, Loss & Local Environment
+        on_progress("stage:summary");
+        let (tel_after, proto_str, is_ipv6, cand_cnt, sent_after, lost_after) =
+            self.detailed_transport_metrics();
+
+        if rtt_samples_ms.is_empty() && tel_after.rtt_ms > 0 {
+            rtt_samples_ms.push(tel_after.rtt_ms as f64);
+        }
+
+        let (rtt_min_ms, rtt_avg_ms, rtt_max_ms, jitter_ms) = if rtt_samples_ms.is_empty() {
+            (0, 0, 0, 0)
+        } else {
+            let mut min_v = f64::MAX;
+            let mut max_v = 0.0f64;
+            let mut sum_v = 0.0f64;
+            let mut diff_sum = 0.0f64;
+            for (idx, &v) in rtt_samples_ms.iter().enumerate() {
+                if v < min_v {
+                    min_v = v;
+                }
+                if v > max_v {
+                    max_v = v;
+                }
+                sum_v += v;
+                if idx > 0 {
+                    diff_sum += (v - rtt_samples_ms[idx - 1]).abs();
+                }
+            }
+            let avg = sum_v / (rtt_samples_ms.len() as f64);
+            let jit = if rtt_samples_ms.len() > 1 {
+                diff_sum / ((rtt_samples_ms.len() - 1) as f64)
+            } else {
+                0.0
+            };
+            (
+                min_v.round().max(1.0) as u32,
+                avg.round().max(1.0) as u32,
+                max_v.round().max(1.0) as u32,
+                jit.round() as u32,
+            )
+        };
+
+        let delta_sent = sent_after.saturating_sub(sent_before);
+        let delta_lost = lost_after.saturating_sub(lost_before);
+        let quic_loss_pct = if delta_sent >= 15 {
+            (delta_lost as f32 / delta_sent as f32) * 100.0
+        } else if sent_after >= 15 {
+            (lost_after as f32 / sent_after as f32) * 100.0
+        } else {
+            0.0
+        };
+        let probe_timeout_pct = if probe_supported && total_probes_sent > 0 {
+            (timed_out_probes as f32 / total_probes_sent as f32) * 100.0
+        } else {
+            0.0
+        };
+        let loss_percent = ((quic_loss_pct.max(probe_timeout_pct) * 10.0).round() / 10.0).min(100.0);
+
+        let local_env = crate::wan::detect_local_network_env();
+        let same_lan_subnet_missed =
+            same_lan_candidate_present && tel_after.mode != LinkMode::Lan;
+        let inferred_remote_pub_v4 = (tel_after.mode == LinkMode::WanDirect && !is_ipv6)
+            || matches!(host_meta.host_nat_type.as_str(), "cone" | "symmetric");
+
+        LinkDiagReport {
+            ok: true,
+            error: String::new(),
+            is_live_session,
+            host_name: host_meta.host_name,
+            host_os: host_meta.host_os,
+            link_mode: tel_after.mode.as_str().to_string(),
+            transport_protocol: proto_str,
+            remote_addr: tel_after.remote_addr,
+            is_ipv6,
+            local_has_ipv6: local_env.has_global_ipv6,
+            local_tun_detected: local_env.tun_detected,
+            local_tun_interface: local_env.tun_interface,
+            local_proxy_detected: local_env.proxy_detected,
+            local_proxy_detail: local_env.proxy_detail,
+            local_nat_type: "unknown".to_string(),
+            remote_nat_type: host_meta.host_nat_type,
+            remote_has_ipv6: host_meta.host_has_ipv6 || is_ipv6,
+            remote_has_public_ipv4: inferred_remote_pub_v4,
+            same_lan_subnet_missed,
+            candidate_paths_count: cand_cnt,
+            rtt_min_ms,
+            rtt_avg_ms,
+            rtt_max_ms,
+            jitter_ms,
+            loss_percent,
+            handshake_ms,
+            downlink_mbps,
+            probe_supported,
+            host_target_fps: host_meta.target_fps,
+            host_dynamic_res: host_meta.dynamic_res_enabled,
+            host_screen_perm_ok: host_meta.has_screen_permission,
+            host_input_perm_ok: host_meta.has_input_permission,
+            host_active_streams: host_meta.active_streams,
         }
     }
 
@@ -913,7 +1408,19 @@ async fn complete_host_handshake(
     }
 
     let is_web_peer = hello.os.eq_ignore_ascii_case("web");
-    let (session, channels) = spawn_session_loops(guard.take(), ctrl_tx, ctrl_rx, is_web_peer);
+    let (session, channels) = spawn_session_loops(
+        guard.take(),
+        ctrl_tx,
+        ctrl_rx,
+        is_web_peer,
+        hello.os.clone(),
+        hello.device_name.clone(),
+    );
+    session.set_host_diag_snapshot(HostDiagSnapshot {
+        host_name: host_identity.device_name.clone(),
+        host_os: std::env::consts::OS.to_string(),
+        ..HostDiagSnapshot::default()
+    });
     Ok((session, channels, hello, verified_peer_key))
 }
 
@@ -951,9 +1458,25 @@ impl PendingClientTransport {
     /// Phase 2: Open the control bidirectional stream and perform `Hello` / `HelloAck`
     /// authentication on this single winning transport.
     pub async fn handshake(
+        self,
+        client_identity: &DeviceIdentity,
+        pairing_pin: &str,
+    ) -> Result<(
+        Arc<PeerSession>,
+        IncomingChannels,
+        pb::HelloAck,
+        Option<String>,
+        Option<String>,
+    )> {
+        self.handshake_with_options(client_identity, pairing_pin, false)
+            .await
+    }
+
+    pub async fn handshake_with_options(
         mut self,
         client_identity: &DeviceIdentity,
         pairing_pin: &str,
+        diagnostic_only: bool,
     ) -> Result<(
         Arc<PeerSession>,
         IncomingChannels,
@@ -989,6 +1512,7 @@ impl PendingClientTransport {
             ctrl_rx,
             client_identity,
             pairing_pin,
+            diagnostic_only,
         )
         .await?;
 
@@ -1092,8 +1616,33 @@ pub async fn connect_to_host_pinned(
     Option<String>,
     Option<String>,
 )> {
+    connect_to_host_pinned_with_options(
+        client_identity,
+        host_addr,
+        pairing_pin,
+        expected_cert_fingerprint,
+        false,
+    )
+    .await
+}
+
+pub async fn connect_to_host_pinned_with_options(
+    client_identity: &DeviceIdentity,
+    host_addr: SocketAddr,
+    pairing_pin: &str,
+    expected_cert_fingerprint: Option<String>,
+    diagnostic_only: bool,
+) -> Result<(
+    Arc<PeerSession>,
+    IncomingChannels,
+    pb::HelloAck,
+    Option<String>,
+    Option<String>,
+)> {
     let pending = dial_host_pinned(host_addr, expected_cert_fingerprint).await?;
-    pending.handshake(client_identity, pairing_pin).await
+    pending
+        .handshake_with_options(client_identity, pairing_pin, diagnostic_only)
+        .await
 }
 
 /// Phase 1: Dial an `iroh` P2P/Relay transport without sending `Hello`.
@@ -1229,6 +1778,7 @@ async fn complete_client_handshake(
     mut ctrl_rx: BackendRecvStream,
     client_identity: &DeviceIdentity,
     pairing_pin: &str,
+    diagnostic_only: bool,
 ) -> Result<(
     Arc<PeerSession>,
     IncomingChannels,
@@ -1246,6 +1796,7 @@ async fn complete_client_handshake(
             os: std::env::consts::OS.to_string(),
             pairing_pin: pairing_pin.to_string(),
             public_key: client_proof,
+            diagnostic_only,
         })),
     };
     ctrl_tx.write_all(&encode_control(&hello)?).await?;
@@ -1265,7 +1816,14 @@ async fn complete_client_handshake(
     }
 
     let verified_host_pk = verify_channel_auth_proof(&ack.public_key, &ack.device_id, guard.backend());
-    let (session, channels) = spawn_session_loops(guard.take(), ctrl_tx, ctrl_rx, false);
+    let (session, channels) = spawn_session_loops(
+        guard.take(),
+        ctrl_tx,
+        ctrl_rx,
+        false,
+        ack.os.clone(),
+        ack.device_name.clone(),
+    );
     Ok((session, channels, ack, verified_host_pk))
 }
 
@@ -1274,6 +1832,8 @@ fn spawn_session_loops(
     mut control_tx: BackendSendStream,
     mut control_rx: BackendRecvStream,
     is_web_host_peer: bool,
+    peer_os: String,
+    peer_name: String,
 ) -> (Arc<PeerSession>, IncomingChannels) {
     let (ctrl_out_tx, ctrl_out_rx) = mpsc::channel::<pb::ControlEnvelope>(256);
     let (vid_out_tx, vid_out_rx) = mpsc::channel::<VideoFrame>(48);
@@ -1285,6 +1845,10 @@ fn spawn_session_loops(
     let reset_on_next_idr_windows = Arc::new(std::sync::Mutex::new(std::collections::HashSet::<u32>::new()));
     let webrtc_bridge: Arc<std::sync::RwLock<Option<WebRtcBridgeHandle>>> =
         Arc::new(std::sync::RwLock::new(None));
+    let host_diag: Arc<std::sync::RwLock<HostDiagSnapshot>> =
+        Arc::new(std::sync::RwLock::new(HostDiagSnapshot::default()));
+    let diag_waiters: DiagWaiterMap =
+        Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
     let webrtc_hold_until: Arc<std::sync::Mutex<Option<Instant>>> = Arc::new(
         std::sync::Mutex::new(if is_web_host_peer {
             Some(Instant::now() + Duration::from_millis(1600))
@@ -1538,8 +2102,11 @@ fn spawn_session_loops(
         }
     });
 
-    // Control stream reader (intercepts internal `WebRtcSignal` upgrades transparently for all Hosts)
+    // Control stream reader (intercepts internal `WebRtcSignal` upgrades & `DiagProbe` checks transparently)
     let ctrl_out_tx_blob = ctrl_out_tx.clone();
+    let ctrl_in_tx_for_diag = ctrl_in_tx.clone();
+    let host_diag_for_rx = Arc::clone(&host_diag);
+    let diag_waiters_for_rx = Arc::clone(&diag_waiters);
     let bridge_for_ctrl_rx = Arc::clone(&webrtc_bridge);
     let hold_for_ctrl_rx = Arc::clone(&webrtc_hold_until);
     let pending_ice_buf: Arc<std::sync::Mutex<Vec<String>>> =
@@ -1548,6 +2115,58 @@ fn spawn_session_loops(
         loop {
             match read_control_frame(&mut control_rx).await {
                 Ok(env) => {
+                    match &env.payload {
+                        Some(pb::control_envelope::Payload::DiagProbeReq(req)) => {
+                            let echo_len = (req.echo_bytes as usize).min(512 * 1024);
+                            let payload_bytes = if echo_len == 0 {
+                                Vec::new()
+                            } else {
+                                diag_echo_pattern_512k()[..echo_len].to_vec()
+                            };
+                            let snap = host_diag_for_rx
+                                .read()
+                                .map(|g| g.clone())
+                                .unwrap_or_default();
+                            let resp_env = pb::ControlEnvelope {
+                                seq: env.seq,
+                                payload: Some(pb::control_envelope::Payload::DiagProbeResp(
+                                    pb::DiagProbeResponse {
+                                        probe_id: req.probe_id,
+                                        client_send_us: req.client_send_us,
+                                        host_os: snap.host_os,
+                                        host_name: snap.host_name,
+                                        active_streams: snap.active_streams,
+                                        target_fps: snap.target_fps,
+                                        dynamic_res_enabled: snap.dynamic_res_enabled,
+                                        has_screen_permission: snap.has_screen_permission,
+                                        has_input_permission: snap.has_input_permission,
+                                        downlink_payload: payload_bytes,
+                                        host_nat_type: snap.host_nat_type,
+                                        host_has_ipv6: snap.host_has_ipv6,
+                                    },
+                                )),
+                            };
+                            if let Ok(encoded) = encode_control(&resp_env) {
+                                let tx = ctrl_in_tx_for_diag.clone();
+                                let framed = Bytes::from(encoded);
+                                tokio::spawn(async move {
+                                    let _ = tx.send((framed, true)).await;
+                                });
+                            }
+                            continue;
+                        }
+                        Some(pb::control_envelope::Payload::DiagProbeResp(resp)) => {
+                            let waiter = diag_waiters_for_rx
+                                .lock()
+                                .ok()
+                                .and_then(|mut g| g.remove(&resp.probe_id));
+                            if let Some(w) = waiter {
+                                let _ = w.send(resp.clone());
+                            }
+                            continue;
+                        }
+                        _ => {}
+                    }
                     if let Some(pb::control_envelope::Payload::WebrtcSignal(sig)) = &env.payload {
                         match pb::web_rtc_signal::Kind::try_from(sig.kind) {
                             Ok(pb::web_rtc_signal::Kind::Offer) => {
@@ -1704,6 +2323,11 @@ fn spawn_session_loops(
         dropped_pframe_windows,
         reset_on_next_idr_windows,
         idr_inflight: std::sync::atomic::AtomicBool::new(false),
+        host_diag,
+        diag_waiters,
+        next_diag_probe_id: std::sync::atomic::AtomicU64::new(1),
+        peer_os,
+        peer_name,
     });
 
     (

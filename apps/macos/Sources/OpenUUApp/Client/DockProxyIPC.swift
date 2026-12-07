@@ -133,6 +133,7 @@ struct ProxyToParentControl: Codable, Sendable {
         case reopenRequested
         case openMainPanel
         case firstWindowShown
+        case videoTelemetry
         case debugLog
         case willTerminate
     }
@@ -159,6 +160,7 @@ struct ProxyToParentControl: Codable, Sendable {
     var text: String? = nil
     var filePaths: [String]? = nil
     var blobID: String? = nil
+    var telemetry: VideoStreamTelemetry? = nil
 }
 
 enum DockProxyWireCodec {

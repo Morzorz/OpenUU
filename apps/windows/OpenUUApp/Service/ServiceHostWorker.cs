@@ -35,6 +35,7 @@ public sealed class ServiceHostWorker : IDisposable
 
     private readonly OpenUUBridge _hostBridge;
     private readonly MultiWindowCaptureManager _captureManager = new();
+    private readonly MobileViewportCoordinator _mobileViewport = new();
     private readonly InputInjector _inputInjector = new();
     private readonly SleepPreventer _sleepPreventer = new();
     private readonly ClipboardSyncManager _clipboardSync = new();
@@ -203,7 +204,19 @@ public sealed class ServiceHostWorker : IDisposable
         {
             _activeStreamCount = items.Count;
             _hostBridge.SendWindowTopology(items);
+            var firstNormal = items.FirstOrDefault(i => i.Kind == 0);
+            if (firstNormal != null && _mobileViewport.CurrentSpec is { Enabled: true, TargetWindowId: 0 })
+            {
+                uint adopted = firstNormal.WindowId;
+                _ = Task.Run(() =>
+                {
+                    _mobileViewport.FitNewlyAdoptedWindowIfNeeded(adopted);
+                    _dispatcher.BeginInvoke(() => _captureManager.SyncNow());
+                });
+            }
         };
+        _mobileViewport.OnWindowFitted = wid => _dispatcher.BeginInvoke(() => _captureManager.RequestKeyframe(wid));
+        _inputInjector.OnBeforeCloseWindow = wid => _mobileViewport.RestoreBeforeClosing(wid);
         _captureManager.OnStatus = msg =>
         {
             _dispatcher.BeginInvoke(() => _lastStatusLog = L10n.F("host.log_prefix", msg));
@@ -259,6 +272,7 @@ public sealed class ServiceHostWorker : IDisposable
 
                 if (msg.StartsWith("client connected:", StringComparison.OrdinalIgnoreCase))
                 {
+                    _mobileViewport.CancelDisconnectGrace();
                     _clientRequestedAudioEnabled = true;
                     _clientRequestedMuteHost = null;
                     _captureManager.ClientQuality = new();
@@ -322,13 +336,46 @@ public sealed class ServiceHostWorker : IDisposable
                 }
                 case "list_apps_req":
                 {
-                    _dispatcher.BeginInvoke(PushHostAppListToClient);
+                    bool includeInstalled = evt.IncludeInstalled ?? false;
+                    _dispatcher.BeginInvoke(() => PushHostAppListToClient(includeInstalled));
+                    break;
+                }
+                case "mobile_viewport":
+                {
+                    _ = Task.Run(() =>
+                    {
+                        _mobileViewport.HandleViewportRequest(evt);
+                        _dispatcher.BeginInvoke(() =>
+                        {
+                            _captureManager.SyncNow();
+                            if ((evt.FontZoomDelta ?? 0) != 0)
+                                PushHostAppListToClient(includeInstalled: false);
+                        });
+                    });
+                    break;
+                }
+                case "app_action":
+                {
+                    int action = evt.Action ?? 0;
+                    string bid = evt.BundleId ?? "";
+                    uint pid = evt.Pid ?? 0;
+                    uint wid = evt.WindowId ?? 0;
+                    _ = Task.Run(() =>
+                    {
+                        WindowCatalog.ExecuteAppAction(action, bid, pid, wid, _captureManager, _mobileViewport);
+                        _dispatcher.BeginInvoke(() => PushHostAppListToClient(includeInstalled: false));
+                    });
                     break;
                 }
                 case "start_session":
                 {
                     string bid = evt.BundleId ?? "";
-                    _dispatcher.BeginInvoke(() => _captureManager.AddSharedApp(bid));
+                    uint wid = evt.WindowId ?? 0;
+                    _dispatcher.BeginInvoke(() =>
+                    {
+                        if (wid != 0) _captureManager.FocusAndShareSpecificWindow(bid, wid);
+                        else _captureManager.AddSharedApp(bid);
+                    });
                     break;
                 }
                 case "stop_session":
@@ -420,6 +467,13 @@ public sealed class ServiceHostWorker : IDisposable
         ServiceHostConfigStore.Save(_configPath, _cfg);
 
         _isHostRunning = true;
+        _hostBridge.UpdateHostDiagState(
+            activeStreams: (uint)Math.Max(0, _activeStreamCount),
+            targetFps: (uint)Math.Max(15, _cfg.TargetFps),
+            dynamicResEnabled: _cfg.DynamicRes,
+            hasScreenPermission: true,
+            hasInputPermission: true
+        );
         if (_cfg.PreventDisplaySleep)
             _sleepPreventer.SetEnabled(true);
         RefreshIdentitySnapshot();
@@ -430,6 +484,7 @@ public sealed class ServiceHostWorker : IDisposable
     private void StopHostInternal()
     {
         if (!_isHostRunning) return;
+        _mobileViewport.RestoreAll();
         _captureManager.StopAll();
         _notificationMonitor.Stop();
         _clipboardSync.Stop();
@@ -449,6 +504,8 @@ public sealed class ServiceHostWorker : IDisposable
         _captureManager.StopAll();
         _activeStreamCount = 0;
         _hostBridge.SendWindowTopology(Array.Empty<WindowTopologyItem>());
+        if (_mobileViewport.CurrentSpec?.Enabled == true)
+            _mobileViewport.ScheduleDisconnectGraceRestore(TimeSpan.FromSeconds(15));
         _lastStatusLog = L10n.T("state.host_streams_stopped");
     }
 
@@ -461,14 +518,16 @@ public sealed class ServiceHostWorker : IDisposable
             _rawCoordStatus = snap.CoordStatus;
     }
 
-    private void PushHostAppListToClient()
+    private void PushHostAppListToClient() => PushHostAppListToClient(includeInstalled: false);
+
+    private void PushHostAppListToClient(bool includeInstalled)
     {
         _ = Task.Run(async () =>
         {
             await _appListPushGate.WaitAsync().ConfigureAwait(false);
             try
             {
-                var apps = WindowCatalog.BuildHostAppSummaries();
+                var apps = WindowCatalog.BuildHostAppSummaries(includeInstalled, _mobileViewport);
                 _hostBridge.SendAppList(apps);
                 OpenUULogger.Shared.Info("HOST", $"sent app list count={apps.Count} system={_runningAsSystem}");
                 _ = _dispatcher.BeginInvoke(() =>

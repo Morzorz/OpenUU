@@ -86,6 +86,33 @@ object OpenUUNativeBridge {
     external fun nativeRequestAppList(handle: Long): Int
 
     @JvmStatic
+    external fun nativeRequestAppListEx(handle: Long, includeInstalled: Boolean): Int
+
+    @JvmStatic
+    external fun nativeSendMobileViewport(
+        handle: Long,
+        enabled: Boolean,
+        canvasWidthPt: Float,
+        canvasHeightPt: Float,
+        devicePixelRatio: Float,
+        preferredBaseWidth: Int,
+        deviceKind: String,
+        targetWindowId: Int,
+        fontZoomDelta: Int,
+        hasDefaultZoomOverride: Boolean,
+        defaultZoomSteps: Int
+    ): Int
+
+    @JvmStatic
+    external fun nativeSendAppAction(
+        handle: Long,
+        action: Int,
+        bundleId: String,
+        pid: Int,
+        windowId: Int
+    ): Int
+
+    @JvmStatic
     external fun nativeStartRemoteSession(handle: Long, bundleId: String, windowId: Int): Int
 
     @JvmStatic
@@ -113,6 +140,20 @@ object OpenUUNativeBridge {
         deltaY: Float,
         isContinuous: Boolean,
         modifiers: Int
+    ): Int
+
+    @JvmStatic
+    external fun nativeSendScrollEventPhased(
+        handle: Long,
+        windowId: Int,
+        x: Float,
+        y: Float,
+        deltaX: Float,
+        deltaY: Float,
+        isContinuous: Boolean,
+        modifiers: Int,
+        scrollPhase: Int,
+        momentumPhase: Int
     ): Int
 
     @JvmStatic

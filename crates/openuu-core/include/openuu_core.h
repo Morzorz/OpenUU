@@ -136,6 +136,42 @@ int32_t openuu_probe_devices_online(
 /// Disconnect current active session (Host client or Client connection).
 void openuu_disconnect(OpenUURuntime *rt);
 
+/// Update Host-side diagnostic metadata (permissions, target FPS, dynamic resolution, active stream count)
+/// reported to Clients during Link Health Diagnostics.
+int32_t openuu_update_host_diag_state(
+    OpenUURuntime *rt,
+    uint32_t active_streams,
+    uint32_t target_fps,
+    bool dynamic_res_enabled,
+    bool has_screen_permission,
+    bool has_input_permission
+);
+
+/// Run non-disruptive Link Health Diagnostics on `rt`'s currently connected live `PeerSession`.
+/// Emits progress step strings via `on_progress` and final `LinkDiagReport` JSON via `on_result`.
+int32_t openuu_diagnose_active_session(
+    OpenUURuntime *rt,
+    OpenUUStatusCallback on_progress,
+    OpenUUStatusCallback on_result,
+    void *user_ctx
+);
+
+/// Run standalone 5-layer Link Health Diagnostics against `target` using `pin` (with `diagnostic_only = true`,
+/// so neither local sessions nor any active controller on the remote Host are disconnected).
+/// Emits progress step strings via `on_progress` and final `LinkDiagReport` JSON via `on_result`.
+int32_t openuu_diagnose_target(
+    OpenUURuntime *rt,
+    const char *target,
+    uint16_t default_port,
+    const char *pin,
+    OpenUUStatusCallback on_progress,
+    OpenUUStatusCallback on_result,
+    void *user_ctx
+);
+
+/// Cancel any in-flight standalone or active link diagnostic task on `rt`.
+void openuu_cancel_diagnosis(OpenUURuntime *rt);
+
 /// Stop Host QUIC server, unregister mDNS, and disconnect any connected client.
 void openuu_stop_host(OpenUURuntime *rt);
 
@@ -214,6 +250,22 @@ int32_t openuu_send_scroll_event(
     float delta_y,
     bool is_continuous,
     uint32_t modifiers
+);
+
+/// Send a continuous pixel scroll event with explicit scroll & momentum phases (Client -> Host).
+/// `scroll_phase`: 0=none, 1=began, 2=changed, 4=ended.
+/// `momentum_phase`: 0=none, 1=begin, 2=continue, 3=end.
+int32_t openuu_send_scroll_event_phased(
+    OpenUURuntime *rt,
+    uint32_t window_id,
+    float x,
+    float y,
+    float delta_x,
+    float delta_y,
+    bool is_continuous,
+    uint32_t modifiers,
+    uint32_t scroll_phase,
+    uint32_t momentum_phase
 );
 
 /// Send a keyboard event (Client -> Host).
@@ -310,6 +362,34 @@ int32_t openuu_cancel_file_blob(const char *blob_id);
 
 /// Request list of running apps/windows from Host (Client -> Host).
 int32_t openuu_request_app_list(OpenUURuntime *rt);
+
+/// Request list of running apps/windows and optionally installed (unopened) apps from Host (Client -> Host).
+int32_t openuu_request_app_list_ex(OpenUURuntime *rt, bool include_installed);
+
+/// Send Snug-style mobile viewport fitting & font zoom specification to Host (Client -> Host).
+int32_t openuu_send_mobile_viewport(
+    OpenUURuntime *rt,
+    bool enabled,
+    float canvas_width_pt,
+    float canvas_height_pt,
+    float device_pixel_ratio,
+    uint32_t preferred_base_width,
+    const char *device_kind,
+    uint32_t target_window_id,
+    int32_t font_zoom_delta,
+    bool has_default_zoom_override,
+    int32_t default_zoom_steps
+);
+
+/// Request Host to perform an app/window lifecycle action (Client -> Host).
+/// `action`: 0=LAUNCH_OR_ACTIVATE, 1=NEW_WINDOW, 2=CLOSE_WINDOW, 3=QUIT_APP, 4=FORCE_QUIT_APP.
+int32_t openuu_send_app_action(
+    OpenUURuntime *rt,
+    int32_t action,
+    const char *bundle_id,
+    uint32_t pid,
+    uint32_t window_id
+);
 
 /// Send list of running apps/windows as JSON array (Host -> Client).
 /// Format: [{"bundle_id":"com.tencent.xinWeChat","name":"WeChat","pid":123,"window_count":1}]

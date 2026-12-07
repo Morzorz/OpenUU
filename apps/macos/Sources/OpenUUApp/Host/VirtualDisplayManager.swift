@@ -21,6 +21,12 @@ final class VirtualDisplayManager {
     private var movedWindows: [CGWindowID: MovedWindow] = [:]
     private var knownSharedPIDs: Set<pid_t> = []
     private let displayQueue = DispatchQueue(label: "ren.onekb.openuu.virtual-display")
+    private(set) var isMobileViewportActive: Bool = false
+    private var mobileIsPortrait: Bool?
+    private var mobileRegisteredWidths: [Int] = []
+    private var mobileRegisteredAspect: Double = 0
+    /// Top margin reserved on mobile virtual displays for the display's menu bar so the captured window itself gets full target height.
+    nonisolated static let mobileMenuBarAllowance: Int = 44
 
     /// Notified (on the main actor) whenever the virtual display is created (id) or destroyed (0).
     var onDisplayIDChanged: ((CGDirectDisplayID) -> Void)?
@@ -147,6 +153,10 @@ final class VirtualDisplayManager {
         let snapshot = movedWindows
         let pidsSnapshot = knownSharedPIDs
         let oldID = displayID
+        isMobileViewportActive = false
+        mobileIsPortrait = nil
+        mobileRegisteredWidths.removeAll()
+        mobileRegisteredAspect = 0
         returnAllWindowsToMainDisplay()
         virtualDisplayObject = nil
         displayID = 0
@@ -431,5 +441,167 @@ final class VirtualDisplayManager {
         typealias InitFunc = @convention(c) (UnsafeMutableRawPointer, Selector, UInt32, UInt32, Double) -> Unmanaged<AnyObject>?
         let fn = unsafeBitCast(methodIMP, to: InitFunc.self)
         return fn(allocUnmanaged.toOpaque(), sel, width, height, refreshRate)?.takeRetainedValue() as? NSObject
+    }
+
+    // MARK: - Snug-Style Dynamic 2x HiDPI Mobile Virtual Display
+
+    /// Ensures a `2× HiDPI` virtual display matching `aspectRatio` (`height / width`) with `ladderWidths`
+    /// is online and switched to `targetWidth` (logical points), positioned away from any left/right Dock.
+    func ensureMobileVirtualDisplay(
+        isPortrait: Bool,
+        ladderWidths: [Int],
+        aspectRatio: Double,
+        targetWidth: Int,
+        timeout: TimeInterval = 3.0
+    ) async -> Bool {
+        guard !ladderWidths.isEmpty,
+              let descClass = NSClassFromString("CGVirtualDisplayDescriptor") as? NSObject.Type,
+              let displayClass = NSClassFromString("CGVirtualDisplay") as? NSObject.Type,
+              let settingsClass = NSClassFromString("CGVirtualDisplaySettings") as? NSObject.Type,
+              let modeClass = NSClassFromString("CGVirtualDisplayMode") as? NSObject.Type else {
+            return false
+        }
+
+        let needsRecreate = !isActive || !isMobileViewportActive || mobileIsPortrait != isPortrait
+        if needsRecreate {
+            if isActive {
+                virtualDisplayObject = nil
+                displayID = 0
+                try? await Task.sleep(for: .milliseconds(90))
+            }
+
+            let desc = descClass.init()
+            desc.setValue("OpenUU Virtual Display", forKey: "name")
+            if isPortrait {
+                desc.setValue(NSNumber(value: 2160), forKey: "maxPixelsWide")
+                desc.setValue(NSNumber(value: 4600), forKey: "maxPixelsHigh")
+                desc.setValue(NSValue(size: NSSize(width: 180, height: 380)), forKey: "sizeInMillimeters")
+                desc.setValue(NSNumber(value: 0x0012), forKey: "productID")
+                desc.setValue(NSNumber(value: 0x0012), forKey: "serialNum")
+            } else {
+                desc.setValue(NSNumber(value: 6144), forKey: "maxPixelsWide")
+                desc.setValue(NSNumber(value: 3840), forKey: "maxPixelsHigh")
+                desc.setValue(NSValue(size: NSSize(width: 520, height: 325)), forKey: "sizeInMillimeters")
+                desc.setValue(NSNumber(value: 0x0013), forKey: "productID")
+                desc.setValue(NSNumber(value: 0x0013), forKey: "serialNum")
+            }
+            desc.setValue(NSNumber(value: 0xC4A3), forKey: "vendorID")
+            desc.setValue(NSValue(point: NSPoint(x: 0.3127, y: 0.3290)), forKey: "whitePoint")
+            desc.setValue(NSValue(point: NSPoint(x: 0.64, y: 0.33)), forKey: "redPrimary")
+            desc.setValue(NSValue(point: NSPoint(x: 0.30, y: 0.60)), forKey: "greenPrimary")
+            desc.setValue(NSValue(point: NSPoint(x: 0.15, y: 0.06)), forKey: "bluePrimary")
+            desc.setValue(displayQueue, forKey: "queue")
+
+            let initSel = NSSelectorFromString("initWithDescriptor:")
+            guard let allocUnmanaged = displayClass.perform(NSSelectorFromString("alloc")) else {
+                return false
+            }
+            guard displayClass.instancesRespond(to: initSel),
+                  let initIMP = class_getMethodImplementation(displayClass, initSel) else {
+                allocUnmanaged.release()
+                return false
+            }
+            typealias InitDescFunc = @convention(c) (UnsafeMutableRawPointer, Selector, AnyObject) -> Unmanaged<AnyObject>?
+            let initFn = unsafeBitCast(initIMP, to: InitDescFunc.self)
+            guard let createdUnmanaged = initFn(allocUnmanaged.toOpaque(), initSel, desc),
+                  let created = createdUnmanaged.takeRetainedValue() as? NSObject,
+                  let idNum = created.value(forKey: "displayID") as? NSNumber,
+                  idNum.uint32Value != 0 else {
+                return false
+            }
+
+            self.virtualDisplayObject = created
+            self.isMobileViewportActive = true
+            self.mobileIsPortrait = isPortrait
+            self.mobileRegisteredWidths = []
+            self.mobileRegisteredAspect = 0
+            self.displayID = CGDirectDisplayID(idNum.uint32Value)
+        }
+
+        guard let vdObj = virtualDisplayObject else { return false }
+
+        let aspectChanged = abs(mobileRegisteredAspect - aspectRatio) > 0.004
+        if needsRecreate || aspectChanged || mobileRegisteredWidths != ladderWidths {
+            // Register widest mode first so WindowServer always brings the virtual display online immediately.
+            let modes: [NSObject] = ladderWidths.reversed().compactMap { w in
+                let h = Int((Double(w) * aspectRatio).rounded()) + Self.mobileMenuBarAllowance
+                return createDisplayMode(
+                    modeClass: modeClass,
+                    width: UInt32(max(w, 320)),
+                    height: UInt32(max(h, 320)),
+                    refreshRate: 60.0
+                )
+            }
+            let settings = settingsClass.init()
+            settings.setValue(NSNumber(value: 1), forKey: "hiDPI")
+            settings.setValue(modes, forKey: "modes")
+
+            let applySel = NSSelectorFromString("applySettings:")
+            if vdObj.responds(to: applySel), let applyIMP = vdObj.method(for: applySel) {
+                typealias ApplySettingsFunc = @convention(c) (AnyObject, Selector, AnyObject) -> ObjCBool
+                let applyFn = unsafeBitCast(applyIMP, to: ApplySettingsFunc.self)
+                _ = applyFn(vdObj, applySel, settings)
+            }
+            mobileRegisteredWidths = ladderWidths
+            mobileRegisteredAspect = aspectRatio
+        }
+
+        let deadline = Date().addingTimeInterval(timeout)
+        while displayBounds == nil, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(45))
+        }
+        guard displayBounds != nil else { return false }
+
+        switchVirtualDisplayWidth(to: targetWidth)
+        keepDockAwayFromVirtualDisplay()
+        return true
+    }
+
+    func switchVirtualDisplayWidth(to targetWidth: Int) {
+        guard displayID != 0 else { return }
+        if let cur = CGDisplayCopyDisplayMode(displayID),
+           abs(cur.width - targetWidth) <= 2,
+           cur.pixelWidth >= targetWidth * 2 - 4 {
+            return
+        }
+        let opts = [kCGDisplayShowDuplicateLowResolutionModes as String: kCFBooleanTrue] as CFDictionary
+        guard let allModes = CGDisplayCopyAllDisplayModes(displayID, opts) as? [CGDisplayMode] else { return }
+        let hiDPIModes = allModes.filter { $0.pixelWidth >= $0.width * 2 - 2 }
+        let pool = hiDPIModes.isEmpty ? allModes : hiDPIModes
+        guard let best = pool.min(by: { abs($0.width - targetWidth) < abs($1.width - targetWidth) }) else {
+            return
+        }
+        var config: CGDisplayConfigRef?
+        if CGBeginDisplayConfiguration(&config) == .success, let config {
+            CGConfigureDisplayWithDisplayMode(config, displayID, best, nil)
+            CGCompleteDisplayConfiguration(config, .forSession)
+        }
+    }
+
+    /// Prevents left/right macOS Dock from migrating onto the virtual display by placing the virtual display
+    /// on the opposite horizontal edge of the physical display cluster.
+    private func keepDockAwayFromVirtualDisplay() {
+        guard displayID != 0, let vb = displayBounds else { return }
+        let dockSide = (UserDefaults(suiteName: "com.apple.dock")?.string(forKey: "orientation") ?? "bottom").lowercased()
+        let physical = Self.physicalDisplayBounds(excluding: displayID)
+        guard !physical.isEmpty else { return }
+        let mainB = CGDisplayBounds(CGMainDisplayID())
+
+        let desiredOrigin: CGPoint
+        if dockSide == "right" {
+            let minX = physical.map(\.minX).min() ?? mainB.minX
+            desiredOrigin = CGPoint(x: minX - vb.width, y: mainB.minY)
+        } else {
+            let maxX = physical.map(\.maxX).max() ?? mainB.maxX
+            desiredOrigin = CGPoint(x: maxX, y: mainB.minY)
+        }
+        if abs(vb.minX - desiredOrigin.x) < 4 && abs(vb.minY - desiredOrigin.y) < 4 {
+            return
+        }
+        var config: CGDisplayConfigRef?
+        if CGBeginDisplayConfiguration(&config) == .success, let config {
+            CGConfigureDisplayOrigin(config, displayID, Int32(desiredOrigin.x.rounded()), Int32(desiredOrigin.y.rounded()))
+            CGCompleteDisplayConfiguration(config, .forSession)
+        }
     }
 }

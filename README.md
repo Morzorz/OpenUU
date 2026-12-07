@@ -80,12 +80,12 @@ What that looks like day to day:
 | Gesture | Action |
 | :--- | :--- |
 | **Tap / double-tap** | Left-click / double-click |
-| **Long-press until the haptic, then drag** | Left-button drag (move windows, select text, drag files; works while zoomed) |
+| **One-finger swipe (Touch Fit Mode)** | Native 1:1 inertial pixel scrolling (tap while coasting brakes immediately without clicking) |
+| **Long-press until the haptic, then drag** | Left-button drag (select text, move windows, drag sliders/files; works while zoomed) |
 | **Long-press and release / two-finger tap** | Right-click |
-| **Two-finger pinch** | Zoom `1.0×` – `5.0×` and pan |
-| **Two-finger vertical drag** | Scroll |
+| **Two-finger pinch & drag** | Zoom `1.0×` – `5.0×`; while zoomed in Touch Fit Mode, two-finger drag pans the viewport while one-finger keeps scrolling |
 | **Three-finger tap** | Show or hide the keyboard and shortcut bar |
-| **Three-finger vertical swipe** | Show or hide the floating quick-action pill |
+| **Three-finger vertical swipe** | Show or hide the top window bar / toggle fullscreen |
 
 </details>
 
@@ -166,7 +166,7 @@ Install `OpenUU-*-iOS-unsigned.ipa` with **AltStore**, **SideStore**, **Sideload
 
 - **60 FPS hardware video and remote audio.** H.264 / HEVC hardware encode and decode up to **60 FPS**, with no paid tiers. 48 kHz stereo audio without a virtual audio driver.
 - **Direct Connection Racing.** Hosts on the same LAN are discovered automatically. Over the internet OpenUU races **LAN QUIC → public IPv6 / port-forward → P2P NAT traversal (WebRTC P2P in the browser) → encrypted relay**. It reads LAN addresses straight from the OS network interfaces, so a TUN/VPN proxy such as Clash or Surge doesn't hide them.
-- **Phone and tablet controls.** Context menus and popups render in place even in Single-App Window Mode. New child windows get focus automatically, and a landscape tab bar lets you switch between them (`×` closes only that remote window). Fit / Fill, direct touch or virtual trackpad, `1×–5×` pinch zoom, and photo/file sending.
+- **Phone and tablet Touch Fit Mode.** On iOS, Android and mobile browsers, **Touch Fit Mode** automatically resizes the active macOS or Windows app window to match your phone or tablet's exact canvas aspect ratio (`2× HiDPI` virtual display on macOS, driverless proportional fitting on Windows) with zero black bars, auto-enlarges terminal and code-editor fonts (`A−/A+`), and crash-safely restores every desktop window's original frame and font size on exit. Scroll naturally with one-finger 60/120 Hz inertia (tap while coasting to stop without clicking), long-press and drag to select text, switch freely to virtual trackpad or classic direct touch, and launch or manage any running or installed app from the App Library (pinned apps, MRU order, per-app windows, and Pinyin search). Context menus and popups render in place, new child windows auto-focus, and `1×–5×` pinch zoom + file sending are built in.
 - **Cross-OS shortcuts.** `Ctrl` and `⌘ Command` map automatically between macOS and Windows.
 - **10 languages, Stable and Beta channels.** The four native clients and the website speak Simplified Chinese, Traditional Chinese, English, Japanese, Korean, German, Spanish, French, Portuguese (Brazil) and Russian, switchable without a restart. The Web Client is in Simplified Chinese and English. Pick the **Stable** or **Beta** update channel in Settings.
 - **End-to-end security.** TLS 1.3 with Ed25519 channel-bound authentication, a zero-knowledge PIN proof (WebRTC DTLS in the browser), lockout after repeated wrong passwords, trusted-device lists, and optional virtual display isolation.

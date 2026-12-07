@@ -140,16 +140,25 @@ struct RemoteWorkspaceContainer: View {
                                     clickCount: clickCount
                                 )
                             },
-                            onScrollEvent: { nx, ny, dx, dy in
-                                viewModel.sendScrollNormalized(nx: nx, ny: ny, deltaX: dx, deltaY: dy)
+                            onScrollEvent: { nx, ny, dx, dy, scrollPhase, momentumPhase in
+                                viewModel.sendScrollNormalized(
+                                    nx: nx,
+                                    ny: ny,
+                                    deltaX: dx,
+                                    deltaY: dy,
+                                    scrollPhase: scrollPhase,
+                                    momentumPhase: momentumPhase
+                                )
                             },
-                            onPopoverScrollEvent: { winID, lx, ly, dx, dy in
+                            onPopoverScrollEvent: { winID, lx, ly, dx, dy, scrollPhase, momentumPhase in
                                 viewModel.sendPopoverScrollDirect(
                                     popoverWindowID: winID,
                                     lx: lx,
                                     ly: ly,
                                     deltaX: dx,
-                                    deltaY: dy
+                                    deltaY: dy,
+                                    scrollPhase: scrollPhase,
+                                    momentumPhase: momentumPhase
                                 )
                             },
                             onGestureBadgeChanged: { badge in
@@ -218,6 +227,24 @@ struct RemoteWorkspaceContainer: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    GeometryReader { canvasGeo in
+                        let kbOpen = showKeyboardDock || isIMEEditing || imeRequested
+                        Color.clear
+                            .onAppear {
+                                viewModel.reportCanvasViewport(size: canvasGeo.size, isKeyboardOpen: kbOpen)
+                            }
+                            .onChange(of: canvasGeo.size) { _, newSize in
+                                viewModel.reportCanvasViewport(
+                                    size: newSize,
+                                    isKeyboardOpen: showKeyboardDock || isIMEEditing || imeRequested
+                                )
+                            }
+                            .onChange(of: kbOpen) { _, nowOpen in
+                                viewModel.reportCanvasViewport(size: canvasGeo.size, isKeyboardOpen: nowOpen)
+                            }
+                    }
+                )
 
                 if viewModel.selectedWindowID != 0 && showKeyboardDock {
                     MacKeyboardAndIMEDock(
@@ -482,7 +509,7 @@ struct RemoteWorkspaceContainer: View {
     }
 
     private func toggleTouchMode() {
-        viewModel.touchMode = (viewModel.touchMode == .directTouch) ? .trackpad : .directTouch
+        viewModel.cycleUserTouchMode()
     }
 
     private var collapsedEdgePill: some View {
@@ -669,19 +696,19 @@ private struct WindowTabStrip: View {
                     HStack(spacing: 3) {
                         Image(systemName: touchMode.systemImage)
                             .font(.system(size: 11, weight: .medium))
-                        Text(touchMode.label)
+                        Text(touchMode.shortLabel)
                             .font(.system(size: 11, weight: .medium))
                     }
                     .foregroundStyle(OpenUUTheme.textPrimary)
                     .padding(.horizontal, 7)
                     .frame(height: 26)
                     .background(
-                        touchMode == .trackpad ? OpenUUTheme.activeTab : Color.clear,
+                        touchMode != .directTouch ? OpenUUTheme.activeTab : Color.clear,
                         in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .stroke(touchMode == .trackpad ? OpenUUTheme.popoverBorder : OpenUUTheme.hairline, lineWidth: 0.5)
+                            .stroke(touchMode != .directTouch ? OpenUUTheme.popoverBorder : OpenUUTheme.hairline, lineWidth: 0.5)
                     )
                 }
                 .buttonStyle(.plain)
@@ -778,164 +805,574 @@ private struct RemoteAppSwitcherSheet: View {
     }
 }
 
+@MainActor
+private enum IOSPinyinMatcher {
+    private static var cache: [String: (full: String, initials: String)] = [:]
+
+    static func keys(for text: String) -> (full: String, initials: String) {
+        if let hit = cache[text] {
+            return hit
+        }
+        guard !text.isEmpty else { return ("", "") }
+        let latin = (text.applyingTransform(.toLatin, reverse: false)?
+            .applyingTransform(.stripCombiningMarks, reverse: false) ?? text)
+            .lowercased()
+        let parts = latin.components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+        let full = parts.joined()
+        let initials = String(parts.compactMap(\.first))
+        let res = (full, initials)
+        if cache.count > 1200 {
+            cache.removeAll(keepingCapacity: true)
+        }
+        cache[text] = res
+        return res
+    }
+
+    static func matches(app: RemoteAppSummary, query: String) -> Bool {
+        let q = query.lowercased()
+        if app.name.lowercased().contains(q)
+            || app.english_name.lowercased().contains(q)
+            || app.bundle_id.lowercased().contains(q) {
+            return true
+        }
+        let nameKeys = keys(for: app.name)
+        if nameKeys.full.contains(q) || nameKeys.initials.contains(q) {
+            return true
+        }
+        for win in app.windows where !win.title.isEmpty {
+            if win.title.lowercased().contains(q) {
+                return true
+            }
+            let winKeys = keys(for: win.title)
+            if winKeys.full.contains(q) || winKeys.initials.contains(q) {
+                return true
+            }
+        }
+        return false
+    }
+}
+
 private struct RemoteAppLauncherView: View {
     @ObservedObject var viewModel: MobileSessionViewModel
     @State private var searchText = ""
 
-    private var filteredApps: [RemoteAppSummary] {
-        let regular = viewModel.remoteApps.filter { $0.bundle_id != OpenUUConstants.fullDesktopBundleID }
-        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return regular }
-        return regular.filter {
-            $0.name.lowercased().contains(q) || $0.bundle_id.lowercased().contains(q)
+    private var cleanQuery: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var regularApps: [RemoteAppSummary] {
+        viewModel.remoteApps.filter { $0.bundle_id != OpenUUConstants.fullDesktopBundleID }
+    }
+
+    private var runningAppsSorted: [RemoteAppSummary] {
+        regularApps
+            .filter { !$0.is_installed_only }
+            .sorted { a, b in
+                let rankA = a.mru_rank == 0 ? UInt32.max : a.mru_rank
+                let rankB = b.mru_rank == 0 ? UInt32.max : b.mru_rank
+                if rankA != rankB { return rankA < rankB }
+                if a.window_count != b.window_count { return a.window_count > b.window_count }
+                return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+            }
+    }
+
+    private var pinnedApps: [RemoteAppSummary] {
+        let byBundle = Dictionary(grouping: regularApps, by: \.bundle_id)
+        return viewModel.pinnedAppBundleIDs.compactMap { bid in
+            let matches = byBundle[bid] ?? []
+            return matches.first(where: { !$0.is_installed_only }) ?? matches.first
         }
     }
 
+    private var unpinnedRunningApps: [RemoteAppSummary] {
+        let pinnedSet = Set(viewModel.pinnedAppBundleIDs)
+        return runningAppsSorted.filter { !pinnedSet.contains($0.bundle_id) }
+    }
+
+    private var allAppsSorted: [RemoteAppSummary] {
+        let pinnedOrder = viewModel.pinnedAppBundleIDs
+        return regularApps.sorted { a, b in
+            let pinA = pinnedOrder.firstIndex(of: a.bundle_id)
+            let pinB = pinnedOrder.firstIndex(of: b.bundle_id)
+            if let pa = pinA, let pb = pinB { return pa < pb }
+            if pinA != nil { return true }
+            if pinB != nil { return false }
+            if a.is_installed_only != b.is_installed_only { return !a.is_installed_only }
+            return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+        }
+    }
+
+    private var searchedApps: [RemoteAppSummary] {
+        let q = cleanQuery
+        guard !q.isEmpty else { return [] }
+        return allAppsSorted.filter { IOSPinyinMatcher.matches(app: $0, query: q) }
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 13))
-                            .foregroundStyle(OpenUUTheme.textSecondary)
-                        TextField(L10n.t("ws.search_apps"), text: $searchText)
-                            .font(.system(size: 14))
-                            .foregroundStyle(OpenUUTheme.textPrimary)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        if !searchText.isEmpty {
-                            Button {
-                                searchText = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(OpenUUTheme.textMuted)
+        GeometryReader { geo in
+            let useTwoColumnCards = geo.size.width >= 560
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    // Search & Refresh Row
+                    HStack(spacing: 8) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.system(size: 13))
+                                .foregroundStyle(OpenUUTheme.textSecondary)
+                            TextField(L10n.t("ws.search_apps_pinyin"), text: $searchText)
+                                .font(.system(size: 14))
+                                .foregroundStyle(OpenUUTheme.textPrimary)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .onChange(of: searchText) { _, newVal in
+                                    if !newVal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        viewModel.requestAllInstalledAppsIfNeeded()
+                                    }
+                                }
+                            if !searchText.isEmpty {
+                                Button {
+                                    searchText = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(OpenUUTheme.textMuted)
+                                }
+                                .buttonStyle(.plain)
                             }
-                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 9)
+                        .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
+                        )
+
+                        Button {
+                            viewModel.refreshRemoteApps(includeInstalled: viewModel.appLibraryTab == .all || !cleanQuery.isEmpty)
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(OpenUUTheme.textPrimary)
+                                .frame(width: 38, height: 38)
+                                .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    // Running vs All Apps Segmented Tab + Full Desktop Quick Entry
+                    if cleanQuery.isEmpty && !viewModel.isRemoteAndroidHost {
+                        HStack(spacing: 8) {
+                            Picker("", selection: $viewModel.appLibraryTab) {
+                                Text("\(RemoteAppLibraryTab.running.label) (\(runningAppsSorted.count))")
+                                    .tag(RemoteAppLibraryTab.running)
+                                Text(RemoteAppLibraryTab.all.label)
+                                    .tag(RemoteAppLibraryTab.all)
+                            }
+                            .pickerStyle(.segmented)
                         }
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 9)
-                    .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
-                    )
 
+                    // Full Desktop Row
                     Button {
-                        viewModel.refreshRemoteApps()
+                        viewModel.openFullDesktop()
                     } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(OpenUUTheme.textPrimary)
-                            .frame(width: 38, height: 38)
-                            .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
-                            )
+                        HStack(spacing: 12) {
+                            Image(systemName: "desktopcomputer")
+                                .font(.system(size: 18, weight: .medium))
+                                .foregroundStyle(OpenUUTheme.textPrimary)
+                                .frame(width: 38, height: 38)
+                                .background(OpenUUTheme.keycap, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L10n.t("ws.full_desktop_title"))
+                                    .font(.system(size: 14.5, weight: .semibold))
+                                    .foregroundStyle(OpenUUTheme.textPrimary)
+                                Text(L10n.t("ws.full_desktop_sub"))
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(OpenUUTheme.textSecondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(OpenUUTheme.textMuted)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(OpenUUTheme.popoverBorder, lineWidth: 0.5)
+                        )
                     }
                     .buttonStyle(.plain)
-                }
 
-                // Full Desktop Row
-                Button {
-                    viewModel.openFullDesktop()
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "desktopcomputer")
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(OpenUUTheme.textPrimary)
-                            .frame(width: 38, height: 38)
-                            .background(OpenUUTheme.keycap, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L10n.t("ws.full_desktop_title"))
-                                .font(.system(size: 14.5, weight: .semibold))
-                                .foregroundStyle(OpenUUTheme.textPrimary)
-                            Text(L10n.t("ws.full_desktop_sub"))
-                                .font(.system(size: 12))
-                                .foregroundStyle(OpenUUTheme.textSecondary)
+                    if !cleanQuery.isEmpty {
+                        if searchedApps.isEmpty {
+                            emptyAppsPlaceholder
+                        } else {
+                            runningOrSearchCardsGrid(apps: searchedApps, twoColumns: useTwoColumnCards)
                         }
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(OpenUUTheme.textMuted)
+                    } else if viewModel.appLibraryTab == .running || viewModel.isRemoteAndroidHost {
+                        if pinnedApps.isEmpty && unpinnedRunningApps.isEmpty {
+                            emptyAppsPlaceholder
+                        } else {
+                            if !pinnedApps.isEmpty {
+                                sectionTitle(L10n.t("ws.section_pinned"), icon: "pin.fill")
+                                runningOrSearchCardsGrid(apps: pinnedApps, twoColumns: useTwoColumnCards)
+                            }
+                            if !unpinnedRunningApps.isEmpty {
+                                if !pinnedApps.isEmpty {
+                                    sectionTitle(L10n.t("ws.section_mru"), icon: "clock.arrow.circlepath")
+                                }
+                                runningOrSearchCardsGrid(apps: unpinnedRunningApps, twoColumns: useTwoColumnCards)
+                            }
+                        }
+                    } else {
+                        if allAppsSorted.isEmpty {
+                            emptyAppsPlaceholder
+                        } else {
+                            allAppsIconGrid(apps: allAppsSorted)
+                        }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 11)
-                    .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(OpenUUTheme.popoverBorder, lineWidth: 0.5)
-                    )
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+            }
+        }
+    }
+
+    private var emptyAppsPlaceholder: some View {
+        Text(viewModel.remoteApps.isEmpty ? L10n.t("ws.loading_apps") : L10n.t("ws.no_matching_apps"))
+            .font(.system(size: 13))
+            .foregroundStyle(OpenUUTheme.textSecondary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 28)
+    }
+
+    private func sectionTitle(_ text: String, icon: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(OpenUUTheme.textSecondary)
+            Text(text)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(OpenUUTheme.textSecondary)
+        }
+        .padding(.top, 2)
+    }
+
+    private func runningOrSearchCardsGrid(apps: [RemoteAppSummary], twoColumns: Bool) -> some View {
+        let cols = twoColumns
+            ? [GridItem(.flexible(), spacing: 10, alignment: .top), GridItem(.flexible(), spacing: 10, alignment: .top)]
+            : [GridItem(.flexible(), spacing: 10, alignment: .top)]
+        return LazyVGrid(columns: cols, spacing: 8) {
+            ForEach(apps) { app in
+                runningAppCard(app)
+            }
+        }
+    }
+
+    private func appIconView(_ app: RemoteAppSummary, size: CGFloat) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            if let img = viewModel.appIcons[app.bundle_id] {
+                Image(uiImage: img)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: size, height: size)
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
+            } else {
+                RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
+                    .fill(OpenUUTheme.keycap)
+                    .frame(width: size, height: size)
+                    .overlay {
+                        Image(systemName: "app.fill")
+                            .font(.system(size: size * 0.44))
+                            .foregroundStyle(OpenUUTheme.textSecondary)
+                    }
+            }
+            if !app.is_installed_only {
+                Circle()
+                    .fill(OpenUUTheme.liveDot)
+                    .frame(width: 8, height: 8)
+                    .overlay(Circle().stroke(OpenUUTheme.surface, lineWidth: 1.5))
+                    .offset(x: 2, y: 2)
+            }
+        }
+    }
+
+    private func runningAppCard(_ app: RemoteAppSummary) -> some View {
+        let isPinned = viewModel.isAppPinned(app.bundle_id)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Button {
+                    viewModel.openRemoteApp(bundleID: app.bundle_id, appName: app.name)
+                } label: {
+                    HStack(spacing: 10) {
+                        appIconView(app, size: 38)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 5) {
+                                Text(app.name)
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(OpenUUTheme.textPrimary)
+                                    .lineLimit(1)
+                                if app.window_count > 0 {
+                                    Text("\(app.window_count)")
+                                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(OpenUUTheme.textSecondary)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(OpenUUTheme.keycap, in: Capsule())
+                                }
+                            }
+                            if !app.english_name.isEmpty && app.english_name.caseInsensitiveCompare(app.name) != .orderedSame {
+                                Text(app.english_name)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(OpenUUTheme.textMuted)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 4)
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 
-                if filteredApps.isEmpty {
-                    Text(viewModel.remoteApps.isEmpty ? L10n.t("ws.loading_apps") : L10n.t("ws.no_matching_apps"))
-                        .font(.system(size: 13))
-                        .foregroundStyle(OpenUUTheme.textSecondary)
-                        .padding(.vertical, 28)
-                } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 94), spacing: 8)], spacing: 8) {
-                        ForEach(filteredApps) { app in
-                            Button {
-                                viewModel.openRemoteApp(bundleID: app.bundle_id, appName: app.name)
-                            } label: {
-                                VStack(spacing: 7) {
-                                    ZStack(alignment: .topTrailing) {
-                                        if let img = viewModel.appIcons[app.bundle_id] {
-                                            Image(uiImage: img)
-                                                .resizable()
-                                                .interpolation(.high)
-                                                .scaledToFit()
-                                                .frame(width: 46, height: 46)
-                                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                        } else {
-                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                .fill(OpenUUTheme.keycap)
-                                                .frame(width: 46, height: 46)
-                                                .overlay {
-                                                    Image(systemName: "app.fill")
-                                                        .font(.system(size: 20))
-                                                        .foregroundStyle(OpenUUTheme.textSecondary)
-                                                }
-                                        }
+                if !app.is_installed_only && !viewModel.isRemoteAndroidHost {
+                    Button {
+                        viewModel.performRemoteAppAction(
+                            action: RemoteAppActionCode.newWindow,
+                            bundleID: app.bundle_id,
+                            pid: app.pid
+                        )
+                    } label: {
+                        Image(systemName: "plus.rectangle")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(OpenUUTheme.textSecondary)
+                            .frame(width: 28, height: 28)
+                            .background(OpenUUTheme.keycap, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.t("ws.new_window"))
+                }
 
-                                        if app.window_count > 1 {
-                                            Text("\(app.window_count)")
-                                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                                .foregroundStyle(OpenUUTheme.background)
-                                                .padding(.horizontal, 5)
-                                                .padding(.vertical, 1.5)
-                                                .background(OpenUUTheme.primaryCTA, in: Capsule())
-                                                .offset(x: 6, y: -4)
-                                        }
-                                    }
+                Menu {
+                    Button {
+                        viewModel.togglePinApp(app.bundle_id)
+                    } label: {
+                        Label(
+                            isPinned ? L10n.t("ws.unpin_app") : L10n.t("ws.pin_app"),
+                            systemImage: isPinned ? "pin.slash" : "pin"
+                        )
+                    }
 
-                                    Text(app.name)
-                                        .font(.system(size: 12, weight: .medium))
-                                        .foregroundStyle(OpenUUTheme.textPrimary)
-                                        .lineLimit(2)
-                                        .multilineTextAlignment(.center)
-                                }
-                                .frame(maxWidth: .infinity, minHeight: 96)
-                                .padding(8)
-                                .background(OpenUUTheme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
+                    if !app.is_installed_only && !viewModel.isRemoteAndroidHost {
+                        Button {
+                            viewModel.performRemoteAppAction(
+                                action: RemoteAppActionCode.newWindow,
+                                bundleID: app.bundle_id,
+                                pid: app.pid
+                            )
+                        } label: {
+                            Label(L10n.t("ws.new_window"), systemImage: "plus.rectangle")
+                        }
+
+                        if !app.cannot_quit {
+                            Divider()
+                            Button(role: .destructive) {
+                                viewModel.performRemoteAppAction(
+                                    action: RemoteAppActionCode.quitApp,
+                                    bundleID: app.bundle_id,
+                                    pid: app.pid
                                 )
+                            } label: {
+                                Label(L10n.t("ws.quit_app"), systemImage: "xmark.circle")
+                            }
+
+                            Button(role: .destructive) {
+                                viewModel.performRemoteAppAction(
+                                    action: RemoteAppActionCode.forceQuitApp,
+                                    bundleID: app.bundle_id,
+                                    pid: app.pid
+                                )
+                            } label: {
+                                Label(L10n.t("ws.force_quit_app"), systemImage: "bolt.slash")
+                            }
+                        }
+                    }
+                } label: {
+                    Image(systemName: isPinned ? "pin.fill" : "ellipsis")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(isPinned ? OpenUUTheme.liveDot : OpenUUTheme.textSecondary)
+                        .frame(width: 28, height: 28)
+                        .background(OpenUUTheme.keycap, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+            }
+
+            // Per-App Windows List (including minimized / fullscreen / off-Space windows)
+            if !app.windows.isEmpty {
+                VStack(spacing: 4) {
+                    ForEach(app.windows) { win in
+                        let titleText = win.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            ? app.name
+                            : win.title
+                        let isSelected = (win.window_id != 0 && win.window_id == viewModel.selectedWindowID)
+                        HStack(spacing: 6) {
+                            Button {
+                                viewModel.openRemoteApp(
+                                    bundleID: app.bundle_id,
+                                    appName: app.name,
+                                    windowID: win.window_id
+                                )
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: win.is_minimized ? "minus.square" : (win.is_fullscreen ? "arrow.up.left.and.arrow.down.right" : "macwindow"))
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(isSelected ? OpenUUTheme.liveDot : OpenUUTheme.textSecondary)
+                                    Text(titleText)
+                                        .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+                                        .foregroundStyle(OpenUUTheme.textPrimary)
+                                        .lineLimit(1)
+                                    if win.is_minimized {
+                                        windowStateTag(L10n.t("ws.win_minimized"))
+                                    } else if win.is_fullscreen {
+                                        windowStateTag(L10n.t("ws.win_fullscreen"))
+                                    } else if !win.location_hint.isEmpty {
+                                        windowStateTag(win.location_hint)
+                                    }
+                                    Spacer(minLength: 2)
+                                }
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+
+                            if win.window_id != 0 {
+                                Button {
+                                    viewModel.performRemoteAppAction(
+                                        action: RemoteAppActionCode.closeWindow,
+                                        bundleID: app.bundle_id,
+                                        pid: app.pid,
+                                        windowID: win.window_id
+                                    )
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9.5, weight: .bold))
+                                        .foregroundStyle(OpenUUTheme.textMuted)
+                                        .frame(width: 22, height: 22)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(L10n.t("a11y.close_window"))
+                            }
+                        }
+                        .padding(.leading, 8)
+                        .padding(.trailing, 4)
+                        .padding(.vertical, 5)
+                        .background(
+                            isSelected ? OpenUUTheme.activeTab : OpenUUTheme.elevated,
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        )
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .background(OpenUUTheme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .stroke(isPinned ? OpenUUTheme.popoverBorder : OpenUUTheme.hairline, lineWidth: 0.5)
+        )
+    }
+
+    private func windowStateTag(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 9.5, weight: .medium))
+            .foregroundStyle(OpenUUTheme.textSecondary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(OpenUUTheme.keycap, in: Capsule())
+    }
+
+    private func allAppsIconGrid(apps: [RemoteAppSummary]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 8)], spacing: 8) {
+            ForEach(apps) { app in
+                let isPinned = viewModel.isAppPinned(app.bundle_id)
+                Button {
+                    viewModel.openRemoteApp(bundleID: app.bundle_id, appName: app.name)
+                } label: {
+                    VStack(spacing: 7) {
+                        ZStack(alignment: .topTrailing) {
+                            appIconView(app, size: 46)
+                            if app.window_count > 1 {
+                                Text("\(app.window_count)")
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(OpenUUTheme.background)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(OpenUUTheme.primaryCTA, in: Capsule())
+                                    .offset(x: 6, y: -4)
+                            } else if isPinned {
+                                Image(systemName: "pin.fill")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(OpenUUTheme.liveDot)
+                                    .offset(x: 5, y: -3)
+                            }
+                        }
+
+                        Text(app.name)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(OpenUUTheme.textPrimary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 96)
+                    .padding(8)
+                    .background(OpenUUTheme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(isPinned ? OpenUUTheme.popoverBorder : OpenUUTheme.hairline, lineWidth: 0.5)
+                    )
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button {
+                        viewModel.togglePinApp(app.bundle_id)
+                    } label: {
+                        Label(
+                            isPinned ? L10n.t("ws.unpin_app") : L10n.t("ws.pin_app"),
+                            systemImage: isPinned ? "pin.slash" : "pin"
+                        )
+                    }
+                    if !app.is_installed_only && !viewModel.isRemoteAndroidHost {
+                        Button {
+                            viewModel.performRemoteAppAction(
+                                action: RemoteAppActionCode.newWindow,
+                                bundleID: app.bundle_id,
+                                pid: app.pid
+                            )
+                        } label: {
+                            Label(L10n.t("ws.new_window"), systemImage: "plus.rectangle")
+                        }
+                        if !app.cannot_quit {
+                            Button(role: .destructive) {
+                                viewModel.performRemoteAppAction(
+                                    action: RemoteAppActionCode.quitApp,
+                                    bundleID: app.bundle_id,
+                                    pid: app.pid
+                                )
+                            } label: {
+                                Label(L10n.t("ws.quit_app"), systemImage: "xmark.circle")
+                            }
                         }
                     }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
         }
     }
 }
@@ -1017,12 +1454,46 @@ private struct SessionControlSheet: View {
                 )
 
                 // Segmented Pickers: Touch Mode & Video Fit Mode
-                VStack(spacing: 10) {
-                    Picker(L10n.t("ws.touch_picker"), selection: $viewModel.touchMode) {
-                        Text(TouchControlMode.directTouch.label).tag(TouchControlMode.directTouch)
+                VStack(alignment: .leading, spacing: 10) {
+                    Picker(
+                        L10n.t("ws.touch_picker"),
+                        selection: Binding(
+                            get: { viewModel.touchMode },
+                            set: { viewModel.setUserTouchMode($0) }
+                        )
+                    ) {
+                        if !viewModel.isRemoteAndroidHost {
+                            Text(TouchControlMode.snugTouch.label).tag(TouchControlMode.snugTouch)
+                        }
                         Text(TouchControlMode.trackpad.label).tag(TouchControlMode.trackpad)
+                        Text(TouchControlMode.directTouch.label).tag(TouchControlMode.directTouch)
                     }
                     .pickerStyle(.segmented)
+
+                    if viewModel.touchMode == .snugTouch && !viewModel.isRemoteAndroidHost {
+                        Text(L10n.t("ws.touch_fit_desc"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(OpenUUTheme.textSecondary)
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(L10n.t("ws.density_header"))
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(OpenUUTheme.textPrimary)
+                            Picker(L10n.t("ws.density_header"), selection: $viewModel.densityPreset) {
+                                ForEach(MobileDensityPreset.allCases) { preset in
+                                    Text(preset.label).tag(preset)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
+                        )
+                    }
 
                     Picker(L10n.t("ws.fit_picker"), selection: $viewModel.videoFitMode) {
                         Text(VideoFitMode.fit.fullLabel).tag(VideoFitMode.fit)
@@ -1032,6 +1503,56 @@ private struct SessionControlSheet: View {
                     .onChange(of: viewModel.videoFitMode) { _, mode in
                         viewModel.videoRenderer.setVideoFitMode(mode)
                     }
+                }
+
+                // Remote Font Size Stepper (Touch Fit Mode)
+                if viewModel.touchMode == .snugTouch && !viewModel.isRemoteAndroidHost && viewModel.selectedWindowID != 0 {
+                    HStack {
+                        Text(L10n.t("ws.font_zoom_label"))
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(OpenUUTheme.textPrimary)
+                        Spacer()
+                        HStack(spacing: 0) {
+                            Button {
+                                viewModel.adjustRemoteFontZoom(delta: -1)
+                            } label: {
+                                Text("A−")
+                                    .font(.system(size: 12.5, weight: .bold))
+                                    .frame(width: 38, height: 30)
+                            }
+
+                            Button {
+                                viewModel.resetRemoteFontZoom()
+                            } label: {
+                                let step = viewModel.currentFontZoomOffset
+                                let text = step == 0 ? L10n.t("ws.font_zoom_reset") : (step > 0 ? "+\(step)" : "\(step)")
+                                Text(text)
+                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                    .frame(minWidth: 46, minHeight: 30)
+                            }
+
+                            Button {
+                                viewModel.adjustRemoteFontZoom(delta: 1)
+                            } label: {
+                                Text("A+")
+                                    .font(.system(size: 12.5, weight: .bold))
+                                    .frame(width: 38, height: 30)
+                            }
+                        }
+                        .foregroundStyle(OpenUUTheme.textPrimary)
+                        .background(OpenUUTheme.keycap, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
+                        )
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
+                    )
                 }
 
                 // Zoom Stepper Row

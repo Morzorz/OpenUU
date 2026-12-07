@@ -21,8 +21,8 @@ struct MobileRemoteCanvasView: UIViewRepresentable {
     let onCursorPosChanged: (CGPoint) -> Void
     let onMouseEvent: (_ nx: CGFloat, _ ny: CGFloat, _ type: UInt8, _ button: UInt32, _ clickCount: UInt32) -> Void
     let onPopoverMouseEvent: (_ windowID: UInt32, _ lx: Float, _ ly: Float, _ effRelX: Float, _ effRelY: Float, _ type: UInt8, _ button: UInt32, _ clickCount: UInt32) -> Void
-    let onScrollEvent: (_ nx: CGFloat, _ ny: CGFloat, _ dx: Float, _ dy: Float) -> Void
-    let onPopoverScrollEvent: (_ windowID: UInt32, _ lx: Float, _ ly: Float, _ dx: Float, _ dy: Float) -> Void
+    let onScrollEvent: (_ nx: CGFloat, _ ny: CGFloat, _ dx: Float, _ dy: Float, _ scrollPhase: UInt32, _ momentumPhase: UInt32) -> Void
+    let onPopoverScrollEvent: (_ windowID: UInt32, _ lx: Float, _ ly: Float, _ dx: Float, _ dy: Float, _ scrollPhase: UInt32, _ momentumPhase: UInt32) -> Void
     let onGestureBadgeChanged: (String?) -> Void
     let onToggleKeyboard: () -> Void
     let onToggleToolbar: () -> Void
@@ -90,6 +90,28 @@ struct MobileRemoteCanvasView: UIViewRepresentable {
         view.onGestureBadgeChanged = onGestureBadgeChanged
         view.onToggleKeyboard = onToggleKeyboard
         view.onToggleToolbar = onToggleToolbar
+    }
+}
+
+/// Passive hardware touch observer that immediately brakes active scroll momentum on finger-down.
+private final class MomentumBrakeTouchObserver: UIGestureRecognizer {
+    var onTouchDown: (() -> Void)?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        onTouchDown?()
+        state = .failed
+    }
+}
+
+@MainActor
+private final class DisplayLinkProxy: NSObject {
+    weak var owner: RemoteCanvasContainerView?
+    init(owner: RemoteCanvasContainerView) {
+        self.owner = owner
+    }
+    @objc func tick(_ link: CADisplayLink) {
+        owner?.handleMomentumTick(link)
     }
 }
 
@@ -200,7 +222,7 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
     private let cursorView = UIImageView()
 
     private var aspectRatio: CGFloat = 16.0 / 10.0
-    private var touchMode: TouchControlMode = .directTouch
+    private var touchMode: TouchControlMode = .snugTouch
     private var videoFitMode: VideoFitMode = .fit
     private var isImmersive: Bool = false
     private var cursorPos: CGPoint = CGPoint(x: 0.5, y: 0.5)
@@ -231,6 +253,22 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
     private var isLongPressDragging: Bool = false
     private var suppressLongPressRightClick: Bool = false
 
+    // Snug single-finger phased scroll & 60/120Hz inertial momentum state
+    private struct ScrollVelocitySample {
+        let time: CFAbsoluteTime
+        let dx: Float
+        let dy: Float
+    }
+    private var isSnugOneFingerScrolling: Bool = false
+    private var snugScrollAnchorNormalized: CGPoint = CGPoint(x: 0.5, y: 0.5)
+    private var scrollVelocitySamples: [ScrollVelocitySample] = []
+    private var momentumDisplayLink: CADisplayLink?
+    private var momentumVelocity: CGPoint = .zero // remote logical pt / sec
+    private var momentumLastTimestamp: CFTimeInterval = 0
+    private var momentumFirstTick: Bool = false
+    private var touchBrakedMomentum: Bool = false
+
+    private var momentumBrakeObserver: MomentumBrakeTouchObserver!
     private var longPressRecognizer: UILongPressGestureRecognizer!
     private var pinchRecognizer: UIPinchGestureRecognizer!
     private var twoFingerPanRecognizer: UIPanGestureRecognizer!
@@ -241,8 +279,8 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
     var onCursorPosChanged: ((CGPoint) -> Void)?
     var onMouseEvent: ((_ nx: CGFloat, _ ny: CGFloat, _ type: UInt8, _ button: UInt32, _ clickCount: UInt32) -> Void)?
     var onPopoverMouseEvent: ((_ windowID: UInt32, _ lx: Float, _ ly: Float, _ effRelX: Float, _ effRelY: Float, _ type: UInt8, _ button: UInt32, _ clickCount: UInt32) -> Void)?
-    var onScrollEvent: ((_ nx: CGFloat, _ ny: CGFloat, _ dx: Float, _ dy: Float) -> Void)?
-    var onPopoverScrollEvent: ((_ windowID: UInt32, _ lx: Float, _ ly: Float, _ dx: Float, _ dy: Float) -> Void)?
+    var onScrollEvent: ((_ nx: CGFloat, _ ny: CGFloat, _ dx: Float, _ dy: Float, _ scrollPhase: UInt32, _ momentumPhase: UInt32) -> Void)?
+    var onPopoverScrollEvent: ((_ windowID: UInt32, _ lx: Float, _ ly: Float, _ dx: Float, _ dy: Float, _ scrollPhase: UInt32, _ momentumPhase: UInt32) -> Void)?
     var onGestureBadgeChanged: ((String?) -> Void)?
     var onToggleKeyboard: (() -> Void)?
     var onToggleToolbar: (() -> Void)?
@@ -300,6 +338,13 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil {
+            stopMomentum(emitEndEvent: false)
+        }
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil {
@@ -324,6 +369,16 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func setupGestures() {
+        let brakeObserver = MomentumBrakeTouchObserver(target: nil, action: nil)
+        brakeObserver.cancelsTouchesInView = false
+        brakeObserver.delaysTouchesBegan = false
+        brakeObserver.delaysTouchesEnded = false
+        brakeObserver.delegate = self
+        brakeObserver.onTouchDown = { [weak self] in
+            self?.handleTouchDownForMomentumBrake()
+        }
+        momentumBrakeObserver = brakeObserver
+
         let singleTap = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap(_:)))
         singleTap.numberOfTapsRequired = 1
         singleTap.numberOfTouchesRequired = 1
@@ -380,6 +435,7 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
         threeFingerSwipeDown.delegate = self
 
         [
+            brakeObserver,
             singleTap, twoFingerTap, holdTapSecondary, longPress,
             oneFingerPan, twoFingerPan, pinch,
             threeFingerTap, threeFingerSwipeUp, threeFingerSwipeDown
@@ -406,8 +462,13 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
         let fitModeChanged = (self.videoFitMode != videoFitMode)
         let immersiveChanged = (self.isImmersive != isImmersive)
 
+        let modeChanged = (self.touchMode != touchMode)
         self.aspectRatio = validAspect
         self.touchMode = touchMode
+        if modeChanged && touchMode != .snugTouch {
+            stopMomentum(emitEndEvent: true)
+            touchBrakedMomentum = false
+        }
         self.videoFitMode = videoFitMode
         self.isImmersive = isImmersive
         self.cursorPos = cursorPos
@@ -700,7 +761,14 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
         onMouseEvent?(clampedX, clampedY, type, button, clickCount)
     }
 
-    private func dispatchScroll(nx: CGFloat, ny: CGFloat, dx: Float, dy: Float) {
+    private func dispatchScroll(
+        nx: CGFloat,
+        ny: CGFloat,
+        dx: Float,
+        dy: Float,
+        scrollPhase: UInt32 = 0,
+        momentumPhase: UInt32 = 0
+    ) {
         let hostW = max(videoHostView.bounds.width, 1)
         let hostH = max(videoHostView.bounds.height, 1)
         let pt = CGPoint(x: nx * hostW, y: ny * hostH)
@@ -709,10 +777,146 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
             let fh = max(entry.frameInHost.height, 1)
             let lx = min(max(Float((pt.x - entry.frameInHost.minX) / fw), 0), 1) * entry.item.width
             let ly = min(max(Float((pt.y - entry.frameInHost.minY) / fh), 0), 1) * entry.item.height
-            onPopoverScrollEvent?(entry.item.window_id, lx, ly, dx, dy)
+            onPopoverScrollEvent?(entry.item.window_id, lx, ly, dx, dy, scrollPhase, momentumPhase)
             return
         }
-        onScrollEvent?(min(max(nx, 0), 1), min(max(ny, 0), 1), dx, dy)
+        onScrollEvent?(min(max(nx, 0), 1), min(max(ny, 0), 1), dx, dy, scrollPhase, momentumPhase)
+    }
+
+    // MARK: - Snug Single-Finger Scroll & Inertia Engine
+
+    private var isCoastingMomentum: Bool {
+        momentumDisplayLink != nil
+    }
+
+    private func remoteScrollDelta(fromCanvasDelta delta: CGPoint) -> (dx: Float, dy: Float) {
+        let hostW = max(videoHostView.bounds.width * zoomScale, 1)
+        let hostH = max(videoHostView.bounds.height * zoomScale, 1)
+        let remoteW = max(parentLogicalSize.width, 320)
+        let remoteH = max(parentLogicalSize.height, 240)
+        let scaleX = Float(remoteW / hostW)
+        let scaleY = Float(remoteH / hostH)
+        return (Float(delta.x) * scaleX, Float(delta.y) * scaleY)
+    }
+
+    private func handleTouchDownForMomentumBrake() {
+        guard touchMode == .snugTouch, isCoastingMomentum else { return }
+        stopMomentum(emitEndEvent: true)
+        touchBrakedMomentum = true
+    }
+
+    private func stopMomentum(emitEndEvent: Bool) {
+        guard let link = momentumDisplayLink else { return }
+        link.invalidate()
+        momentumDisplayLink = nil
+        momentumVelocity = .zero
+        momentumLastTimestamp = 0
+        if emitEndEvent {
+            dispatchScroll(
+                nx: snugScrollAnchorNormalized.x,
+                ny: snugScrollAnchorNormalized.y,
+                dx: 0,
+                dy: 0,
+                scrollPhase: 0,
+                momentumPhase: 3
+            )
+        }
+    }
+
+    private func recordScrollSample(dx: Float, dy: Float) {
+        let now = CFAbsoluteTimeGetCurrent()
+        scrollVelocitySamples.append(ScrollVelocitySample(time: now, dx: dx, dy: dy))
+        let cutoff = now - 0.12
+        if scrollVelocitySamples.count > 4 {
+            scrollVelocitySamples.removeAll { $0.time < cutoff }
+        }
+    }
+
+    private func startMomentumIfNeeded() {
+        let now = CFAbsoluteTimeGetCurrent()
+        guard let lastSample = scrollVelocitySamples.last,
+              now - lastSample.time <= 0.068 else {
+            scrollVelocitySamples.removeAll(keepingCapacity: true)
+            return
+        }
+
+        let recent = scrollVelocitySamples.filter { now - $0.time <= 0.105 }
+        scrollVelocitySamples.removeAll(keepingCapacity: true)
+        guard let first = recent.first else { return }
+
+        let span = max(now - first.time, 0.016)
+        var sumX: Double = 0
+        var sumY: Double = 0
+        for s in recent {
+            sumX += Double(s.dx)
+            sumY += Double(s.dy)
+        }
+        var vx = sumX / span
+        var vy = sumY / span
+
+        // Axis lock when swipe is strongly vertical or horizontal to prevent diagonal drift
+        if abs(vy) > abs(vx) * 2.6 {
+            vx = 0
+        } else if abs(vx) > abs(vy) * 2.6 {
+            vy = 0
+        }
+
+        let speed = hypot(vx, vy)
+        guard speed >= 175.0 else { return }
+        let maxSpeed = 4200.0
+        if speed > maxSpeed {
+            let ratio = maxSpeed / speed
+            vx *= ratio
+            vy *= ratio
+        }
+
+        stopMomentum(emitEndEvent: false)
+        momentumVelocity = CGPoint(x: vx, y: vy)
+        momentumLastTimestamp = 0
+        momentumFirstTick = true
+
+        let proxy = DisplayLinkProxy(owner: self)
+        let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        momentumDisplayLink = link
+    }
+
+    fileprivate func handleMomentumTick(_ link: CADisplayLink) {
+        guard touchMode == .snugTouch else {
+            stopMomentum(emitEndEvent: true)
+            return
+        }
+        let ts = link.timestamp
+        let dt: Double
+        if momentumLastTimestamp <= 0 {
+            dt = 1.0 / 60.0
+        } else {
+            dt = min(max(ts - momentumLastTimestamp, 1.0 / 240.0), 0.05)
+        }
+        momentumLastTimestamp = ts
+
+        let decay = pow(0.95, dt * 60.0)
+        momentumVelocity.x *= decay
+        momentumVelocity.y *= decay
+
+        let speed = hypot(momentumVelocity.x, momentumVelocity.y)
+        if speed < 26.0 {
+            stopMomentum(emitEndEvent: true)
+            return
+        }
+
+        let stepDx = Float(momentumVelocity.x * dt)
+        let stepDy = Float(momentumVelocity.y * dt)
+        let phase: UInt32 = momentumFirstTick ? 1 : 2
+        momentumFirstTick = false
+        dispatchScroll(
+            nx: snugScrollAnchorNormalized.x,
+            ny: snugScrollAnchorNormalized.y,
+            dx: stepDx,
+            dy: stepDy,
+            scrollPhase: 0,
+            momentumPhase: phase
+        )
     }
 
     private func moveTrackpadCursor(by delta: CGPoint) {
@@ -778,6 +982,10 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
 
     @objc private func handleSingleTap(_ gesture: UITapGestureRecognizer) {
         guard gesture.state == .ended else { return }
+        if touchBrakedMomentum {
+            touchBrakedMomentum = false
+            return
+        }
         let now = CFAbsoluteTimeGetCurrent()
         let screenPt = gesture.location(in: self)
         let isDoubleClick = (now - lastSingleTapEndedAt < 0.34
@@ -814,6 +1022,8 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
     @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
         switch gesture.state {
         case .began:
+            stopMomentum(emitEndEvent: true)
+            touchBrakedMomentum = false
             suppressLongPressRightClick = false
             isLongPressDragging = false
             longPressStartLocation = gesture.location(in: self)
@@ -872,11 +1082,17 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
     @objc private func handleOneFingerPan(_ gesture: UIPanGestureRecognizer) {
         switch gesture.state {
         case .began:
+            let wasBrakingMomentum = touchBrakedMomentum
+            touchBrakedMomentum = false
+            stopMomentum(emitEndEvent: false)
+
             let now = CFAbsoluteTimeGetCurrent()
             let startPt = gesture.location(in: self)
-            if now - lastSingleTapEndedAt < 0.30
+            if !wasBrakingMomentum
+                && now - lastSingleTapEndedAt < 0.30
                 && hypot(startPt.x - lastSingleTapPoint.x, startPt.y - lastSingleTapPoint.y) < 44 {
                 isDoubleTapHoldDragging = true
+                isSnugOneFingerScrolling = false
                 lastSingleTapEndedAt = 0
                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                 showBadge(L10n.t("badge.dbl_dragging"))
@@ -889,7 +1105,22 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
 
             isDoubleTapHoldDragging = false
             switch touchMode {
+            case .snugTouch:
+                isDraggingRemoteMouse = false
+                isSnugOneFingerScrolling = true
+                scrollVelocitySamples.removeAll(keepingCapacity: true)
+                let pt = normalizedPoint(from: gesture)
+                snugScrollAnchorNormalized = pt
+                let delta = gesture.translation(in: self)
+                gesture.setTranslation(.zero, in: self)
+                let mapped = remoteScrollDelta(fromCanvasDelta: delta)
+                recordScrollSample(dx: mapped.dx, dy: mapped.dy)
+                // Position remote pointer over scroll target once before beginning phased pixel scroll
+                dispatchMouse(nx: pt.x, ny: pt.y, type: 0, button: 0, clickCount: 0)
+                dispatchScroll(nx: pt.x, ny: pt.y, dx: mapped.dx, dy: mapped.dy, scrollPhase: 1, momentumPhase: 0)
+
             case .directTouch:
+                isSnugOneFingerScrolling = false
                 if zoomScale > 1.03 {
                     isDraggingRemoteMouse = false
                 } else {
@@ -898,7 +1129,9 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
                     dispatchMouse(nx: pt.x, ny: pt.y, type: 0, button: 0, clickCount: 0)
                     dispatchMouse(nx: pt.x, ny: pt.y, type: 1, button: 0, clickCount: 1)
                 }
+
             case .trackpad:
+                isSnugOneFingerScrolling = false
                 let delta = gesture.translation(in: self)
                 gesture.setTranslation(.zero, in: self)
                 moveTrackpadCursor(by: delta)
@@ -920,6 +1153,21 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
             }
 
             switch touchMode {
+            case .snugTouch:
+                guard isSnugOneFingerScrolling else { return }
+                let delta = gesture.translation(in: self)
+                gesture.setTranslation(.zero, in: self)
+                let mapped = remoteScrollDelta(fromCanvasDelta: delta)
+                recordScrollSample(dx: mapped.dx, dy: mapped.dy)
+                dispatchScroll(
+                    nx: snugScrollAnchorNormalized.x,
+                    ny: snugScrollAnchorNormalized.y,
+                    dx: mapped.dx,
+                    dy: mapped.dy,
+                    scrollPhase: 2,
+                    momentumPhase: 0
+                )
+
             case .directTouch:
                 if zoomScale > 1.03 && !isDraggingRemoteMouse {
                     let delta = gesture.translation(in: self)
@@ -932,6 +1180,7 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
                     let pt = normalizedPoint(from: gesture)
                     dispatchMouse(nx: pt.x, ny: pt.y, type: 3, button: 0, clickCount: 1)
                 }
+
             case .trackpad:
                 let delta = gesture.translation(in: self)
                 gesture.setTranslation(.zero, in: self)
@@ -945,6 +1194,21 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
                 let target: CGPoint = (touchMode == .trackpad) ? cursorPos : normalizedPoint(from: gesture)
                 dispatchMouse(nx: target.x, ny: target.y, type: 2, button: 0, clickCount: 1)
                 showBadge(nil)
+            } else if isSnugOneFingerScrolling {
+                isSnugOneFingerScrolling = false
+                dispatchScroll(
+                    nx: snugScrollAnchorNormalized.x,
+                    ny: snugScrollAnchorNormalized.y,
+                    dx: 0,
+                    dy: 0,
+                    scrollPhase: 4,
+                    momentumPhase: 0
+                )
+                if gesture.state == .ended {
+                    startMomentumIfNeeded()
+                } else {
+                    scrollVelocitySamples.removeAll(keepingCapacity: true)
+                }
             } else if isDraggingRemoteMouse {
                 isDraggingRemoteMouse = false
                 let pt = normalizedPoint(from: gesture)
@@ -957,18 +1221,43 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func handleTwoFingerPan(_ gesture: UIPanGestureRecognizer) {
-        guard gesture.state == .changed else { return }
-        let delta = gesture.translation(in: self)
-        gesture.setTranslation(.zero, in: self)
-
         let pinchDelta = abs(pinchRecognizer.scale - 1.0)
         if isActivelyPinching || (pinchRecognizer.state == .changed && pinchDelta > 0.06) {
+            gesture.setTranslation(.zero, in: self)
+            return
+        }
+
+        // In Touch Fit mode when zoomed in (> 1.03x), 2-finger pan pans the viewport while 1-finger scrolls!
+        if touchMode == .snugTouch && zoomScale > 1.03 {
+            if gesture.state == .began || gesture.state == .changed {
+                stopMomentum(emitEndEvent: true)
+                let delta = gesture.translation(in: self)
+                gesture.setTranslation(.zero, in: self)
+                panOffset.x += delta.x
+                panOffset.y += delta.y
+                clampPanOffset()
+                applyVideoTransform()
+            }
             return
         }
 
         let target: CGPoint = (touchMode == .trackpad) ? cursorPos : normalizedPoint(from: gesture)
         let scale: Float = 1.6
-        dispatchScroll(nx: target.x, ny: target.y, dx: Float(delta.x) * scale, dy: Float(delta.y) * scale)
+        switch gesture.state {
+        case .began:
+            stopMomentum(emitEndEvent: false)
+            let delta = gesture.translation(in: self)
+            gesture.setTranslation(.zero, in: self)
+            dispatchScroll(nx: target.x, ny: target.y, dx: Float(delta.x) * scale, dy: Float(delta.y) * scale, scrollPhase: 1, momentumPhase: 0)
+        case .changed:
+            let delta = gesture.translation(in: self)
+            gesture.setTranslation(.zero, in: self)
+            dispatchScroll(nx: target.x, ny: target.y, dx: Float(delta.x) * scale, dy: Float(delta.y) * scale, scrollPhase: 2, momentumPhase: 0)
+        case .ended, .cancelled, .failed:
+            dispatchScroll(nx: target.x, ny: target.y, dx: 0, dy: 0, scrollPhase: 4, momentumPhase: 0)
+        default:
+            break
+        }
     }
 
     @objc private func handlePinch(_ gesture: UIPinchGestureRecognizer) {
@@ -1016,6 +1305,9 @@ final class RemoteCanvasContainerView: UIView, UIGestureRecognizerDelegate {
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
+        if gestureRecognizer === momentumBrakeObserver || otherGestureRecognizer === momentumBrakeObserver {
+            return true
+        }
         if (gestureRecognizer === pinchRecognizer && otherGestureRecognizer === twoFingerPanRecognizer)
             || (gestureRecognizer === twoFingerPanRecognizer && otherGestureRecognizer === pinchRecognizer) {
             return true

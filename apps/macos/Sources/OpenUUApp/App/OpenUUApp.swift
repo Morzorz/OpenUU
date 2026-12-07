@@ -5,6 +5,7 @@ import SwiftUI
 enum SidebarTab: String, CaseIterable, Identifiable {
     case remoteHome = "remote"
     case deviceList = "devices"
+    case linkDiagnostics = "diagnostics"
     case securityQuality = "security"
     case networkLogs = "network"
 
@@ -14,6 +15,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         switch self {
         case .remoteHome: return L10n.t("tab.remote_home")
         case .deviceList: return L10n.t("tab.device_list")
+        case .linkDiagnostics: return L10n.t("tab.link_diagnostics")
         case .securityQuality: return L10n.t("tab.security_quality")
         case .networkLogs: return L10n.t("tab.network_logs")
         }
@@ -23,6 +25,7 @@ enum SidebarTab: String, CaseIterable, Identifiable {
         switch self {
         case .remoteHome: return "desktopcomputer.and.arrow.down"
         case .deviceList: return "laptopcomputer.and.iphone"
+        case .linkDiagnostics: return "waveform.path.ecg"
         case .securityQuality: return "shield.lefthalf.filled"
         case .networkLogs: return "antenna.radiowaves.left.and.right"
         }
@@ -34,12 +37,15 @@ final class AppState: ObservableObject {
     // Host & Discovery bridges
     let hostBridge = OpenUUBridge()
     let probeBridge = OpenUUBridge()
+    let diagBridge = OpenUUBridge()
     var updater = AppUpdater()
     let captureManager = MultiWindowCaptureManager()
     let inputInjector = InputInjector()
     let sleepPreventer = SleepPreventer()
     let dockProxyManager = DockProxyManager()
     let virtualDisplayManager = VirtualDisplayManager()
+    lazy var mobileViewportCoordinator = MobileViewportCoordinator(virtualDisplayManager: virtualDisplayManager)
+    let appLibraryCatalog = HostAppLibraryCatalog()
     let clipboardSync = ClipboardSyncManager()
     let notificationMonitor = NotificationBadgeMonitor()
     let clientNotificationManager = ClientNotificationManager.shared
@@ -101,7 +107,11 @@ final class AppState: ObservableObject {
 
     // Host state
     @Published var isHostRunning = false
-    @Published var activeStreamCount: Int = 0
+    @Published var activeStreamCount: Int = 0 {
+        didSet {
+            syncHostDiagState()
+        }
+    }
     @Published var hostPort: UInt16 = 39481
     @Published var hostPIN: String = UserDefaults.standard.string(forKey: PrefKey.hostPIN) ?? String(format: "%06d", Int.random(in: 0...999999)) {
         didSet { UserDefaults.standard.set(hostPIN, forKey: PrefKey.hostPIN) }
@@ -130,6 +140,7 @@ final class AppState: ObservableObject {
         didSet {
             captureManager.dynamicResolutionEnabled = dynamicResolutionBoost
             UserDefaults.standard.set(dynamicResolutionBoost, forKey: PrefKey.dynamicRes)
+            syncHostDiagState()
         }
     }
     @Published var targetFPS: Int = {
@@ -139,6 +150,7 @@ final class AppState: ObservableObject {
         didSet {
             captureManager.targetFPS = targetFPS
             UserDefaults.standard.set(targetFPS, forKey: PrefKey.targetFPS)
+            syncHostDiagState()
         }
     }
     @Published var showDebugHUD: Bool = UserDefaults.standard.object(forKey: PrefKey.debugHUD) as? Bool ?? false {
@@ -203,6 +215,20 @@ final class AppState: ObservableObject {
     @Published var pendingStartHostAfterPermission: Bool = false
     @Published var permissionCheckFeedback: String = ""
     private var antiFraudConfirmedForCurrentAttempt: Bool = false
+
+    // Link Diagnostics ("链路检测") State
+    @Published var diagSelectedDeviceID: String?
+    @Published var diagPasswordInput: String = ""
+    @Published var diagRememberPassword: Bool = true
+    @Published var diagNeedsPasswordPrompt: Bool = false
+    @Published var diagIsRunning: Bool = false
+    @Published var diagStageKey: String = ""
+    @Published var diagProgressValue: Double = 0.0
+    @Published var diagReport: LinkDiagReportModel?
+    @Published var diagLiveTelemetrySnapshot: VideoStreamTelemetry?
+    @Published var diagLastCheckedAt: Date?
+    @Published var diagOptimizationFeedback: String = ""
+    private var activeDiagSessionID: String?
 
     var hasEffectiveScreenRecordingPermission: Bool {
         hasScreenRecordingPermission || hasDirectCapturePermission
@@ -350,6 +376,7 @@ final class AppState: ObservableObject {
                 for s in self.sessions.values {
                     s.disconnect()
                 }
+                await self.mobileViewportCoordinator.restoreAll(destroyMobileVirtualDisplay: true)
                 self.virtualDisplayManager.destroyVirtualDisplay()
                 self.dockProxyManager.terminateAll()
             }
@@ -394,6 +421,7 @@ final class AppState: ObservableObject {
                     guard let self else { return }
                     self.statusLog = L10n.f("log.host_prefix", L10n.translateCoreMessage(msg))
                     if msg.hasPrefix("client connected:") {
+                        self.mobileViewportCoordinator.cancelDisconnectGrace()
                         self.clientRequestedAudioEnabled = true
                         self.clientRequestedMuteHost = nil
                         self.captureManager.clientQuality = .default
@@ -466,21 +494,81 @@ final class AppState: ObservableObject {
                     }
                 }
             case "list_apps_req":
+                let includeInstalled = evt.include_installed ?? false
                 DispatchQueue.main.async {
                     Task { @MainActor in
-                        await self.pushHostAppListToClient()
+                        await self.pushHostAppListToClient(includeInstalled: includeInstalled)
+                    }
+                }
+            case "mobile_viewport":
+                let enabled = evt.enabled ?? false
+                let cw = evt.canvas_width_pt ?? 540
+                let ch = evt.canvas_height_pt ?? 960
+                let dpr = evt.device_pixel_ratio ?? 2.0
+                let prefBaseW = evt.preferred_base_width ?? 0
+                let kind = evt.device_kind ?? "phone"
+                let targetWinID = evt.target_window_id ?? 0
+                let zoomDelta = evt.font_zoom_delta ?? 0
+                let hasZoomOverride = evt.has_default_zoom_override ?? false
+                let defZoom = evt.default_zoom_steps ?? 2
+                DispatchQueue.main.async {
+                    Task { @MainActor in
+                        await self.mobileViewportCoordinator.handleViewportRequest(
+                            enabled: enabled,
+                            canvasWidthPt: cw,
+                            canvasHeightPt: ch,
+                            devicePixelRatio: dpr,
+                            preferredBaseWidth: prefBaseW,
+                            deviceKind: kind,
+                            targetWindowID: targetWinID,
+                            fontZoomDelta: zoomDelta,
+                            hasDefaultZoomOverride: hasZoomOverride,
+                            defaultZoomSteps: defZoom,
+                            keepDesktopVirtualDisplay: self.captureScheme == .virtualDisplay
+                        )
+                        self.inputInjector.setMobileViewportTarget(
+                            onlyMobileWindow: enabled && self.captureScheme != .virtualDisplay,
+                            targetWindowID: CGWindowID(targetWinID)
+                        )
+                        await self.captureManager.syncNow()
+                        if zoomDelta != 0 {
+                            await self.pushHostAppListToClient(includeInstalled: false)
+                        }
+                    }
+                }
+            case "app_action":
+                let action = evt.action ?? 0
+                let bid = evt.bundle_id ?? ""
+                let pid = evt.pid ?? 0
+                let winID = evt.window_id ?? 0
+                DispatchQueue.main.async {
+                    Task { @MainActor in
+                        await self.appLibraryCatalog.handleAppAction(
+                            action: action,
+                            bundleID: bid,
+                            pid: pid,
+                            windowID: winID,
+                            captureManager: self.captureManager,
+                            zoomCoordinator: self.mobileViewportCoordinator
+                        )
+                        await self.pushHostAppListToClient(includeInstalled: false)
                     }
                 }
             case "start_session":
                 let bid = evt.bundle_id ?? ""
+                let targetWin = evt.window_id ?? 0
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         self.captureManager.isRelocationPaused = false
-                        if self.captureScheme == .virtualDisplay {
+                        if self.captureScheme == .virtualDisplay || self.virtualDisplayManager.isMobileViewportActive {
                             self.inputInjector.setVirtualDisplayID(self.virtualDisplayManager.displayID)
                         }
                         Task { @MainActor in
-                            await self.captureManager.addSharedApp(bundleID: bid)
+                            if targetWin != 0 {
+                                await self.captureManager.focusAndShareSpecificWindow(bundleID: bid, windowID: targetWin)
+                            } else {
+                                await self.captureManager.addSharedApp(bundleID: bid)
+                            }
                         }
                     }
                 }
@@ -554,9 +642,32 @@ final class AppState: ObservableObject {
             )
         }
         syncHostAudioPreferences()
+        _ = mobileViewportCoordinator
+        mobileViewportCoordinator.onWindowFitted = { [weak self] winID in
+            self?.captureManager.notifyWindowResized(windowID: winID)
+            self?.captureManager.requestKeyframe(windowID: winID)
+        }
+        inputInjector.onBeforeCloseWindow = { [weak self] winID in
+            Task { @MainActor [weak self] in
+                self?.mobileViewportCoordinator.restoreBeforeClosing(windowID: UInt32(winID))
+            }
+        }
         captureManager.onTopologyChanged = { [weak self] items in
-            self?.activeStreamCount = items.count
-            self?.hostBridge.sendWindowTopology(items)
+            guard let self else { return }
+            self.activeStreamCount = items.count
+            self.hostBridge.sendWindowTopology(items)
+            if let firstNormal = items.first(where: { $0.kind == 0 }),
+               self.mobileViewportCoordinator.activeSpec?.enabled == true,
+               self.mobileViewportCoordinator.activeSpec?.targetWindowID == 0 {
+                self.inputInjector.setMobileViewportTarget(
+                    onlyMobileWindow: self.captureScheme != .virtualDisplay,
+                    targetWindowID: CGWindowID(firstNormal.window_id)
+                )
+                Task { @MainActor [weak self] in
+                    await self?.mobileViewportCoordinator.fitNewlyAdoptedWindowIfNeeded(windowID: firstNormal.window_id)
+                    await self?.captureManager.syncNow()
+                }
+            }
         }
         captureManager.virtualDisplayManager = virtualDisplayManager
         captureManager.useVirtualDisplayMode = (captureScheme == .virtualDisplay)
@@ -1027,6 +1138,7 @@ final class AppState: ObservableObject {
         let cfg = currentWanConfigModel()
         hostBridge.setWanConfig(cfg)
         probeBridge.setWanConfig(cfg)
+        diagBridge.setWanConfig(cfg)
         for sess in sessions.values {
             sess.bridge.setWanConfig(cfg)
         }
@@ -1298,6 +1410,7 @@ final class AppState: ObservableObject {
         hostPort = result.boundPort
         hostPIN = result.pin
         isHostRunning = true
+        syncHostDiagState()
         refreshIdentitySnapshot()
         if captureScheme == .virtualDisplay {
             applyCaptureScheme()
@@ -1305,11 +1418,13 @@ final class AppState: ObservableObject {
     }
 
     func stopHostService() async {
+        await mobileViewportCoordinator.restoreAll(destroyMobileVirtualDisplay: true)
         await captureManager.stopAll()
         activeStreamCount = 0
         hostLinkBadge = ""
         captureManager.networkTier = .lan
         hostBridge.stopHost()
+        inputInjector.setMobileViewportTarget(onlyMobileWindow: false, targetWindowID: 0)
         inputInjector.setVirtualDisplayID(0)
         virtualDisplayManager.destroyVirtualDisplay()
         isHostRunning = false
@@ -1324,8 +1439,24 @@ final class AppState: ObservableObject {
         await captureManager.stopAll()
         activeStreamCount = 0
         hostBridge.sendWindowTopology([])
-        inputInjector.setVirtualDisplayID(0)
-        virtualDisplayManager.destroyVirtualDisplay()
+        if mobileViewportCoordinator.activeSpec?.enabled == true {
+            mobileViewportCoordinator.scheduleDisconnectGraceRestore(
+                seconds: 15.0,
+                keepDesktopVirtualDisplay: captureScheme == .virtualDisplay
+            ) { [weak self] in
+                guard let self else { return }
+                self.inputInjector.setMobileViewportTarget(onlyMobileWindow: false, targetWindowID: 0)
+                if self.captureScheme != .virtualDisplay {
+                    self.inputInjector.setVirtualDisplayID(0)
+                }
+            }
+        } else {
+            inputInjector.setMobileViewportTarget(onlyMobileWindow: false, targetWindowID: 0)
+            if captureScheme != .virtualDisplay {
+                inputInjector.setVirtualDisplayID(0)
+                virtualDisplayManager.destroyVirtualDisplay()
+            }
+        }
         statusLog = L10n.t("log.host_streams_stopped")
     }
 
@@ -1382,6 +1513,231 @@ final class AppState: ObservableObject {
                 }
             }
         }
+    }
+
+    // MARK: - Link Health Diagnostics ("链路检测")
+
+    func syncHostDiagState() {
+        hostBridge.updateHostDiagState(
+            activeStreams: UInt32(max(0, activeStreamCount)),
+            targetFPS: UInt32(max(15, targetFPS)),
+            dynamicResEnabled: dynamicResolutionBoost,
+            hasScreenPermission: hasEffectiveScreenRecordingPermission,
+            hasInputPermission: hasAccessibilityPermission
+        )
+    }
+
+    var sortedDiagnosticDevices: [ManagedRemoteDevice] {
+        deviceBook.devices.sorted(by: { (a: ManagedRemoteDevice, b: ManagedRemoteDevice) -> Bool in
+            let aConn = sessions[a.id]?.phase.isConnected == true
+            let bConn = sessions[b.id]?.phase.isConnected == true
+            if aConn != bConn { return aConn && !bConn }
+            let aOn = deviceBook.presenceByID[a.id]?.isOnline == true
+            let bOn = deviceBook.presenceByID[b.id]?.isOnline == true
+            if aOn != bOn { return aOn && !bOn }
+            if a.isFavorite != b.isFavorite { return a.isFavorite && !b.isFavorite }
+            return a.lastConnectedMs > b.lastConnectedMs
+        })
+    }
+
+    var selectedDiagnosticDevice: ManagedRemoteDevice? {
+        guard let id = diagSelectedDeviceID else { return nil }
+        return deviceBook.devices.first(where: { $0.id == id })
+    }
+
+    func isDeviceTrusted(_ device: ManagedRemoteDevice) -> Bool {
+        let cleanTarget = DeviceCodeFormatter.sanitizeForUse(device.target)
+        return trustedPeers.contains { tp in
+            (!device.remoteDeviceID.isEmpty && tp.device_id == device.remoteDeviceID)
+                || (!device.deviceCode.isEmpty && tp.device_code == device.deviceCode)
+                || (!cleanTarget.isEmpty && (tp.device_code == cleanTarget || tp.endpoint_id == cleanTarget || tp.device_id == cleanTarget))
+        }
+    }
+
+    func canDiagnoseWithoutPasswordPrompt(_ device: ManagedRemoteDevice) -> Bool {
+        if sessions[device.id]?.phase.isConnected == true {
+            return true
+        }
+        if !device.savedPassword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        return isDeviceTrusted(device)
+    }
+
+    func openLinkDiagnostics(for device: ManagedRemoteDevice) {
+        selectedTab = .linkDiagnostics
+        selectDeviceForDiagnostics(device, autoStart: true)
+    }
+
+    func selectDeviceForDiagnostics(_ device: ManagedRemoteDevice, autoStart: Bool = true) {
+        cancelLinkDiagnostics()
+        diagSelectedDeviceID = device.id
+        diagReport = nil
+        diagLiveTelemetrySnapshot = nil
+        diagOptimizationFeedback = ""
+        diagPasswordInput = device.savedPassword
+
+        if canDiagnoseWithoutPasswordPrompt(device) {
+            diagNeedsPasswordPrompt = false
+            if autoStart {
+                startLinkDiagnostics()
+            }
+        } else {
+            diagNeedsPasswordPrompt = true
+        }
+    }
+
+    func cancelLinkDiagnostics() {
+        diagBridge.cancelDiagnosis()
+        if let sid = activeDiagSessionID, let sess = sessions[sid] {
+            sess.bridge.cancelDiagnosis()
+        }
+        activeDiagSessionID = nil
+        diagIsRunning = false
+        diagStageKey = ""
+        diagProgressValue = 0.0
+    }
+
+    func startLinkDiagnostics(explicitPassword: String? = nil) {
+        guard let device = selectedDiagnosticDevice else { return }
+        cancelLinkDiagnostics()
+        diagReport = nil
+        diagOptimizationFeedback = ""
+
+        // Case 1: Active connected session -> run non-disruptive live diagnosis directly over `sess.bridge`
+        if let sess = sessions[device.id], sess.phase.isConnected {
+            diagNeedsPasswordPrompt = false
+            diagIsRunning = true
+            diagStageKey = "stage:latency"
+            diagProgressValue = 0.35
+            diagLiveTelemetrySnapshot = sess.primaryVideoTelemetry
+            activeDiagSessionID = sess.id
+            let targetID = device.id
+            let started = sess.bridge.diagnoseActiveSession(
+                onProgress: { [weak self] step in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.diagSelectedDeviceID == targetID, self.diagIsRunning else { return }
+                        self.updateDiagStage(step)
+                        if let curSnap = sess.primaryVideoTelemetry {
+                            self.diagLiveTelemetrySnapshot = curSnap
+                        }
+                    }
+                },
+                onResult: { [weak self] report in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.diagSelectedDeviceID == targetID else { return }
+                        self.activeDiagSessionID = nil
+                        self.diagIsRunning = false
+                        self.diagProgressValue = 1.0
+                        if let curSnap = sess.primaryVideoTelemetry {
+                            self.diagLiveTelemetrySnapshot = curSnap
+                        }
+                        self.diagReport = report
+                        self.diagLastCheckedAt = Date()
+                    }
+                }
+            )
+            if !started {
+                diagIsRunning = false
+                activeDiagSessionID = nil
+            }
+            return
+        }
+
+        // Case 2: Standalone probe against a saved device -> requires saved password, explicit password, or TrustedPeer
+        let typed = (explicitPassword ?? diagPasswordInput).trimmingCharacters(in: .whitespacesAndNewlines)
+        let saved = device.savedPassword.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectivePin = !typed.isEmpty ? typed : saved
+
+        if effectivePin.isEmpty && !isDeviceTrusted(device) {
+            diagNeedsPasswordPrompt = true
+            return
+        }
+
+        if !typed.isEmpty && diagRememberPassword && typed != device.savedPassword {
+            _ = deviceBook.addOrUpdateDevice(
+                id: device.id,
+                alias: device.alias,
+                target: DeviceCodeFormatter.sanitizeForUse(device.target),
+                port: device.port,
+                savedPassword: typed,
+                groupTag: device.groupTag,
+                isFavorite: device.isFavorite,
+                notes: device.notes
+            )
+        }
+
+        diagNeedsPasswordPrompt = false
+        diagIsRunning = true
+        diagStageKey = "stage:handshake"
+        diagProgressValue = 0.15
+        diagLiveTelemetrySnapshot = nil
+        diagBridge.setWanConfig(currentWanConfigModel())
+
+        let cleanTarget = DeviceCodeFormatter.sanitizeForUse(device.target)
+        let targetID = device.id
+        let started = diagBridge.diagnoseTarget(
+            target: cleanTarget,
+            defaultPort: device.port,
+            pin: effectivePin,
+            onProgress: { [weak self] step in
+                Task { @MainActor [weak self] in
+                    guard let self, self.diagSelectedDeviceID == targetID, self.diagIsRunning else { return }
+                    self.updateDiagStage(step)
+                }
+            },
+            onResult: { [weak self] report in
+                Task { @MainActor [weak self] in
+                    guard let self, self.diagSelectedDeviceID == targetID else { return }
+                    self.diagIsRunning = false
+                    self.diagProgressValue = 1.0
+                    self.diagReport = report
+                    self.diagLastCheckedAt = Date()
+                    if !report.ok && (report.error.contains("密码") || report.error.lowercased().contains("pin") || report.error.lowercased().contains("password")) {
+                        self.diagNeedsPasswordPrompt = true
+                    }
+                }
+            }
+        )
+        if !started {
+            diagIsRunning = false
+        }
+    }
+
+    private func updateDiagStage(_ rawStep: String) {
+        diagStageKey = rawStep
+        switch rawStep {
+        case "stage:handshake":
+            diagProgressValue = 0.20
+        case "stage:path":
+            diagProgressValue = 0.38
+        case "stage:latency":
+            diagProgressValue = 0.58
+        case "stage:bandwidth":
+            diagProgressValue = 0.82
+        case "stage:summary":
+            diagProgressValue = 0.94
+        default:
+            break
+        }
+    }
+
+    func applyDiagQualityOptimization(mode: StreamQualityMode, preferHEVC: Bool = true) {
+        guard let device = selectedDiagnosticDevice else { return }
+        let sess = ensureSession(for: device)
+        sess.applyStreamQuality(mode: mode, preferHEVC: preferHEVC)
+        let modeLabel: String = switch mode {
+        case .high: L10n.t("diag.preset_high_name")
+        case .smooth: L10n.t("diag.preset_smooth_name")
+        case .balanced: L10n.t("diag.preset_balanced_name")
+        case .auto, .low: L10n.t("diag.preset_auto_name")
+        }
+        if sess.phase.isConnected {
+            diagOptimizationFeedback = L10n.f("diag.opt_applied_live", modeLabel)
+        } else {
+            diagOptimizationFeedback = L10n.f("diag.opt_saved_next", modeLabel)
+        }
+        statusLog = diagOptimizationFeedback
     }
 
     func startDiscovery() {
@@ -1514,72 +1870,17 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func pushHostAppListToClient() async {
-        do {
-            let windows = try await WindowCatalog.fetchWindows()
-            var grouped: [String: (name: String, pid: UInt32, count: UInt32, sampleWindowID: UInt32, sampleTitle: String)] = [:]
-            for w in windows {
-                if let existing = grouped[w.bundleID] {
-                    grouped[w.bundleID] = (existing.name, existing.pid, existing.count + 1, existing.sampleWindowID, existing.sampleTitle)
-                } else {
-                    let pid = UInt32(w.window.owningApplication?.processID ?? 0)
-                    grouped[w.bundleID] = (w.appName, pid, 1, w.windowID, w.title)
-                }
-            }
-            let weChatApp = NSRunningApplication.runningApplications(withBundleIdentifier: WindowCatalog.weChatBundleID).first
-            let helperRequests: [LiveDockIconExtractor.Request] = grouped.compactMap { (bid, val) in
-                guard bid.localizedCaseInsensitiveContains("AppEx"), val.pid != 0 else { return nil }
-                return LiveDockIconExtractor.Request(
-                    windowID: val.sampleWindowID,
-                    pid: pid_t(val.pid),
-                    rawBundleID: bid,
-                    appName: val.name,
-                    windowTitle: val.sampleTitle,
-                    primaryAppName: weChatApp?.localizedName ?? "微信",
-                    primaryBundleURLPath: weChatApp?.bundleURL?.path
-                )
-            }
-            let liveHelperResults = await LiveDockIconExtractor.captureBatch(requests: helperRequests)
-
-            var apps: [RemoteAppSummary] = grouped.map { (bid, val) in
-                let live = liveHelperResults[val.sampleWindowID]
-                let iconB64: String
-                if let liveB64 = live?.iconB64, !liveB64.isEmpty {
-                    iconB64 = liveB64
-                } else {
-                    let rawIcon = NSRunningApplication(processIdentifier: pid_t(val.pid))?.icon
-                    iconB64 = IconCompositor.encodeIconToBase64PNG(rawIcon, size: 128)
-                }
-                let displayName: String = {
-                    if let dt = live?.dockTitle, !dt.isEmpty { return dt }
-                    if bid.localizedCaseInsensitiveContains("AppEx") && !val.sampleTitle.isEmpty {
-                        return val.sampleTitle
-                    }
-                    return val.name
-                }()
-                return RemoteAppSummary(bundle_id: bid, name: displayName, pid: val.pid, window_count: val.count, icon_png_b64: iconB64)
-            }.sorted { lhs, rhs in
-                let lWeChat = lhs.bundle_id == WindowCatalog.weChatBundleID
-                let rWeChat = rhs.bundle_id == WindowCatalog.weChatBundleID
-                if lWeChat != rWeChat { return lWeChat }
-                return lhs.name < rhs.name
-            }
-            let desktopIcon = NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: L10n.t("device.full_desktop_a11y"))
-            let desktopB64 = IconCompositor.encodeIconToBase64PNG(desktopIcon, size: 128)
-            let hostName = Host.current().localizedName ?? "Mac"
-            let desktopEntry = RemoteAppSummary(
-                bundle_id: MultiWindowCaptureManager.fullDesktopBundleID,
-                name: L10n.f("device.full_desktop_name", hostName),
-                pid: 0,
-                window_count: 1,
-                icon_png_b64: desktopB64
-            )
-            apps.insert(desktopEntry, at: 0)
-            notificationMonitor.updateWatchedApps(apps.filter { $0.bundle_id != MultiWindowCaptureManager.fullDesktopBundleID }.map { ($0.bundle_id, $0.name) })
-            hostBridge.sendAppList(apps)
-        } catch {
-            statusLog = L10n.f("log.host_list_apps_failed", error.localizedDescription)
-        }
+    private func pushHostAppListToClient(includeInstalled: Bool = false) async {
+        let apps = await appLibraryCatalog.buildAppList(
+            includeInstalled: includeInstalled,
+            zoomCoordinator: mobileViewportCoordinator,
+            virtualDisplayID: virtualDisplayManager.displayID
+        )
+        notificationMonitor.updateWatchedApps(
+            apps.filter { !$0.is_installed_only && $0.bundle_id != MultiWindowCaptureManager.fullDesktopBundleID }
+                .map { ($0.bundle_id, $0.name) }
+        )
+        hostBridge.sendAppList(apps)
     }
 
     func copyDiagnosticLogs() {

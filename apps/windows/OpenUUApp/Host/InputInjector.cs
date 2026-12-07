@@ -23,6 +23,9 @@ public sealed class InputInjector : IDisposable
     private long _lastSecureDesktopWarnTickMs;
     private long _lastDesktopSyncTickMs;
     private string _lastCursorKind = "";
+    private double _scrollRemX;
+    private double _scrollRemY;
+    private uint _lastScrollWinId;
 
     public bool IsCurrentProcessAdmin { get; set; }
     public bool IsRunningAsSystem { get; set; }
@@ -32,6 +35,7 @@ public sealed class InputInjector : IDisposable
     public Action<string>? OnDebugLog { get; set; }
     public Action<string>? OnCursorKindChanged { get; set; }
     public Action<uint>? OnNormalWindowInteracted { get; set; }
+    public Action<uint>? OnBeforeCloseWindow { get; set; }
     public Action? OnRequestSas { get; set; }
 
     private static readonly Lazy<Dictionary<IntPtr, string>> SystemCursorHandles = new(BuildCursorMap);
@@ -214,15 +218,28 @@ public sealed class InputInjector : IDisposable
                 int py = bounds.Top + (int)Math.Round((msg.Y ?? 0f) * dpiScale);
                 SaveHostCursorBeforeWarp();
                 SendMouseAbsolute(px, py, Win32Interop.MOUSEEVENTF_MOVE, 0);
-                EmitScroll(msg.DeltaX ?? 0f, msg.DeltaY ?? 0f, msg.IsContinuous ?? true);
+                EmitScroll(
+                    msg.WindowId ?? 0,
+                    msg.DeltaX ?? 0f,
+                    msg.DeltaY ?? 0f,
+                    msg.IsContinuous ?? true,
+                    msg.ScrollPhase ?? 0,
+                    msg.MomentumPhase ?? 0
+                );
                 ScheduleHostCursorRestore(35);
                 break;
             }
 
             case "key":
             {
+                uint kc = msg.KeyCode ?? 0;
+                uint mods = msg.Modifiers ?? 0;
+                if ((msg.IsDown ?? true) && kc == 13 /* W */ && ((mods & KeyCodeMapper.ModCmd) != 0 || (mods & 256u) != 0))
+                {
+                    OnBeforeCloseWindow?.Invoke(msg.WindowId ?? 0);
+                }
                 ActivateWindowForInput(hwnd, isPopup);
-                HandleKeyEvent(hwnd, msg.KeyCode ?? 0, msg.IsDown ?? true, msg.Modifiers ?? 0);
+                HandleKeyEvent(hwnd, kc, msg.IsDown ?? true, mods);
                 break;
             }
 
@@ -301,7 +318,14 @@ public sealed class InputInjector : IDisposable
                 int px = (int)Math.Round((msg.X ?? 0f) * dpi);
                 int py = (int)Math.Round((msg.Y ?? 0f) * dpi);
                 SendMouseAbsolute(px, py, Win32Interop.MOUSEEVENTF_MOVE, 0);
-                EmitScroll(msg.DeltaX ?? 0f, msg.DeltaY ?? 0f, msg.IsContinuous ?? true);
+                EmitScroll(
+                    MultiWindowCaptureManager.FullDesktopWindowId,
+                    msg.DeltaX ?? 0f,
+                    msg.DeltaY ?? 0f,
+                    msg.IsContinuous ?? true,
+                    msg.ScrollPhase ?? 0,
+                    msg.MomentumPhase ?? 0
+                );
                 break;
             }
             case "key":
@@ -514,11 +538,43 @@ public sealed class InputInjector : IDisposable
         return Win32Interop.SendInput(1, new[] { input }, Marshal.SizeOf<Win32Interop.INPUT>());
     }
 
-    private static void EmitScroll(float deltaX, float deltaY, bool isContinuous)
+    private void EmitScroll(
+        uint windowId,
+        float deltaX,
+        float deltaY,
+        bool isContinuous,
+        uint scrollPhase,
+        uint momentumPhase
+    )
     {
-        float scale = isContinuous ? 3.5f : 120f;
-        int wheelY = (int)Math.Round(deltaY * scale);
-        int wheelX = (int)Math.Round(-deltaX * scale);
+        int wheelY;
+        int wheelX;
+        if (isContinuous)
+        {
+            if (windowId != _lastScrollWinId || scrollPhase == 1)
+            {
+                _scrollRemX = 0;
+                _scrollRemY = 0;
+                _lastScrollWinId = windowId;
+            }
+            const double scale = 3.5;
+            _scrollRemY += deltaY * scale;
+            _scrollRemX += -deltaX * scale;
+            wheelY = (int)Math.Truncate(_scrollRemY);
+            wheelX = (int)Math.Truncate(_scrollRemX);
+            _scrollRemY -= wheelY;
+            _scrollRemX -= wheelX;
+            if (scrollPhase == 4 || momentumPhase == 3)
+            {
+                _scrollRemX = 0;
+                _scrollRemY = 0;
+            }
+        }
+        else
+        {
+            wheelY = (int)Math.Round(deltaY * 120f);
+            wheelX = (int)Math.Round(-deltaX * 120f);
+        }
 
         if (wheelY != 0)
         {
@@ -557,8 +613,8 @@ public sealed class InputInjector : IDisposable
 
     private static void HandleKeyEvent(IntPtr hwnd, uint cgKeyCode, bool isDown, uint modifiers)
     {
-        // Close remote window request from macOS / iOS / Android client (Cmd+W: keyCode=13, modifiers=8)
-        if (hwnd != IntPtr.Zero && cgKeyCode == 13 /* W */ && (modifiers & KeyCodeMapper.ModCmd) != 0)
+        // Close remote window request from macOS / iOS / Android client (Cmd+W: keyCode=13, modifiers=8 or bit 256)
+        if (hwnd != IntPtr.Zero && cgKeyCode == 13 /* W */ && ((modifiers & KeyCodeMapper.ModCmd) != 0 || (modifiers & 256u) != 0))
         {
             if (isDown)
                 Win32Interop.PostMessage(hwnd, Win32Interop.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
