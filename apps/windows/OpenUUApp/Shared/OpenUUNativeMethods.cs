@@ -334,7 +334,12 @@ internal static unsafe class OpenUUNativeMethods
         uint targetWindowId,
         int fontZoomDelta,
         [MarshalAs(UnmanagedType.I1)] bool hasDefaultZoomOverride,
-        int defaultZoomSteps
+        int defaultZoomSteps,
+        uint heightOverflowPolicy,
+        [MarshalAs(UnmanagedType.I1)] bool deferRestoreUntilDisconnect,
+        [MarshalAs(UnmanagedType.I1)] bool hasDisconnectGraceOverride,
+        uint disconnectGraceSecs,
+        [MarshalAs(UnmanagedType.I1)] bool forceRestoreAll
     );
 
     [DllImport(CoreDll, CallingConvention = CallingConvention.Cdecl)]

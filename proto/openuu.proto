@@ -304,16 +304,21 @@ message DiagProbeResponse {
 }
 
 message MobileViewportRequest {
-  bool enabled = 1;                  // true = Snug-style Touch Mode window fitting active; false = restore desktop mode
+  bool enabled = 1;                  // true = Snug-style adaptive window fitting active; false = preserve/restore desktop layout
   float canvas_width_pt = 2;         // Usable client video canvas width in logical points
   float canvas_height_pt = 3;        // Usable client video canvas height in logical points
   float device_pixel_ratio = 4;      // Client screen scale (e.g. 3.0 on iPhone, 2.0 on iPad)
-  uint32 preferred_base_width = 5;   // 0 = auto (540pt portrait phone / 800x525 landscape / tablet/1.24), >0 = user slider override
+  uint32 preferred_base_width = 5;   // 0 = auto, >0 = logical target width in pt derived from density setting
   string device_kind = 6;            // "phone" or "tablet"
   uint32 target_window_id = 7;       // Active window_id on client (0 = at App Library)
   int32 font_zoom_delta = 8;         // Relative step adjustment (+1 / -1) when user taps A+ / A-, 0 = apply remembered/default
   bool has_default_zoom_override = 9;
   int32 default_zoom_steps = 10;     // Default font zoom steps for device_kind (e.g. +2 on phone, 0 on tablet)
+  uint32 height_overflow_policy = 11;// 0 = proportional fit to screen height (no black bars), 1 = preserve target width
+  bool defer_restore_until_disconnect = 12; // false = restore previous window after 1.5s switch debounce; true = restore on disconnect
+  bool has_disconnect_grace_override = 13;
+  uint32 disconnect_grace_secs = 14; // Grace seconds on network drop (0..120; defaults to 15 when override=false)
+  bool force_restore_all = 15;       // true = immediately restore all placed windows on Host ("Restore All Windows Now")
 }
 
 message AppActionRequest {

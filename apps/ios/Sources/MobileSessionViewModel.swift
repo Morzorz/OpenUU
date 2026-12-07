@@ -33,6 +33,64 @@ enum MobileConnectionPhase: Equatable {
     }
 }
 
+enum RemoteWindowLayoutMode: String, CaseIterable, Identifiable {
+    case preserve = "preserve"
+    case snugAdaptive = "snug"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .preserve: return L10n.t("layout.preserve")
+        case .snugAdaptive: return L10n.t("layout.adaptive")
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .preserve: return L10n.t("layout.preserve_short")
+        case .snugAdaptive: return L10n.t("layout.adaptive_short")
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .preserve: return "macwindow"
+        case .snugAdaptive: return "arrow.up.left.and.arrow.down.right.square"
+        }
+    }
+}
+
+enum MobileHeightOverflowPolicy: UInt32, CaseIterable, Identifiable {
+    case proportionalFit = 0
+    case preserveWidth = 1
+
+    var id: UInt32 { rawValue }
+
+    var label: String {
+        switch self {
+        case .proportionalFit: return L10n.t("snug.height_proportional")
+        case .preserveWidth: return L10n.t("snug.height_preserve_width")
+        }
+    }
+}
+
+enum MobileDisconnectGracePreset: Int, CaseIterable, Identifiable {
+    case immediate = 0
+    case sec15 = 15
+    case sec60 = 60
+
+    var id: Int { rawValue }
+
+    var label: String {
+        switch self {
+        case .immediate: return L10n.t("snug.grace_0")
+        case .sec15: return L10n.t("snug.grace_15")
+        case .sec60: return L10n.t("snug.grace_60")
+        }
+    }
+}
+
 enum TouchControlMode: String, CaseIterable, Identifiable {
     case snugTouch = "snug"
     case trackpad = "trackpad"
@@ -211,9 +269,75 @@ final class MobileSessionViewModel: ObservableObject {
     }
     @Published var touchMode: TouchControlMode = TouchControlMode(
         rawValue: UserDefaults.standard.string(forKey: "openuu.ios.defaultTouchMode") ?? TouchControlMode.snugTouch.rawValue
-    ) ?? .snugTouch {
+    ) ?? .snugTouch
+    @Published var windowLayoutMode: RemoteWindowLayoutMode = RemoteWindowLayoutMode(
+        rawValue: UserDefaults.standard.string(forKey: "openuu.ios.windowLayoutMode") ?? RemoteWindowLayoutMode.preserve.rawValue
+    ) ?? .preserve {
         didSet {
-            guard touchMode != oldValue else { return }
+            guard windowLayoutMode != oldValue else { return }
+            UserDefaults.standard.set(windowLayoutMode.rawValue, forKey: "openuu.ios.windowLayoutMode")
+            if windowLayoutMode == .snugAdaptive && !userOverrodeTouchModeInSession && !isRemoteAndroidHost {
+                touchMode = .snugTouch
+            }
+            if phase.isConnected {
+                syncMobileViewportToHost(force: true)
+            }
+        }
+    }
+    @Published var windowDensityPercent: Int = {
+        let saved = UserDefaults.standard.integer(forKey: "openuu.ios.windowDensityPct")
+        return (75...150).contains(saved) ? saved : 100
+    }() {
+        didSet {
+            UserDefaults.standard.set(windowDensityPercent, forKey: "openuu.ios.windowDensityPct")
+            if phase.isConnected {
+                syncMobileViewportToHost(force: true)
+            }
+        }
+    }
+    @Published var heightOverflowPolicy: MobileHeightOverflowPolicy = MobileHeightOverflowPolicy(
+        rawValue: UInt32(UserDefaults.standard.integer(forKey: "openuu.ios.heightOverflowPolicy"))
+    ) ?? .proportionalFit {
+        didSet {
+            UserDefaults.standard.set(Int(heightOverflowPolicy.rawValue), forKey: "openuu.ios.heightOverflowPolicy")
+            if phase.isConnected {
+                syncMobileViewportToHost(force: true)
+            }
+        }
+    }
+    @Published var deferRestoreUntilDisconnect: Bool = UserDefaults.standard.object(forKey: "openuu.ios.deferRestoreUntilDisconnect") as? Bool ?? false {
+        didSet {
+            UserDefaults.standard.set(deferRestoreUntilDisconnect, forKey: "openuu.ios.deferRestoreUntilDisconnect")
+            if phase.isConnected {
+                syncMobileViewportToHost(force: true)
+            }
+        }
+    }
+    @Published var followOrientationResize: Bool = UserDefaults.standard.object(forKey: "openuu.ios.followOrientationResize") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(followOrientationResize, forKey: "openuu.ios.followOrientationResize")
+            if phase.isConnected {
+                syncMobileViewportToHost(force: true)
+            }
+        }
+    }
+    @Published var disconnectGracePreset: MobileDisconnectGracePreset = {
+        if UserDefaults.standard.object(forKey: "openuu.ios.disconnectGraceSecs") != nil {
+            let v = UserDefaults.standard.integer(forKey: "openuu.ios.disconnectGraceSecs")
+            return MobileDisconnectGracePreset(rawValue: v) ?? .sec15
+        }
+        return .sec15
+    }() {
+        didSet {
+            UserDefaults.standard.set(disconnectGracePreset.rawValue, forKey: "openuu.ios.disconnectGraceSecs")
+            if phase.isConnected {
+                syncMobileViewportToHost(force: true)
+            }
+        }
+    }
+    @Published var layoutExcludedBundleIDs: [String] = UserDefaults.standard.stringArray(forKey: "openuu.ios.layoutExcludedApps") ?? [] {
+        didSet {
+            UserDefaults.standard.set(layoutExcludedBundleIDs, forKey: "openuu.ios.layoutExcludedApps")
             if phase.isConnected {
                 syncMobileViewportToHost(force: true)
             }
@@ -225,8 +349,10 @@ final class MobileSessionViewModel: ObservableObject {
     ) ?? .auto {
         didSet {
             UserDefaults.standard.set(densityPreset.rawValue, forKey: "openuu.ios.densityPreset")
-            if phase.isConnected {
-                syncMobileViewportToHost(force: true)
+            switch densityPreset {
+            case .auto: windowDensityPercent = 100
+            case .sharp: windowDensityPercent = 125
+            case .wide: windowDensityPercent = 85
             }
         }
     }
@@ -774,6 +900,135 @@ final class MobileSessionViewModel: ObservableObject {
         case .directTouch: next = isRemoteAndroidHost ? .trackpad : .snugTouch
         }
         setUserTouchMode(next)
+    }
+
+    var isFullDesktopActive: Bool {
+        selectedWindowID == OpenUUConstants.fullDesktopWindowID
+    }
+
+    var activeWindowBundleID: String {
+        guard selectedWindowID != 0 else { return "" }
+        if isFullDesktopActive { return OpenUUConstants.fullDesktopBundleID }
+        if let app = remoteApps.first(where: { $0.windows.contains(where: { $0.window_id == selectedWindowID }) }) {
+            return app.bundle_id
+        }
+        return ""
+    }
+
+    var activeWindowAppName: String {
+        let bid = activeWindowBundleID
+        guard !bid.isEmpty else { return "" }
+        return remoteApps.first(where: { $0.bundle_id == bid })?.name ?? ""
+    }
+
+    var activeWindowDisplayTitle: String {
+        guard selectedWindowID != 0 else { return L10n.t("ws.apps") }
+        if isFullDesktopActive { return L10n.t("ws.full_desktop_title") }
+        if let win = normalWindows.first(where: { $0.window_id == selectedWindowID }) {
+            return win.displayTitle
+        }
+        return activeWindowAppName.isEmpty ? L10n.t("ws.current_window") : activeWindowAppName
+    }
+
+    var activeWindowAppIcon: UIImage? {
+        let bid = activeWindowBundleID
+        guard !bid.isEmpty else { return nil }
+        return appIcons[bid]
+    }
+
+    var canUseWindowLayoutFitting: Bool {
+        !isRemoteAndroidHost && selectedWindowID != 0 && !isFullDesktopActive
+    }
+
+    var isCurrentAppExcludedFromAdaptive: Bool {
+        let bid = activeWindowBundleID
+        return !bid.isEmpty && layoutExcludedBundleIDs.contains(bid)
+    }
+
+    var effectiveWindowLayoutIsAdaptive: Bool {
+        !isRemoteAndroidHost && !isFullDesktopActive && windowLayoutMode == .snugAdaptive && !isCurrentAppExcludedFromAdaptive
+    }
+
+    var estimatedRemoteLogicalWidthPt: Int {
+        let canvas = effectiveStableCanvasSize()
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let isLandscapeCanvas = canvas.width > canvas.height
+        let base: Double
+        if isPad {
+            base = max(640.0, Double(canvas.width) / 1.24)
+        } else if isLandscapeCanvas {
+            let ratio = max(0.36, Double(canvas.height / max(canvas.width, 1)))
+            base = max(760.0, 430.0 / ratio)
+        } else {
+            base = 430.0
+        }
+        let pct = Double(min(max(windowDensityPercent, 75), 150))
+        return max(300, Int((base * 100.0 / pct).rounded()))
+    }
+
+    func toggleWindowLayoutMode() {
+        guard !isRemoteAndroidHost, !isFullDesktopActive else { return }
+        if windowLayoutMode == .snugAdaptive && isCurrentAppExcludedFromAdaptive {
+            // Re-include current app when user explicitly taps Adaptive in session
+            removeExcludedApp(activeWindowBundleID)
+            return
+        }
+        windowLayoutMode = (windowLayoutMode == .snugAdaptive) ? .preserve : .snugAdaptive
+    }
+
+    func toggleExcludeCurrentAppFromAdaptive() {
+        let bid = activeWindowBundleID
+        guard !bid.isEmpty, bid != OpenUUConstants.fullDesktopBundleID else { return }
+        if let idx = layoutExcludedBundleIDs.firstIndex(of: bid) {
+            layoutExcludedBundleIDs.remove(at: idx)
+        } else {
+            layoutExcludedBundleIDs.append(bid)
+        }
+    }
+
+    func removeExcludedApp(_ bundleID: String) {
+        layoutExcludedBundleIDs.removeAll { $0 == bundleID }
+    }
+
+    func setWindowDensityPercent(_ pct: Int) {
+        let snapped = min(max(((pct + 2) / 5) * 5, 75), 150)
+        if windowDensityPercent != snapped {
+            windowDensityPercent = snapped
+        }
+    }
+
+    func adjustWindowDensity(delta: Int) {
+        setWindowDensityPercent(windowDensityPercent + delta)
+    }
+
+    func forceRestoreAllHostWindows() {
+        guard phase.isConnected, !isRemoteAndroidHost else { return }
+        lastSentViewportKey = "disabled"
+        bridge.sendMobileViewport(
+            enabled: false,
+            canvasWidthPt: 0,
+            canvasHeightPt: 0,
+            devicePixelRatio: Float(UIScreen.main.scale),
+            forceRestoreAll: true
+        )
+        showWindowSwitchNotice(L10n.t("layout.restored_toast"))
+    }
+
+    func triggerRightClickAtFocus() {
+        guard selectedWindowID != 0 else { return }
+        let nx = min(max(cursorPos.x, 0.02), 0.98)
+        let ny = min(max(cursorPos.y, 0.02), 0.98)
+        sendMouseNormalized(nx: nx, ny: ny, type: 1, button: 1, clickCount: 1)
+        sendMouseNormalized(nx: nx, ny: ny, type: 2, button: 1, clickCount: 1)
+    }
+
+    func cycleActiveWindow(step: Int) {
+        guard normalWindows.count >= 2, step != 0 else { return }
+        let curIdx = normalWindows.firstIndex(where: { $0.window_id == selectedWindowID }) ?? 0
+        let nextIdx = (curIdx + step + normalWindows.count) % normalWindows.count
+        let target = normalWindows[nextIdx]
+        selectRemoteWindow(target.window_id)
+        showWindowSwitchNotice(target.displayTitle)
     }
 
     func openRemoteApp(bundleID: String, appName: String, windowID: UInt32 = 0) {
@@ -1483,15 +1738,16 @@ final class MobileSessionViewModel: ObservableObject {
     }
 
     private func effectiveStableCanvasSize() -> CGSize {
-        if activeCanvasIsLandscape && stableLandscapeCanvasSize.width > 120 && stableLandscapeCanvasSize.height > 120 {
+        let useLandscape = followOrientationResize ? activeCanvasIsLandscape : false
+        if useLandscape && stableLandscapeCanvasSize.width > 120 && stableLandscapeCanvasSize.height > 120 {
             return stableLandscapeCanvasSize
         }
-        if !activeCanvasIsLandscape && stablePortraitCanvasSize.width > 120 && stablePortraitCanvasSize.height > 120 {
+        if !useLandscape && stablePortraitCanvasSize.width > 120 && stablePortraitCanvasSize.height > 120 {
             return stablePortraitCanvasSize
         }
         let screen = UIScreen.main.bounds.size
-        let w = activeCanvasIsLandscape ? max(screen.width, screen.height) : min(screen.width, screen.height)
-        let h = activeCanvasIsLandscape ? min(screen.width, screen.height) : max(screen.width, screen.height) - 86
+        let w = useLandscape ? max(screen.width, screen.height) : min(screen.width, screen.height)
+        let h = useLandscape ? min(screen.width, screen.height) : max(screen.width, screen.height) - 86
         return CGSize(width: max(w, 320), height: max(h, 240))
     }
 
@@ -1533,9 +1789,12 @@ final class MobileSessionViewModel: ObservableObject {
 
         let targetWin = targetWindowOverride ?? selectedWindowID
         let isFullDesktop = (targetWin == OpenUUConstants.fullDesktopWindowID)
-        let shouldEnable = (touchMode == .snugTouch) && !isFullDesktop
+        let targetBundle = remoteApps.first(where: { $0.windows.contains(where: { $0.window_id == targetWin }) })?.bundle_id ?? activeWindowBundleID
+        let isExcluded = !targetBundle.isEmpty && layoutExcludedBundleIDs.contains(targetBundle)
+        let shouldEnable = (windowLayoutMode == .snugAdaptive) && !isFullDesktop && !isExcluded
         let scale = Float(UIScreen.main.scale)
         let deviceKind = UIDevice.current.userInterfaceIdiom == .pad ? "tablet" : "phone"
+        let graceSecs = UInt32(max(0, disconnectGracePreset.rawValue))
 
         if !shouldEnable {
             if force || lastSentViewportKey != "disabled" {
@@ -1547,26 +1806,22 @@ final class MobileSessionViewModel: ObservableObject {
                     devicePixelRatio: scale,
                     preferredBaseWidth: 0,
                     deviceKind: deviceKind,
-                    targetWindowID: 0
+                    targetWindowID: 0,
+                    heightOverflowPolicy: heightOverflowPolicy.rawValue,
+                    deferRestoreUntilDisconnect: deferRestoreUntilDisconnect,
+                    hasDisconnectGraceOverride: true,
+                    disconnectGraceSecs: graceSecs
                 )
             }
             return
         }
 
         let canvas = effectiveStableCanvasSize()
-        let isLandscapeCanvas = canvas.width > canvas.height
-        let preferredWidth: UInt32 = switch densityPreset {
-        case .auto:
-            0
-        case .sharp:
-            UInt32(max(360, Int((canvas.width * CGFloat(scale) / 2.0).rounded())))
-        case .wide:
-            UInt32(max(660, Int((canvas.width * (isLandscapeCanvas ? 1.32 : 1.75)).rounded())))
-        }
+        let preferredWidth = UInt32(estimatedRemoteLogicalWidthPt)
 
         let wInt = Int(canvas.width.rounded())
         let hInt = Int(canvas.height.rounded())
-        let key = "en:\(wInt)x\(hInt):p=\(preferredWidth):w=\(targetWin)"
+        let key = "en:\(wInt)x\(hInt):p=\(preferredWidth):w=\(targetWin):hp=\(heightOverflowPolicy.rawValue):dr=\(deferRestoreUntilDisconnect):gr=\(graceSecs)"
         if !force && fontZoomDelta == 0 && !hasDefaultZoomOverride && key == lastSentViewportKey {
             return
         }
@@ -1581,7 +1836,11 @@ final class MobileSessionViewModel: ObservableObject {
             targetWindowID: targetWin,
             fontZoomDelta: fontZoomDelta,
             hasDefaultZoomOverride: hasDefaultZoomOverride,
-            defaultZoomSteps: defaultZoomSteps
+            defaultZoomSteps: defaultZoomSteps,
+            heightOverflowPolicy: heightOverflowPolicy.rawValue,
+            deferRestoreUntilDisconnect: deferRestoreUntilDisconnect,
+            hasDisconnectGraceOverride: true,
+            disconnectGraceSecs: graceSecs
         )
     }
 

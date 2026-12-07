@@ -378,7 +378,12 @@ int32_t openuu_send_mobile_viewport(
     uint32_t target_window_id,
     int32_t font_zoom_delta,
     bool has_default_zoom_override,
-    int32_t default_zoom_steps
+    int32_t default_zoom_steps,
+    uint32_t height_overflow_policy,
+    bool defer_restore_until_disconnect,
+    bool has_disconnect_grace_override,
+    uint32_t disconnect_grace_secs,
+    bool force_restore_all
 );
 
 /// Request Host to perform an app/window lifecycle action (Client -> Host).

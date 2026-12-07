@@ -54,11 +54,23 @@ public sealed class PlacedWin32WindowRecord
 
     [JsonPropertyName("applied_zoom_steps")]
     public int AppliedZoomSteps { get; set; }
+
+    [JsonPropertyName("placed_width")]
+    public int PlacedWidth { get; set; }
+
+    [JsonPropertyName("placed_height")]
+    public int PlacedHeight { get; set; }
+
+    [JsonPropertyName("has_placed_geometry")]
+    public bool HasPlacedGeometry { get; set; }
+
+    [JsonPropertyName("user_overridden")]
+    public bool UserOverridden { get; set; }
 }
 
 /// <summary>
-/// Driverless, non-intrusive Snug-style mobile viewport window fitter, font zoom controller (<c>Ctrl++</c> / <c>Ctrl+-</c>),
-/// and crash-safe restoration ledger for Windows hosts.
+/// Driverless, non-intrusive Snug-style in-place physical-screen window fitter, font zoom controller (<c>Ctrl++</c> / <c>Ctrl+-</c>),
+/// and crash-safe restoration ledger for Windows hosts (both interactive and SYSTEM service modes).
 /// </summary>
 public sealed class MobileViewportCoordinator
 {
@@ -69,7 +81,10 @@ public sealed class MobileViewportCoordinator
         float DevicePixelRatio,
         uint PreferredBaseWidth,
         string DeviceKind,
-        uint TargetWindowId
+        uint TargetWindowId,
+        uint HeightOverflowPolicy,
+        bool DeferRestoreUntilDisconnect,
+        uint DisconnectGraceSecs
     );
 
     private static readonly HashSet<string> ZoomableExeNames = new(StringComparer.OrdinalIgnoreCase)
@@ -90,10 +105,14 @@ public sealed class MobileViewportCoordinator
     private readonly string _zoomPath;
     private readonly MobileZoomBookModel _zoomBook;
     private readonly Dictionary<uint, PlacedWin32WindowRecord> _placed = new();
+    private readonly Dictionary<uint, CancellationTokenSource> _pendingSwitchRestores = new();
     private CancellationTokenSource? _disconnectGraceCts;
 
     public ActiveSpec? CurrentSpec { get; private set; }
     public Action<uint>? OnWindowFitted { get; set; }
+
+    public TimeSpan ConfiguredDisconnectGrace =>
+        TimeSpan.FromSeconds(Math.Min(CurrentSpec?.DisconnectGraceSecs ?? 15u, 120u));
 
     public MobileViewportCoordinator()
     {
@@ -183,6 +202,56 @@ public sealed class MobileViewportCoordinator
         }
     }
 
+    private void CancelAllSwitchRestoresLocked()
+    {
+        foreach (var cts in _pendingSwitchRestores.Values)
+        {
+            cts.Cancel();
+        }
+        _pendingSwitchRestores.Clear();
+    }
+
+    private void CancelSwitchRestoreLocked(uint windowId)
+    {
+        if (_pendingSwitchRestores.Remove(windowId, out var cts))
+        {
+            cts.Cancel();
+        }
+    }
+
+    private void ScheduleDebouncedSwitchRestoreLocked(uint windowId, TimeSpan delay)
+    {
+        if (!_placed.ContainsKey(windowId)) return;
+        if (_pendingSwitchRestores.ContainsKey(windowId)) return;
+        var cts = new CancellationTokenSource();
+        _pendingSwitchRestores[windowId] = cts;
+        var ct = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delay, ct);
+                if (ct.IsCancellationRequested) return;
+                PlacedWin32WindowRecord? rec = null;
+                lock (_gate)
+                {
+                    _pendingSwitchRestores.Remove(windowId);
+                    if (CurrentSpec is { Enabled: true } cur && cur.TargetWindowId == windowId)
+                        return;
+                    if (_placed.Remove(windowId, out rec))
+                        SaveLedgerLocked();
+                }
+                if (rec != null)
+                {
+                    RestoreSingleRecord(rec);
+                }
+            }
+            catch
+            {
+            }
+        }, ct);
+    }
+
     public void RestoreCrashLeftoversIfNeeded()
     {
         lock (_gate)
@@ -217,42 +286,58 @@ public sealed class MobileViewportCoordinator
         }
     }
 
-    public void ScheduleDisconnectGraceRestore(TimeSpan delay)
+    public void ScheduleDisconnectGraceRestore(TimeSpan? delay = null)
     {
+        TimeSpan effective;
         lock (_gate)
         {
             if (CurrentSpec?.Enabled != true && _placed.Count == 0) return;
+            effective = delay ?? ConfiguredDisconnectGrace;
             _disconnectGraceCts?.Cancel();
-            var cts = new CancellationTokenSource();
-            _disconnectGraceCts = cts;
-            var ct = cts.Token;
-            _ = Task.Run(async () =>
+            if (effective <= TimeSpan.FromMilliseconds(50))
             {
-                try
+                _disconnectGraceCts = null;
+            }
+            else
+            {
+                var cts = new CancellationTokenSource();
+                _disconnectGraceCts = cts;
+                var ct = cts.Token;
+                _ = Task.Run(async () =>
                 {
-                    await Task.Delay(delay, ct);
-                    if (!ct.IsCancellationRequested)
+                    try
                     {
-                        RestoreAll();
+                        await Task.Delay(effective, ct);
+                        if (!ct.IsCancellationRequested)
+                        {
+                            RestoreAll();
+                        }
                     }
-                }
-                catch
-                {
-                }
-            }, ct);
+                    catch
+                    {
+                    }
+                }, ct);
+                return;
+            }
         }
+        RestoreAll();
     }
 
     public void RestoreBeforeClosing(uint windowId)
     {
         if (windowId == 0) return;
+        PlacedWin32WindowRecord? rec = null;
         lock (_gate)
         {
-            if (_placed.Remove(windowId, out var rec))
+            CancelSwitchRestoreLocked(windowId);
+            if (_placed.Remove(windowId, out rec))
             {
-                RestoreSingleRecord(rec);
                 SaveLedgerLocked();
             }
+        }
+        if (rec != null)
+        {
+            RestoreSingleRecord(rec);
         }
     }
 
@@ -263,6 +348,7 @@ public sealed class MobileViewportCoordinator
         {
             _disconnectGraceCts?.Cancel();
             _disconnectGraceCts = null;
+            CancelAllSwitchRestoresLocked();
             CurrentSpec = null;
             snapshot = _placed.Values.ToList();
             _placed.Clear();
@@ -282,6 +368,7 @@ public sealed class MobileViewportCoordinator
         {
             if (CurrentSpec is not { Enabled: true } cur) return;
             if (cur.TargetWindowId != 0 && cur.TargetWindowId != windowId) return;
+            CancelSwitchRestoreLocked(windowId);
             spec = cur with { TargetWindowId = windowId };
             CurrentSpec = spec;
         }
@@ -291,6 +378,7 @@ public sealed class MobileViewportCoordinator
     public void HandleViewportRequest(ControlEventMessage evt)
     {
         bool enabled = evt.Enabled ?? false;
+        bool forceRestoreAll = evt.ForceRestoreAll ?? false;
         string kind = string.Equals(evt.DeviceKind, "tablet", StringComparison.OrdinalIgnoreCase) ? "tablet" : "phone";
 
         lock (_gate)
@@ -316,13 +404,19 @@ public sealed class MobileViewportCoordinator
             }
         }
 
-        if (!enabled)
+        if (forceRestoreAll || !enabled)
         {
             RestoreAll();
             return;
         }
 
         uint targetWid = evt.TargetWindowId ?? 0;
+        uint heightPolicy = evt.HeightOverflowPolicy ?? 0u;
+        bool deferRestore = evt.DeferRestoreUntilDisconnect ?? false;
+        uint graceSecs = (evt.HasDisconnectGraceOverride == true)
+            ? Math.Min(evt.DisconnectGraceSecs ?? 15u, 120u)
+            : 15u;
+
         var spec = new ActiveSpec(
             Enabled: true,
             CanvasWidthPt: MathF.Max(evt.CanvasWidthPt ?? 540f, 200f),
@@ -330,25 +424,30 @@ public sealed class MobileViewportCoordinator
             DevicePixelRatio: MathF.Max(evt.DevicePixelRatio ?? 2f, 1f),
             PreferredBaseWidth: evt.PreferredBaseWidth ?? 0,
             DeviceKind: kind,
-            TargetWindowId: targetWid
+            TargetWindowId: targetWid,
+            HeightOverflowPolicy: heightPolicy,
+            DeferRestoreUntilDisconnect: deferRestore,
+            DisconnectGraceSecs: graceSecs
         );
 
         ActiveSpec? prevSpec;
-        List<PlacedWin32WindowRecord> stale = new();
         lock (_gate)
         {
             prevSpec = CurrentSpec;
             CurrentSpec = spec;
+            if (targetWid != 0) CancelSwitchRestoreLocked(targetWid);
+
             foreach (uint k in _placed.Keys.Where(id => id != targetWid).ToList())
             {
-                if (_placed.Remove(k, out var oldRec))
-                    stale.Add(oldRec);
+                if (!deferRestore)
+                {
+                    ScheduleDebouncedSwitchRestoreLocked(k, TimeSpan.FromSeconds(1.5));
+                }
+                else
+                {
+                    CancelSwitchRestoreLocked(k);
+                }
             }
-            if (stale.Count > 0) SaveLedgerLocked();
-        }
-        foreach (var oldRec in stale)
-        {
-            RestoreSingleRecord(oldRec);
         }
 
         if (targetWid == 0 || targetWid == MultiWindowCaptureManager.FullDesktopWindowId)
@@ -404,7 +503,11 @@ public sealed class MobileViewportCoordinator
                     OrigBottom = origRect.Bottom,
                     WasMaximized = wasMax,
                     WasMinimized = wasMin,
-                    AppliedZoomSteps = 0
+                    AppliedZoomSteps = 0,
+                    PlacedWidth = origRect.Width,
+                    PlacedHeight = origRect.Height,
+                    HasPlacedGeometry = false,
+                    UserOverridden = false
                 };
                 _placed[spec.TargetWindowId] = record;
                 if (!SaveLedgerLocked())
@@ -415,6 +518,16 @@ public sealed class MobileViewportCoordinator
             }
             else
             {
+                if (existing.HasPlacedGeometry &&
+                    !existing.UserOverridden &&
+                    !Win32Interop.IsIconic(hwnd) &&
+                    Win32Interop.GetWindowRect(hwnd, out var liveRaw) &&
+                    (Math.Abs(liveRaw.Width - existing.PlacedWidth) > 36 ||
+                     Math.Abs(liveRaw.Height - existing.PlacedHeight) > 36))
+                {
+                    existing.UserOverridden = true;
+                    SaveLedgerLocked();
+                }
                 record = existing;
             }
         }
@@ -423,9 +536,11 @@ public sealed class MobileViewportCoordinator
             && prevSpec.TargetWindowId == spec.TargetWindowId
             && MathF.Abs(prevSpec.CanvasWidthPt - spec.CanvasWidthPt) < 2f
             && MathF.Abs(prevSpec.CanvasHeightPt - spec.CanvasHeightPt) < 2f
-            && prevSpec.PreferredBaseWidth == spec.PreferredBaseWidth;
+            && prevSpec.PreferredBaseWidth == spec.PreferredBaseWidth
+            && prevSpec.HeightOverflowPolicy == spec.HeightOverflowPolicy
+            && record.HasPlacedGeometry;
 
-        if (!geometryUnchanged && Win32Interop.GetWindowRect(hwnd, out var curRaw))
+        if (!geometryUnchanged && !record.UserOverridden && Win32Interop.GetWindowRect(hwnd, out var curRaw))
         {
             double dpiScale = Win32Interop.GetDpiScale(hwnd);
             if (dpiScale <= 0.1) dpiScale = 1.0;
@@ -433,11 +548,11 @@ public sealed class MobileViewportCoordinator
             int borderW = Math.Max(0, curRaw.Width - visRect.Width);
             int borderH = Math.Max(0, curRaw.Height - visRect.Height);
 
-            double ratio = Math.Clamp(spec.CanvasHeightPt / Math.Max(spec.CanvasWidthPt, 1f), 0.36, 2.15);
+            double ratio = Math.Clamp(spec.CanvasHeightPt / Math.Max(spec.CanvasWidthPt, 1f), 0.36, 2.25);
             double baseLogicalW;
             if (spec.PreferredBaseWidth > 0)
             {
-                baseLogicalW = Math.Clamp(spec.PreferredBaseWidth, 420u, 1920u);
+                baseLogicalW = Math.Clamp(spec.PreferredBaseWidth, 300u, 1920u);
             }
             else if (spec.DeviceKind == "tablet")
             {
@@ -445,52 +560,74 @@ public sealed class MobileViewportCoordinator
             }
             else
             {
-                baseLogicalW = ratio >= 1.0 ? 540.0 : Math.Max(800.0, 525.0 / ratio);
+                baseLogicalW = ratio >= 1.0 ? 430.0 : Math.Max(760.0, 430.0 / ratio);
             }
 
             var workArea = Win32Interop.GetMonitorWorkArea(hwnd);
-            int maxVisW = Math.Max(320, workArea.Width - 16);
-            int maxVisH = Math.Max(320, workArea.Height - 16);
+            int maxVisW = Math.Max(300, workArea.Width - 16);
+            int maxVisH = Math.Max(300, workArea.Height - 16);
 
-            int targetVisW = Math.Min(maxVisW, Math.Max(320, (int)Math.Round(baseLogicalW * dpiScale)));
+            int targetVisW = Math.Min(maxVisW, Math.Max(300, (int)Math.Round(baseLogicalW * dpiScale)));
             int targetVisH = (int)Math.Round(targetVisW * ratio);
             if (targetVisH > maxVisH)
             {
                 targetVisH = maxVisH;
-                targetVisW = Math.Max(320, (int)Math.Round(targetVisH / ratio));
+                if (spec.HeightOverflowPolicy == 0)
+                {
+                    targetVisW = Math.Min(maxVisW, Math.Max(300, (int)Math.Round(targetVisH / ratio)));
+                }
             }
 
-            int targetLeft = Math.Clamp(curRaw.Left, workArea.Left, Math.Max(workArea.Left, workArea.Right - (targetVisW + borderW)));
-            int targetTop = Math.Clamp(curRaw.Top, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - (targetVisH + borderH)));
+            int origMidX = (record.OrigLeft + record.OrigRight) / 2;
+            int totalW = targetVisW + borderW;
+            int totalH = targetVisH + borderH;
+            int targetLeft = Math.Clamp(origMidX - totalW / 2, workArea.Left, Math.Max(workArea.Left, workArea.Right - totalW));
+            int targetTop = Math.Clamp(record.OrigTop, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - totalH));
 
             Win32Interop.SetWindowPos(
                 hwnd,
                 IntPtr.Zero,
                 targetLeft,
                 targetTop,
-                targetVisW + borderW,
-                targetVisH + borderH,
+                totalW,
+                totalH,
                 Win32Interop.SWP_NOZORDER | Win32Interop.SWP_NOACTIVATE
             );
             Thread.Sleep(40);
 
-            // Min-width fallback: if app enforced a wider minimum width, grow height proportionally up to monitor workArea
-            var actualVis = Win32Interop.GetVisibleWindowBounds(hwnd);
-            if (actualVis.Width > targetVisW + 8)
+            if (spec.HeightOverflowPolicy == 0)
             {
-                int promotedH = Math.Min(maxVisH, (int)Math.Round(actualVis.Width * ratio));
-                if (promotedH > actualVis.Height + 6)
+                var actualVis = Win32Interop.GetVisibleWindowBounds(hwnd);
+                if (actualVis.Width > targetVisW + 8)
                 {
-                    int newTop = Math.Clamp(targetTop, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - (promotedH + borderH)));
-                    Win32Interop.SetWindowPos(
-                        hwnd,
-                        IntPtr.Zero,
-                        targetLeft,
-                        newTop,
-                        actualVis.Width + borderW,
-                        promotedH + borderH,
-                        Win32Interop.SWP_NOZORDER | Win32Interop.SWP_NOACTIVATE
-                    );
+                    int promotedH = Math.Min(maxVisH, (int)Math.Round(actualVis.Width * ratio));
+                    if (promotedH > actualVis.Height + 6)
+                    {
+                        int newTotalW = actualVis.Width + borderW;
+                        int newTotalH = promotedH + borderH;
+                        int newLeft = Math.Clamp(origMidX - newTotalW / 2, workArea.Left, Math.Max(workArea.Left, workArea.Right - newTotalW));
+                        int newTop = Math.Clamp(record.OrigTop, workArea.Top, Math.Max(workArea.Top, workArea.Bottom - newTotalH));
+                        Win32Interop.SetWindowPos(
+                            hwnd,
+                            IntPtr.Zero,
+                            newLeft,
+                            newTop,
+                            newTotalW,
+                            newTotalH,
+                            Win32Interop.SWP_NOZORDER | Win32Interop.SWP_NOACTIVATE
+                        );
+                    }
+                }
+            }
+
+            if (Win32Interop.GetWindowRect(hwnd, out var settledRaw))
+            {
+                lock (_gate)
+                {
+                    record.PlacedWidth = settledRaw.Width;
+                    record.PlacedHeight = settledRaw.Height;
+                    record.HasPlacedGeometry = true;
+                    SaveLedgerLocked();
                 }
             }
         }
@@ -545,25 +682,42 @@ public sealed class MobileViewportCoordinator
             SendCtrlZoomSteps(-rec.AppliedZoomSteps);
         }
 
-        int w = Math.Max(200, rec.OrigRight - rec.OrigLeft);
-        int h = Math.Max(150, rec.OrigBottom - rec.OrigTop);
-        Win32Interop.ShowWindow(hwnd, Win32Interop.SW_RESTORE);
-        Win32Interop.SetWindowPos(
-            hwnd,
-            IntPtr.Zero,
-            rec.OrigLeft,
-            rec.OrigTop,
-            w,
-            h,
-            Win32Interop.SWP_NOZORDER | Win32Interop.SWP_NOACTIVATE
-        );
-        if (rec.WasMaximized)
+        bool userResizedNow = rec.UserOverridden;
+        if (!userResizedNow &&
+            rec.HasPlacedGeometry &&
+            !Win32Interop.IsIconic(hwnd) &&
+            Win32Interop.GetWindowRect(hwnd, out var liveRaw) &&
+            (Math.Abs(liveRaw.Width - rec.PlacedWidth) > 36 ||
+             Math.Abs(liveRaw.Height - rec.PlacedHeight) > 36))
         {
-            Win32Interop.ShowWindow(hwnd, 3 /* SW_MAXIMIZE */);
+            userResizedNow = true;
         }
-        else if (rec.WasMinimized)
+
+        if (!userResizedNow)
         {
-            Win32Interop.ShowWindow(hwnd, 6 /* SW_MINIMIZE */);
+            int w = Math.Max(200, rec.OrigRight - rec.OrigLeft);
+            int h = Math.Max(150, rec.OrigBottom - rec.OrigTop);
+            Win32Interop.ShowWindow(hwnd, Win32Interop.SW_RESTORE);
+            if (rec.HasPlacedGeometry)
+            {
+                Win32Interop.SetWindowPos(
+                    hwnd,
+                    IntPtr.Zero,
+                    rec.OrigLeft,
+                    rec.OrigTop,
+                    w,
+                    h,
+                    Win32Interop.SWP_NOZORDER | Win32Interop.SWP_NOACTIVATE
+                );
+            }
+            if (rec.WasMaximized)
+            {
+                Win32Interop.ShowWindow(hwnd, 3 /* SW_MAXIMIZE */);
+            }
+            else if (rec.WasMinimized)
+            {
+                Win32Interop.ShowWindow(hwnd, 6 /* SW_MINIMIZE */);
+            }
         }
     }
 

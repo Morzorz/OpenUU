@@ -1923,7 +1923,8 @@ public partial class MainWindow : Window
 
     private void DiagHeaderActionBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_state.DiagIsRunning)
+        // Cancel only the probe running for the device on screen; otherwise an explicit Start (supersedes any background probe).
+        if (_state.DiagIsRunningForSelected)
             _state.CancelLinkDiagnostics();
         else
             _state.StartLinkDiagnostics();
@@ -1960,6 +1961,85 @@ public partial class MainWindow : Window
         _state.StartLinkDiagnostics();
     }
 
+    // ========================================================================
+    // 链路检测 (Link Check) page — layout mirrors macOS LinkDiagnosticsView.swift
+    // ========================================================================
+
+    private sealed record DiagEvalContext(LinkDiagReportModel Report, VideoStreamTelemetry? LiveSnap, EvaluatedLinkDiagnosis Evaluated);
+
+    private const double DiagWideLayoutMinWidth = 640;
+    private const string DiagCopyReport = "report";
+    private const string DiagCopyRouterAi = "router_ai";
+    private const string DiagCopyProxyRules = "proxy_rules";
+    private const string DiagCopyProxyAi = "proxy_ai";
+
+    private static readonly System.Windows.Media.FontFamily DiagIconFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
+    private static readonly System.Windows.Media.FontFamily DiagMonoFont = new("Consolas");
+
+    private bool _diagWideLayout = true;
+    private bool _diagGuidesExpanded;
+    private string? _diagCopiedKey;
+    private System.Windows.Threading.DispatcherTimer? _diagCopiedTimer;
+    private Func<string>? _diagHeaderCopyPayload;
+
+    private void DiagHeaderCopyBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_diagHeaderCopyPayload == null) return;
+        CopyDiagText(_diagHeaderCopyPayload(), DiagCopyReport);
+    }
+
+    private void DiagReportScroll_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!e.WidthChanged) return;
+        bool wide = e.NewSize.Width >= DiagWideLayoutMinWidth;
+        if (wide == _diagWideLayout) return;
+        _diagWideLayout = wide;
+        RefreshDiagPageNow();
+    }
+
+    /// Rebuilds the Link Check page outside of SyncAllFromState (copy toasts, responsive relayout).
+    private void RefreshDiagPageNow()
+    {
+        if (_state.SelectedTab != SidebarTab.LinkDiagnostics) return;
+        bool prev = _syncingUi;
+        _syncingUi = true;
+        try
+        {
+            RebuildLinkDiagnosticsPage();
+        }
+        finally
+        {
+            _syncingUi = prev;
+        }
+    }
+
+    private void CopyDiagText(string text, string copyKey)
+    {
+        try
+        {
+            System.Windows.Clipboard.SetText(text);
+        }
+        catch
+        {
+            return;
+        }
+        _diagCopiedKey = copyKey;
+        _diagCopiedTimer?.Stop();
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(2.0) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            if (_diagCopiedKey == copyKey)
+            {
+                _diagCopiedKey = null;
+                RefreshDiagPageNow();
+            }
+        };
+        _diagCopiedTimer = timer;
+        timer.Start();
+        RefreshDiagPageNow();
+    }
+
     private void RebuildLinkDiagnosticsPage()
     {
         var devices = _state.GetSortedDiagnosticDevices();
@@ -1975,107 +2055,31 @@ public partial class MainWindow : Window
         DiagEmptyPanel.Visibility = Visibility.Collapsed;
         DiagMainGrid.Visibility = Visibility.Visible;
 
+        // Focus the first device when nothing (or a deleted device) is selected. Never starts a probe.
         if (_state.SelectedDiagnosticDevice == null)
-        {
             _state.SelectDeviceForDiagnostics(devices[0], autoStart: false);
-        }
 
         var selectedDev = _state.SelectedDiagnosticDevice ?? devices[0];
+        bool hevcOk = OpenUU.Client.VideoDisplayRenderer.ProbeHevcDecoderSupported();
+        if (DiagReportScroll.ActualWidth > 0)
+            _diagWideLayout = DiagReportScroll.ActualWidth >= DiagWideLayoutMinWidth;
 
-        // 1. Rebuild Left Device List
+        // 1. Left device rail
         DiagDeviceListPanel.Children.Clear();
         foreach (var dev in devices)
-        {
-            bool isSelected = dev.Id == selectedDev.Id;
-            var sess = _state.GetSession(dev.Id);
-            bool isConn = sess?.IsConnected == true;
-            var onlineState = _state.DeviceBook.GetPresence(dev.Id);
-            bool hasAuth = _state.CanDiagnoseWithoutPasswordPrompt(dev);
+            DiagDeviceListPanel.Children.Add(BuildDiagRailRow(dev, dev.Id == selectedDev.Id, hevcOk));
 
-            var itemBd = new Border
-            {
-                CornerRadius = new CornerRadius(9),
-                Padding = new Thickness(10, 8, 10, 8),
-                Margin = new Thickness(0, 0, 0, 5),
-                Cursor = System.Windows.Input.Cursors.Hand,
-                Background = isSelected
-                    ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(36, 37, 99, 235))
-                    : System.Windows.Media.Brushes.Transparent,
-                BorderBrush = isSelected
-                    ? new SolidColorBrush(System.Windows.Media.Color.FromArgb(110, 37, 99, 235))
-                    : System.Windows.Media.Brushes.Transparent,
-                BorderThickness = new Thickness(1)
-            };
-
-            var row = new StackPanel();
-            var titleRow = new StackPanel { Orientation = Orientation.Horizontal };
-            titleRow.Children.Add(new TextBlock
-            {
-                Text = dev.Alias,
-                FontSize = 13,
-                FontWeight = isSelected ? FontWeights.Bold : FontWeights.Medium,
-                Foreground = (SolidColorBrush)FindResource("TextPrimary"),
-                MaxWidth = 152,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            });
-            if (!hasAuth)
-            {
-                titleRow.Children.Add(new TextBlock
-                {
-                    Text = " 🔒",
-                    FontSize = 10.5,
-                    ToolTip = L10n.T("diag.need_pw_badge"),
-                    Foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(217, 119, 6)),
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-            }
-            row.Children.Add(titleRow);
-
-            string subTxt = isConn ? $"● {L10n.T("dev.status_connected")}" : $"● {onlineState.GetLabel()}";
-            row.Children.Add(new TextBlock
-            {
-                Text = subTxt,
-                FontSize = 10.5,
-                Margin = new Thickness(0, 2, 0, 0),
-                Foreground = (isConn || onlineState.IsOnline())
-                    ? (SolidColorBrush)FindResource("OnlineGreen")
-                    : (SolidColorBrush)FindResource("TextSecondary")
-            });
-
-            itemBd.Child = row;
-            var captured = dev;
-            itemBd.MouseLeftButtonUp += (_, _) => _state.SelectDeviceForDiagnostics(captured, autoStart: true);
-            DiagDeviceListPanel.Children.Add(itemBd);
-        }
-
-        // 2. Sync Selected Header Card
+        // 2. Device action header
+        bool runningHere = _state.DiagIsRunningForSelected;
         var selSess = _state.GetSession(selectedDev.Id);
         bool selConn = selSess?.IsConnected == true;
-        DiagSelectedAliasText.Text = selectedDev.Alias;
-        DiagSelectedTargetText.Text = selectedDev.FormattedTarget;
-        DiagLiveTagBorder.Visibility = selConn ? Visibility.Visible : Visibility.Collapsed;
-        DiagModeSubText.Text = selConn ? L10n.T("diag.mode_live_desc") : L10n.T("diag.mode_probe_desc");
+        var ctx = runningHere ? null : BuildDiagContext(selectedDev.Id, selConn ? selSess?.PrimaryVideoTelemetry : null, hevcOk);
+        SyncDiagHeader(selectedDev, selConn, runningHere, ctx);
 
-        if (_state.DiagIsRunning)
-        {
-            DiagHeaderActionBtn.Visibility = Visibility.Visible;
-            DiagHeaderActionBtn.Content = L10n.T("btn.cancel");
-            DiagHeaderActionBtn.Style = (Style)FindResource("SecondaryButtonStyle");
-        }
-        else if (!_state.DiagNeedsPasswordPrompt || !string.IsNullOrWhiteSpace(_state.DiagPasswordInput))
-        {
-            DiagHeaderActionBtn.Visibility = Visibility.Visible;
-            DiagHeaderActionBtn.Content = _state.DiagReport == null ? L10n.T("diag.start_btn") : L10n.T("diag.retest_btn");
-            DiagHeaderActionBtn.Style = (Style)FindResource("PrimaryButtonStyle");
-        }
-        else
-        {
-            DiagHeaderActionBtn.Visibility = Visibility.Collapsed;
-        }
-
-        // 3. Password Card (preserve focus while typing!)
-        DiagPasswordCard.Visibility = _state.DiagNeedsPasswordPrompt ? Visibility.Visible : Visibility.Collapsed;
-        if (_state.DiagNeedsPasswordPrompt)
+        // 3. Password card (preserve focus while typing!)
+        bool showPw = _state.DiagNeedsPasswordPrompt && !runningHere;
+        DiagPasswordCard.Visibility = showPw ? Visibility.Visible : Visibility.Collapsed;
+        if (showPw)
         {
             if (!DiagPasswordSecureBox.IsKeyboardFocused && DiagPasswordSecureBox.Password != _state.DiagPasswordInput)
                 DiagPasswordSecureBox.Password = _state.DiagPasswordInput;
@@ -2083,293 +2087,621 @@ public partial class MainWindow : Window
             DiagPwStartBtn.IsEnabled = !string.IsNullOrWhiteSpace(_state.DiagPasswordInput);
         }
 
-        // 4. Running / Ready / Results Cards
-        DiagRunningCard.Visibility = _state.DiagIsRunning ? Visibility.Visible : Visibility.Collapsed;
-        if (_state.DiagIsRunning)
+        // 4. Running / Ready / Report sections
+        DiagRunningCard.Visibility = runningHere ? Visibility.Visible : Visibility.Collapsed;
+        DiagResultStackPanel.Children.Clear();
+        if (runningHere)
         {
-            DiagStageText.Text = _state.DiagStageKey switch
-            {
-                "stage:path" => L10n.T("diag.stage_path"),
-                "stage:latency" => L10n.T("diag.stage_latency"),
-                "stage:bandwidth" => L10n.T("diag.stage_bandwidth"),
-                "stage:summary" => L10n.T("diag.stage_summary"),
-                _ => L10n.T("diag.stage_handshake")
-            };
+            DiagStageText.Text = DescribeDiagStage(_state.DiagStageKey);
             DiagPctText.Text = $"{(int)(_state.DiagProgressValue * 100)}%";
             DiagProgressBar.Value = _state.DiagProgressValue;
             DiagReadyCard.Visibility = Visibility.Collapsed;
-            DiagResultStackPanel.Children.Clear();
             return;
         }
 
-        DiagResultStackPanel.Children.Clear();
-        if (_state.DiagReport == null)
+        if (ctx == null)
         {
-            DiagReadyCard.Visibility = _state.DiagNeedsPasswordPrompt ? Visibility.Collapsed : Visibility.Visible;
+            DiagReadyCard.Visibility = showPw ? Visibility.Collapsed : Visibility.Visible;
             return;
         }
 
         DiagReadyCard.Visibility = Visibility.Collapsed;
-        var report = _state.DiagReport;
-        var liveSnap = selConn
-            ? (selSess?.PrimaryVideoTelemetry ?? _state.DiagLiveTelemetrySnapshot)
-            : _state.DiagLiveTelemetrySnapshot;
-        bool hevcOk = OpenUU.Client.VideoDisplayRenderer.ProbeHevcDecoderSupported();
-        var evaluated = LinkDiagnosisEvaluator.Evaluate(report, liveSnap, hevcOk);
+        AppendDiagVerdictBanner(ctx);
+        if (ctx.Report.Ok)
+        {
+            AppendDiagTuningBar(ctx.Evaluated);
+            AppendDiagDimensionGrid(ctx.Evaluated.Items);
+        }
+        AppendDiagOptimizationGuides(ctx.Report, ctx.Evaluated);
+        if (ctx.Report.Ok)
+            AppendDiagTechnicalMetrics(ctx.Report, ctx.LiveSnap);
+    }
 
-        // Hero Verdict Card
-        var (heroBg, heroBorder, heroAccent) = GetLevelColors(evaluated.OverallLevel);
-        var heroCard = new Border
+    private DiagEvalContext? BuildDiagContext(string deviceId, VideoStreamTelemetry? liveTelemetry, bool hevcOk)
+    {
+        if (!_state.DiagReportsByDeviceId.TryGetValue(deviceId, out var report))
+            return null;
+        _state.DiagTelemetryByDeviceId.TryGetValue(deviceId, out var cachedSnap);
+        var liveSnap = liveTelemetry ?? cachedSnap;
+        return new DiagEvalContext(report, liveSnap, LinkDiagnosisEvaluator.Evaluate(report, liveSnap, hevcOk));
+    }
+
+    private static string DescribeDiagStage(string stageKey) => stageKey switch
+    {
+        "stage:path" => L10n.T("diag.stage_path"),
+        "stage:latency" => L10n.T("diag.stage_latency"),
+        "stage:bandwidth" => L10n.T("diag.stage_bandwidth"),
+        "stage:summary" => L10n.T("diag.stage_summary"),
+        _ => L10n.T("diag.stage_handshake")
+    };
+
+    private static string FormatDiagCheckedAt(DateTime at) =>
+        at.Date == DateTime.Today ? at.ToString("t") : at.ToString("g");
+
+    // ---- Left device rail ---------------------------------------------------
+
+    private Border BuildDiagRailRow(ManagedRemoteDevice dev, bool isSelected, bool hevcOk)
+    {
+        bool isConn = _state.GetSession(dev.Id)?.IsConnected == true;
+        var presence = _state.DeviceBook.GetPresence(dev.Id);
+        bool reachable = isConn || presence.IsOnline();
+        bool needsPw = !_state.CanDiagnoseWithoutPasswordPrompt(dev);
+        bool testing = _state.DiagIsRunning && _state.DiagTestingDeviceId == dev.Id;
+        DiagHealthLevel? level = null;
+        if (_state.DiagReportsByDeviceId.TryGetValue(dev.Id, out var cachedReport))
+        {
+            _state.DiagTelemetryByDeviceId.TryGetValue(dev.Id, out var cachedTele);
+            level = LinkDiagnosisEvaluator.Evaluate(cachedReport, cachedTele, hevcOk).OverallLevel;
+        }
+
+        var accent = DiagBrush("AccentBrush");
+        var green = DiagBrush("OnlineGreen");
+        var secondary = DiagBrush("TextSecondary");
+
+        var rowBd = new Border
+        {
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(10, 8, 10, 8),
+            Margin = new Thickness(0, 0, 0, 4),
+            Cursor = System.Windows.Input.Cursors.Hand,
+            Background = isSelected ? DiagAlpha(30, accent.Color) : System.Windows.Media.Brushes.Transparent,
+            BorderBrush = isSelected ? DiagAlpha(90, accent.Color) : System.Windows.Media.Brushes.Transparent,
+            BorderThickness = new Thickness(1)
+        };
+
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+
+        var tileAccent = isSelected ? accent : (isConn ? green : secondary);
+        var tile = CreateDiagIconTile("\uE977", tileAccent, 32, 15, 8);
+        tile.Background = isSelected ? DiagAlpha(36, accent.Color) : DiagAlpha(14, System.Windows.Media.Color.FromRgb(15, 23, 42));
+        tile.VerticalAlignment = VerticalAlignment.Center;
+        tile.Margin = new Thickness(0, 0, 10, 0);
+        Grid.SetColumn(tile, 0);
+        grid.Children.Add(tile);
+
+        var textCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var titleRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+        titleRow.Children.Add(new TextBlock
+        {
+            Text = dev.Alias,
+            FontSize = 13,
+            FontWeight = isSelected ? FontWeights.SemiBold : FontWeights.Medium,
+            Foreground = DiagBrush("TextPrimary"),
+            MaxWidth = needsPw ? 104 : 120,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        if (needsPw)
+        {
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = "\uE72E",
+                FontFamily = DiagIconFont,
+                FontSize = 10,
+                Margin = new Thickness(5, 1, 0, 0),
+                Foreground = DiagBrush("WarnAmber"),
+                ToolTip = L10n.T("diag.need_pw_badge"),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+        }
+        textCol.Children.Add(titleRow);
+
+        var statusRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 3, 0, 0) };
+        statusRow.Children.Add(new System.Windows.Shapes.Ellipse
+        {
+            Width = 6,
+            Height = 6,
+            Fill = reachable ? green : DiagAlpha(115, System.Windows.Media.Color.FromRgb(148, 163, 184)),
+            Margin = new Thickness(0, 0, 5, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        statusRow.Children.Add(new TextBlock
+        {
+            Text = isConn ? L10n.T("dev.status_connected") : presence.GetLabel(),
+            FontSize = 11,
+            Foreground = reachable ? green : secondary,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        textCol.Children.Add(statusRow);
+        Grid.SetColumn(textCol, 1);
+        grid.Children.Add(textCol);
+
+        FrameworkElement? slot = null;
+        if (testing)
+        {
+            slot = new TextBlock
+            {
+                Text = "\uE895",
+                FontFamily = DiagIconFont,
+                FontSize = 11,
+                Foreground = accent,
+                ToolTip = DescribeDiagStage(_state.DiagStageKey)
+            };
+        }
+        else if (level is DiagHealthLevel lvl)
+        {
+            var (_, _, lvlAccent) = GetLevelColors(lvl);
+            slot = new System.Windows.Shapes.Ellipse
+            {
+                Width = 12,
+                Height = 12,
+                Fill = lvlAccent,
+                Stroke = DiagAlpha(80, lvlAccent.Color),
+                StrokeThickness = 2.5,
+                ToolTip = LinkDiagnosisEvaluator.GetBadgeText(lvl)
+            };
+        }
+        if (slot != null)
+        {
+            slot.HorizontalAlignment = System.Windows.HorizontalAlignment.Center;
+            slot.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(slot, 2);
+            grid.Children.Add(slot);
+        }
+
+        rowBd.Child = grid;
+        var captured = dev;
+        rowBd.MouseLeftButtonUp += (_, _) => _state.SelectDeviceForDiagnostics(captured, autoStart: false);
+        return rowBd;
+    }
+
+    // ---- Device action header ------------------------------------------------
+
+    private void SyncDiagHeader(ManagedRemoteDevice dev, bool isConn, bool runningHere, DiagEvalContext? ctx)
+    {
+        // Wide: actions share the identity row. Narrow (< DiagWideLayoutMinWidth): actions drop to a right-aligned second row
+        // so the alias/code pill keep their full width (mirrors macOS ViewThatFits fallback).
+        if (_diagWideLayout)
+        {
+            Grid.SetRow(DiagHeaderActionsPanel, 0);
+            Grid.SetColumn(DiagHeaderActionsPanel, 2);
+            Grid.SetColumnSpan(DiagHeaderActionsPanel, 1);
+            DiagHeaderActionsPanel.HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch;
+            DiagHeaderActionsPanel.Margin = new Thickness(0);
+            DiagHeaderIdentityPanel.Margin = new Thickness(0, 0, 12, 0);
+        }
+        else
+        {
+            Grid.SetRow(DiagHeaderActionsPanel, 1);
+            Grid.SetColumn(DiagHeaderActionsPanel, 0);
+            Grid.SetColumnSpan(DiagHeaderActionsPanel, 3);
+            DiagHeaderActionsPanel.HorizontalAlignment = System.Windows.HorizontalAlignment.Right;
+            DiagHeaderActionsPanel.Margin = new Thickness(0, 12, 0, 0);
+            DiagHeaderIdentityPanel.Margin = new Thickness(0);
+        }
+
+        var tileAccent = isConn ? DiagBrush("OnlineGreen") : DiagBrush("AccentBrush");
+        DiagHeaderIconBorder.Background = DiagAlpha(36, tileAccent.Color);
+        DiagHeaderIconText.Text = isConn ? "\uE945" : "\uE9D9";
+        DiagHeaderIconText.Foreground = tileAccent;
+
+        DiagSelectedAliasText.Text = dev.Alias;
+        DiagSelectedTargetText.Text = dev.FormattedTarget;
+        DiagLiveTagBorder.Visibility = isConn ? Visibility.Visible : Visibility.Collapsed;
+
+        if (ctx != null)
+        {
+            var (_, _, lvlAccent) = GetLevelColors(ctx.Evaluated.OverallLevel);
+            DiagHeaderStatusDot.Fill = lvlAccent;
+            DiagHeaderStatusDot.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            DiagHeaderStatusDot.Visibility = Visibility.Collapsed;
+        }
+
+        if (runningHere)
+            DiagModeSubText.Text = DescribeDiagStage(_state.DiagStageKey);
+        else if (_state.DiagCheckedAtByDeviceId.TryGetValue(dev.Id, out var checkedAt))
+            DiagModeSubText.Text = L10n.F("diag.last_checked", FormatDiagCheckedAt(checkedAt));
+        else
+            DiagModeSubText.Text = isConn ? L10n.T("diag.mode_live_desc") : L10n.T("diag.mode_probe_desc");
+
+        // Secondary: 复制体检报告 (only when a report exists for this device)
+        if (ctx != null)
+        {
+            var report = ctx.Report;
+            var liveSnap = ctx.LiveSnap;
+            var evaluated = ctx.Evaluated;
+            _diagHeaderCopyPayload = () => LinkDiagnosisEvaluator.BuildCopyableReport(dev, report, liveSnap, evaluated);
+            DiagHeaderCopyBtn.Visibility = Visibility.Visible;
+            DiagHeaderCopyBtn.Content = CreateDiagButtonContent(
+                _diagCopiedKey == DiagCopyReport ? "\uE73E" : "\uE8C8",
+                _diagCopiedKey == DiagCopyReport ? L10n.T("diag.copied_btn") : L10n.T("diag.copy_report_btn"));
+        }
+        else
+        {
+            _diagHeaderCopyPayload = null;
+            DiagHeaderCopyBtn.Visibility = Visibility.Collapsed;
+        }
+
+        // Primary: 开始检测 / 重新检测 / 取消 — same font size and height as the secondary button so both sit on one baseline.
+        bool hasTyped = !string.IsNullOrWhiteSpace(_state.DiagPasswordInput);
+        if (runningHere)
+        {
+            DiagHeaderActionBtn.Visibility = Visibility.Visible;
+            DiagHeaderActionBtn.Style = (Style)FindResource("SecondaryButtonStyle");
+            DiagHeaderActionBtn.Padding = new Thickness(12, 7, 12, 7);
+            DiagHeaderActionBtn.Content = CreateDiagButtonContent("\uE71A", L10n.T("btn.cancel"));
+        }
+        else if (!_state.DiagNeedsPasswordPrompt || hasTyped)
+        {
+            DiagHeaderActionBtn.Visibility = Visibility.Visible;
+            DiagHeaderActionBtn.Style = (Style)FindResource("PrimaryButtonStyle");
+            DiagHeaderActionBtn.Padding = new Thickness(14, 8, 14, 8);
+            DiagHeaderActionBtn.Content = ctx == null
+                ? CreateDiagButtonContent("\uE768", L10n.T("diag.start_btn"))
+                : CreateDiagButtonContent("\uE72C", L10n.T("diag.retest_btn"));
+        }
+        else
+        {
+            DiagHeaderActionBtn.Visibility = Visibility.Collapsed;
+        }
+        DiagHeaderActionBtn.FontSize = 12.5;
+    }
+
+    // ---- Verdict banner + KPI strip -------------------------------------------
+
+    private void AppendDiagVerdictBanner(DiagEvalContext ctx)
+    {
+        var level = ctx.Evaluated.OverallLevel;
+        var (bg, border, accent) = GetLevelColors(level);
+        var card = new Border
         {
             CornerRadius = new CornerRadius(12),
             Padding = new Thickness(16),
             Margin = new Thickness(0, 0, 0, 14),
-            Background = heroBg,
-            BorderBrush = heroBorder,
+            Background = bg,
+            BorderBrush = border,
             BorderThickness = new Thickness(1)
         };
-        var heroCol = new StackPanel();
-        var heroTop = new Grid();
-        heroTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        heroTop.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var heroTitleRow = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-        var badgeBd = new Border
+        var col = new StackPanel();
+        var top = new Grid();
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var tile = CreateDiagIconTile(DiagLevelGlyph(level), accent, 36, 17, 10);
+        tile.Margin = new Thickness(0, 0, 12, 0);
+        Grid.SetColumn(tile, 0);
+        top.Children.Add(tile);
+
+        var textCol = new StackPanel();
+        var titleDock = new DockPanel { LastChildFill = true };
+        var pill = CreateDiagStatusPill(level, accent);
+        pill.Margin = new Thickness(0, 1, 8, 0);
+        pill.VerticalAlignment = VerticalAlignment.Top;
+        DockPanel.SetDock(pill, Dock.Left);
+        titleDock.Children.Add(pill);
+        titleDock.Children.Add(new TextBlock
         {
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(8, 2, 8, 2),
-            Margin = new Thickness(0, 0, 8, 0),
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(40, heroAccent.Color.R, heroAccent.Color.G, heroAccent.Color.B)),
-            Child = new TextBlock
-            {
-                Text = LinkDiagnosisEvaluator.GetBadgeText(evaluated.OverallLevel),
-                FontSize = 11.5,
-                FontWeight = FontWeights.Bold,
-                Foreground = heroAccent
-            }
-        };
-        heroTitleRow.Children.Add(badgeBd);
-        heroTitleRow.Children.Add(new TextBlock
-        {
-            Text = evaluated.HeroTitle,
-            FontSize = 15.5,
+            Text = ctx.Evaluated.HeroTitle,
+            FontSize = 15,
             FontWeight = FontWeights.Bold,
-            Foreground = (SolidColorBrush)FindResource("TextPrimary"),
+            Foreground = DiagBrush("TextPrimary"),
+            TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center
         });
-        Grid.SetColumn(heroTitleRow, 0);
-        heroTop.Children.Add(heroTitleRow);
-
-        var copyBtn = new System.Windows.Controls.Button
+        textCol.Children.Add(titleDock);
+        textCol.Children.Add(new TextBlock
         {
-            Content = L10n.T("diag.copy_report_btn"),
-            Padding = new Thickness(10, 4, 10, 4),
-            FontSize = 11.5,
-            Style = (Style)FindResource("SecondaryButtonStyle"),
-            VerticalAlignment = VerticalAlignment.Top
-        };
-        copyBtn.Click += (_, _) =>
-        {
-            string txt = LinkDiagnosisEvaluator.BuildCopyableReport(selectedDev, report, liveSnap, evaluated);
-            try
-            {
-                System.Windows.Clipboard.SetText(txt);
-                copyBtn.Content = L10n.T("diag.copied_btn");
-            }
-            catch
-            {
-            }
-        };
-        Grid.SetColumn(copyBtn, 1);
-        heroTop.Children.Add(copyBtn);
-        heroCol.Children.Add(heroTop);
-
-        heroCol.Children.Add(new TextBlock
-        {
-            Text = evaluated.HeroSummary,
-            FontSize = 13,
-            Foreground = (SolidColorBrush)FindResource("TextPrimary"),
+            Text = ctx.Evaluated.HeroSummary,
+            FontSize = 12.5,
+            Foreground = DiagRgb(51, 65, 85),
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 8, 0, report.Ok ? 10 : 0)
+            Margin = new Thickness(0, 5, 0, 0)
         });
+        Grid.SetColumn(textCol, 1);
+        top.Children.Add(textCol);
+        col.Children.Add(top);
 
-        if (report.Ok)
+        if (ctx.Report.Ok)
         {
-            var pillsRow = new WrapPanel();
-            string chanText = report.LinkMode switch
-            {
-                "lan" => L10n.T("tier.lan"),
-                "wan_direct" => report.IsIpv6 ? "IPv6 P2P" : L10n.T("tier.p2p"),
-                _ => L10n.T("tier.relay")
-            };
-            pillsRow.Children.Add(CreateDiagMetricPill(L10n.T("diag.pill_channel"), chanText));
-            pillsRow.Children.Add(CreateDiagMetricPill(L10n.T("diag.pill_rtt"), $"{report.RttAvgMs} ms"));
-            pillsRow.Children.Add(CreateDiagMetricPill(L10n.T("diag.pill_jitter"), $"{report.JitterMs} ms"));
-            if (report.DownlinkMbps > 0)
-                pillsRow.Children.Add(CreateDiagMetricPill(L10n.T("diag.pill_bw"), $"{report.DownlinkMbps:F1} Mbps"));
-            pillsRow.Children.Add(CreateDiagMetricPill(L10n.T("diag.pill_loss"), $"{report.LossPercent:F1}%"));
-            heroCol.Children.Add(pillsRow);
-        }
-        heroCard.Child = heroCol;
-        DiagResultStackPanel.Children.Add(heroCard);
-
-        if (!report.Ok)
-        {
-            AppendDiagOptimizationGuides(report, evaluated);
-            return;
+            var strip = BuildDiagKpiStrip(ctx.Report);
+            strip.Margin = new Thickness(0, 14, 0, 0);
+            col.Children.Add(strip);
         }
 
-        // One-Click Tuning Prescription Card
-        var tuneCard = new Border
-        {
-            Style = (Style)FindResource("CardBorderStyle"),
-            Margin = new Thickness(0, 0, 0, 14)
-        };
-        var tuneCol = new StackPanel();
-        var tuneHeader = new Grid { Margin = new Thickness(0, 0, 0, 10) };
-        tuneHeader.Children.Add(new TextBlock
-        {
-            Text = L10n.T("diag.tune_title"),
-            FontSize = 13,
-            FontWeight = FontWeights.Bold,
-            Foreground = (SolidColorBrush)FindResource("TextPrimary")
-        });
-        if (!string.IsNullOrEmpty(_state.DiagOptimizationFeedback))
-        {
-            tuneHeader.Children.Add(new TextBlock
-            {
-                Text = _state.DiagOptimizationFeedback,
-                FontSize = 11.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = (SolidColorBrush)FindResource("OnlineGreen"),
-                HorizontalAlignment = HorizontalAlignment.Right
-            });
-        }
-        tuneCol.Children.Add(tuneHeader);
-
-        var tuneBtns = new WrapPanel();
-        var btnHigh = new System.Windows.Controls.Button
-        {
-            Content = $"✨ {L10n.T("diag.btn_lock_high")}",
-            Padding = new Thickness(12, 6, 12, 6),
-            Margin = new Thickness(0, 0, 8, 4),
-            FontSize = 12,
-            Style = (Style)FindResource(evaluated.RecommendHighClarityPreset ? "PrimaryButtonStyle" : "SecondaryButtonStyle")
-        };
-        btnHigh.Click += (_, _) => _state.ApplyDiagQualityOptimization(1, preferHevc: true);
-
-        var btnSmooth = new System.Windows.Controls.Button
-        {
-            Content = $"⚡ {L10n.T("diag.btn_smooth_anti_lag")}",
-            Padding = new Thickness(12, 6, 12, 6),
-            Margin = new Thickness(0, 0, 8, 4),
-            FontSize = 12,
-            Style = (Style)FindResource(evaluated.RecommendSmoothPreset ? "PrimaryButtonStyle" : "SecondaryButtonStyle")
-        };
-        btnSmooth.Click += (_, _) => _state.ApplyDiagQualityOptimization(3, preferHevc: true);
-
-        var btnAuto = new System.Windows.Controls.Button
-        {
-            Content = L10n.T("diag.btn_auto_balanced"),
-            Padding = new Thickness(12, 6, 12, 6),
-            Margin = new Thickness(0, 0, 0, 4),
-            FontSize = 12,
-            Style = (Style)FindResource("SecondaryButtonStyle")
-        };
-        btnAuto.Click += (_, _) => _state.ApplyDiagQualityOptimization(0, preferHevc: true);
-
-        tuneBtns.Children.Add(btnHigh);
-        tuneBtns.Children.Add(btnSmooth);
-        tuneBtns.Children.Add(btnAuto);
-        tuneCol.Children.Add(tuneBtns);
-        tuneCard.Child = tuneCol;
-        DiagResultStackPanel.Children.Add(tuneCard);
-
-        // 4 Dimension Check Cards
-        foreach (var item in evaluated.Items)
-        {
-            var (_, itemBdBrush, itemAccent) = GetLevelColors(item.Level);
-            var itemCard = new Border
-            {
-                Style = (Style)FindResource("CardBorderStyle"),
-                Margin = new Thickness(0, 0, 0, 10)
-            };
-            if (item.Level != DiagHealthLevel.Good)
-                itemCard.BorderBrush = itemBdBrush;
-
-            var itemCol = new StackPanel();
-            var itemHead = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 4) };
-            itemHead.Children.Add(new TextBlock
-            {
-                Text = item.CategoryTitle,
-                FontSize = 11.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = (SolidColorBrush)FindResource("TextSecondary"),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            itemHead.Children.Add(new Ellipse
-            {
-                Width = 7,
-                Height = 7,
-                Fill = itemAccent,
-                Margin = new Thickness(8, 1, 7, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            itemHead.Children.Add(new TextBlock
-            {
-                Text = item.Headline,
-                FontSize = 13.5,
-                FontWeight = FontWeights.Bold,
-                Foreground = (SolidColorBrush)FindResource("TextPrimary"),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            itemCol.Children.Add(itemHead);
-            itemCol.Children.Add(new TextBlock
-            {
-                Text = item.PlainExplanation,
-                FontSize = 12,
-                Foreground = (SolidColorBrush)FindResource("TextSecondary"),
-                TextWrapping = TextWrapping.Wrap
-            });
-            itemCard.Child = itemCol;
-            DiagResultStackPanel.Children.Add(itemCard);
-        }
-
-        // Router Direct-Connect & Proxy Direct-Routing Guides + AI Prompts
-        AppendDiagOptimizationGuides(report, evaluated);
-
-        // Collapsible Technical Metrics Expander
-        var expander = new Expander
-        {
-            Header = L10n.T("diag.tech_toggle"),
-            IsExpanded = _diagTechExpanded,
-            FontSize = 12,
-            Foreground = (SolidColorBrush)FindResource("TextSecondary"),
-            Margin = new Thickness(0, 4, 0, 4)
-        };
-        expander.Expanded += (_, _) => _diagTechExpanded = true;
-        expander.Collapsed += (_, _) => _diagTechExpanded = false;
-
-        var techCol = new StackPanel { Margin = new Thickness(4, 8, 4, 4) };
-        techCol.Children.Add(CreateDiagTechRow(L10n.T("diag.tech_protocol"), $"{report.TransportProtocol} ({report.RemoteAddr})"));
-        techCol.Children.Add(CreateDiagTechRow(L10n.T("diag.tech_rtt_detail"), $"min {report.RttMinMs} ms / avg {report.RttAvgMs} ms / max {report.RttMaxMs} ms (jitter {report.JitterMs} ms)"));
-        techCol.Children.Add(CreateDiagTechRow(L10n.T("diag.tech_bw_loss"), $"{report.DownlinkMbps:F1} Mbps · Loss {report.LossPercent:F1}%"));
-        techCol.Children.Add(CreateDiagTechRow(
-            L10n.T("diag.tech_local_env"),
-            $"IPv6: {(report.LocalHasIpv6 ? "Yes" : "No")} · NAT: {report.LocalNatType} · Remote IPv6: {(report.RemoteHasIpv6 ? "Yes" : "No")} ({report.RemoteNatType}) · TUN: {(report.LocalTunDetected ? report.LocalTunInterface : "None")} · Proxy: {(report.LocalProxyDetected ? report.LocalProxyDetail : "None")}"
-        ));
-        if (liveSnap != null)
-        {
-            techCol.Children.Add(CreateDiagTechRow(
-                L10n.T("diag.tech_live_video"),
-                $"{liveSnap.CodecName} {liveSnap.EncodedWidth}x{liveSnap.EncodedHeight} ({liveSnap.ScaleRatio:F2}x) · {liveSnap.Fps} FPS · {liveSnap.BitrateMbps:F2} Mbps · Decode {liveSnap.AvgDecodeMs:F2} ms · MaxGap {liveSnap.MaxGapMs} ms"
-            ));
-        }
-        expander.Content = techCol;
-        DiagResultStackPanel.Children.Add(expander);
+        card.Child = col;
+        DiagResultStackPanel.Children.Add(card);
     }
 
-    private bool _diagGuidesExpanded;
+    private Border BuildDiagKpiStrip(LinkDiagReportModel report)
+    {
+        string chanText = report.LinkMode switch
+        {
+            "lan" => L10n.T("tier.lan"),
+            "wan_direct" => report.IsIpv6 ? "IPv6 P2P" : L10n.T("tier.p2p"),
+            _ => L10n.T("tier.relay")
+        };
+        var metrics = new List<(string Label, string Value)>
+        {
+            (L10n.T("diag.pill_channel"), chanText),
+            (L10n.T("diag.pill_rtt"), $"{report.RttAvgMs} ms"),
+            (L10n.T("diag.pill_jitter"), $"{report.JitterMs} ms")
+        };
+        if (report.DownlinkMbps > 0)
+            metrics.Add((L10n.T("diag.pill_bw"), $"{report.DownlinkMbps:F1} Mbps"));
+        metrics.Add((L10n.T("diag.pill_loss"), $"{report.LossPercent:F1}%"));
+
+        // Equal-width columns: 5 KPIs (or 4 when bandwidth was not measured).
+        var grid = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Columns = metrics.Count };
+        var divider = DiagAlpha(22, System.Windows.Media.Color.FromRgb(15, 23, 42));
+        for (int i = 0; i < metrics.Count; i++)
+        {
+            var cell = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            cell.Children.Add(new TextBlock
+            {
+                Text = metrics[i].Label,
+                FontSize = 10.5,
+                Foreground = DiagBrush("TextSecondary"),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            var valueTxt = new TextBlock
+            {
+                Text = metrics[i].Value,
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = DiagBrush("TextPrimary")
+            };
+            System.Windows.Documents.Typography.SetNumeralAlignment(valueTxt, FontNumeralAlignment.Tabular);
+            // Scale long values ("LAN Direct", "100.0 Mbps") down to fit the equal-width cell instead of ellipsizing.
+            cell.Children.Add(new System.Windows.Controls.Viewbox
+            {
+                Stretch = Stretch.Uniform,
+                StretchDirection = StretchDirection.DownOnly,
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
+                Margin = new Thickness(0, 3, 0, 0),
+                Child = valueTxt
+            });
+            grid.Children.Add(new Border
+            {
+                BorderBrush = divider,
+                BorderThickness = new Thickness(i == 0 ? 0 : 1, 0, 0, 0),
+                Padding = _diagWideLayout ? new Thickness(12, 0, 12, 0) : new Thickness(8, 0, 8, 0),
+                Child = cell
+            });
+        }
+
+        return new Border
+        {
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(0, 10, 0, 10),
+            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(205, 255, 255, 255)),
+            BorderBrush = divider,
+            BorderThickness = new Thickness(1),
+            Child = grid
+        };
+    }
+
+    // ---- Quality tuning bar -----------------------------------------------------
+
+    private void AppendDiagTuningBar(EvaluatedLinkDiagnosis evaluated)
+    {
+        var card = CreateDiagCard(null, 12);
+
+        var labelCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        var labelRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+        labelRow.Children.Add(new TextBlock
+        {
+            Text = "\uE90F",
+            FontFamily = DiagIconFont,
+            FontSize = 12.5,
+            Foreground = DiagBrush("AccentBrush"),
+            Margin = new Thickness(0, 1, 7, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        labelRow.Children.Add(new TextBlock
+        {
+            Text = L10n.T("diag.tune_title"),
+            FontSize = 12.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = DiagBrush("TextPrimary"),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        labelCol.Children.Add(labelRow);
+        if (!string.IsNullOrEmpty(_state.DiagOptimizationFeedback))
+        {
+            labelCol.Children.Add(new TextBlock
+            {
+                Text = _state.DiagOptimizationFeedback,
+                FontSize = 11,
+                FontWeight = FontWeights.Medium,
+                Foreground = DiagBrush("OnlineGreen"),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 3, 0, 0)
+            });
+        }
+
+        // Evenly spaced presets: equal-width cells regardless of label length.
+        var presets = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Columns = 3, Margin = new Thickness(-4, 0, -4, 0) };
+        presets.Children.Add(CreateDiagPresetButton("\uE7F4", L10n.T("diag.btn_lock_high"), evaluated.RecommendHighClarityPreset, 1));
+        presets.Children.Add(CreateDiagPresetButton("\uE945", L10n.T("diag.btn_smooth_anti_lag"), evaluated.RecommendSmoothPreset, 3));
+        presets.Children.Add(CreateDiagPresetButton("\uE713", L10n.T("diag.btn_auto_balanced"), false, 0));
+
+        if (_diagWideLayout)
+        {
+            var g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(labelCol, 0);
+            g.Children.Add(labelCol);
+            presets.MinWidth = 390;
+            presets.Margin = new Thickness(12, 0, -4, 0);
+            presets.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(presets, 1);
+            g.Children.Add(presets);
+            card.Child = g;
+        }
+        else
+        {
+            var sp = new StackPanel();
+            sp.Children.Add(labelCol);
+            presets.Margin = new Thickness(-4, 10, -4, 0);
+            sp.Children.Add(presets);
+            card.Child = sp;
+        }
+        DiagResultStackPanel.Children.Add(card);
+    }
+
+    private System.Windows.Controls.Button CreateDiagPresetButton(string glyph, string text, bool recommended, uint mode)
+    {
+        var btn = new System.Windows.Controls.Button
+        {
+            Style = (Style)FindResource(recommended ? "PrimaryButtonStyle" : "SecondaryButtonStyle"),
+            Content = CreateDiagButtonContent(glyph, text),
+            FontSize = 12,
+            Margin = new Thickness(4, 0, 4, 0),
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = System.Windows.HorizontalAlignment.Center
+        };
+        btn.Padding = recommended ? new Thickness(10, 7, 10, 7) : new Thickness(9, 6, 9, 6);
+        btn.Click += (_, _) => _state.ApplyDiagQualityOptimization(mode, preferHevc: true);
+        return btn;
+    }
+
+    // ---- 2×2 diagnostic dimension grid ----------------------------------------------
+
+    private void AppendDiagDimensionGrid(IReadOnlyList<DiagCheckItem> items)
+    {
+        var grid = new Grid { Margin = new Thickness(0, 0, 0, 14) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        int rowCount = (items.Count + 1) / 2;
+        for (int r = 0; r < rowCount; r++)
+        {
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            if (r < rowCount - 1)
+                grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(12) });
+        }
+
+        for (int i = 0; i < items.Count; i++)
+        {
+            // Cards stretch to the tallest card of their row, so each pair lines up symmetrically.
+            var card = BuildDiagDimensionCard(items[i]);
+            card.VerticalAlignment = VerticalAlignment.Stretch;
+            Grid.SetRow(card, (i / 2) * 2);
+            Grid.SetColumn(card, (i % 2) * 2);
+            grid.Children.Add(card);
+        }
+        DiagResultStackPanel.Children.Add(grid);
+    }
+
+    private Border BuildDiagDimensionCard(DiagCheckItem item)
+    {
+        var (_, _, accent) = GetLevelColors(item.Level);
+        var card = CreateDiagCard(item.Level == DiagHealthLevel.Good ? null : accent, 14);
+        card.Margin = new Thickness(0);
+
+        var col = new StackPanel();
+        var head = new Grid();
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        string glyph = item.Id switch
+        {
+            "path" => "\uE71B",
+            "latency" => "\uE916",
+            "clarity" => "\uE7F4",
+            "device" => "\uE977",
+            _ => "\uE9D9"
+        };
+        var tile = CreateDiagIconTile(glyph, accent, 28, 13, 8);
+        tile.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(tile, 0);
+        head.Children.Add(tile);
+
+        var catPill = new Border
+        {
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(7, 1.5, 7, 2),
+            Margin = new Thickness(8, 0, 6, 0),
+            Background = DiagBrush("SubtleSurfaceBg"),
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock
+            {
+                Text = item.CategoryTitle,
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = DiagBrush("TextSecondary"),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            }
+        };
+        Grid.SetColumn(catPill, 1);
+        head.Children.Add(catPill);
+
+        var status = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        status.Children.Add(new System.Windows.Shapes.Ellipse
+        {
+            Width = 6,
+            Height = 6,
+            Fill = accent,
+            Margin = new Thickness(0, 0, 4, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        status.Children.Add(new TextBlock
+        {
+            Text = LinkDiagnosisEvaluator.GetBadgeText(item.Level),
+            FontSize = 10.5,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = accent,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        Grid.SetColumn(status, 2);
+        head.Children.Add(status);
+        col.Children.Add(head);
+
+        col.Children.Add(new TextBlock
+        {
+            Text = item.Headline,
+            FontSize = 13,
+            FontWeight = FontWeights.Bold,
+            Foreground = DiagBrush("TextPrimary"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 10, 0, 0)
+        });
+        col.Children.Add(new TextBlock
+        {
+            Text = item.PlainExplanation,
+            FontSize = 11.5,
+            Foreground = DiagBrush("TextSecondary"),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 4, 0, 0)
+        });
+
+        card.Child = col;
+        return card;
+    }
+
+    // ---- Router P2P guide & proxy direct-routing ------------------------------------
 
     private void AppendDiagOptimizationGuides(LinkDiagReportModel report, EvaluatedLinkDiagnosis evaluated)
     {
@@ -2379,14 +2711,25 @@ public partial class MainWindow : Window
 
         if (evaluated.ShowGuidesExpandedByDefault)
         {
-            DiagResultStackPanel.Children.Add(new TextBlock
+            var header = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 10) };
+            header.Children.Add(new TextBlock
             {
-                Text = $"🚀 {L10n.T("diag.guide_section_title")}",
+                Text = "\uE83D",
+                FontFamily = DiagIconFont,
+                FontSize = 13.5,
+                Foreground = DiagBrush("AccentBrush"),
+                Margin = new Thickness(0, 1, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            header.Children.Add(new TextBlock
+            {
+                Text = L10n.T("diag.guide_section_title"),
                 FontSize = 13.5,
                 FontWeight = FontWeights.Bold,
-                Foreground = (SolidColorBrush)FindResource("TextPrimary"),
-                Margin = new Thickness(0, 4, 0, 10)
+                Foreground = DiagBrush("TextPrimary"),
+                VerticalAlignment = VerticalAlignment.Center
             });
+            DiagResultStackPanel.Children.Add(header);
             DiagResultStackPanel.Children.Add(guidesStack);
         }
         else
@@ -2396,68 +2739,40 @@ public partial class MainWindow : Window
                 Header = L10n.T("diag.guide_toggle_hint"),
                 IsExpanded = _diagGuidesExpanded,
                 FontSize = 12,
-                Foreground = (SolidColorBrush)FindResource("TextSecondary"),
-                Margin = new Thickness(0, 4, 0, 8)
+                Foreground = DiagBrush("TextSecondary")
             };
             guideExpander.Expanded += (_, _) => _diagGuidesExpanded = true;
             guideExpander.Collapsed += (_, _) => _diagGuidesExpanded = false;
-            guidesStack.Margin = new Thickness(0, 8, 0, 0);
+            guidesStack.Margin = new Thickness(0, 10, 0, 0);
             guideExpander.Content = guidesStack;
-            DiagResultStackPanel.Children.Add(guideExpander);
+            DiagResultStackPanel.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 14),
+                Background = DiagBrush("SubtleSurfaceBg"),
+                Child = guideExpander
+            });
         }
     }
 
     private Border BuildRouterDirectGuideCard(LinkDiagReportModel report, EvaluatedLinkDiagnosis evaluated)
     {
-        var card = new Border
-        {
-            Style = (Style)FindResource("CardBorderStyle"),
-            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromArgb(80, 37, 99, 235)),
-            Margin = new Thickness(0, 0, 0, 10)
-        };
+        var accent = DiagBrush("AccentBrush");
+        var card = CreateDiagCard(accent, 16);
+        card.BorderBrush = DiagAlpha(60, accent.Color);
+        card.Margin = new Thickness(0, 0, 0, 10);
         var col = new StackPanel();
 
-        var topGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        topGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var titleTxt = new TextBlock
-        {
-            Text = $"🌐 {L10n.T("diag.router_card_title")}",
-            FontSize = 13.5,
-            FontWeight = FontWeights.Bold,
-            Foreground = (SolidColorBrush)FindResource("TextPrimary"),
-            VerticalAlignment = VerticalAlignment.Center,
-            TextWrapping = TextWrapping.Wrap
-        };
-        Grid.SetColumn(titleTxt, 0);
-        topGrid.Children.Add(titleTxt);
-
-        var copyRouterAiBtn = new System.Windows.Controls.Button
-        {
-            Content = $"🤖 {L10n.T("diag.btn_copy_router_ai")}",
-            Padding = new Thickness(11, 5, 11, 5),
-            FontSize = 11.5,
-            Style = (Style)FindResource("PrimaryButtonStyle"),
-            Margin = new Thickness(8, 0, 0, 0)
-        };
+        var copyRouterAiBtn = CreateDiagGuideButton(
+            _diagCopiedKey == DiagCopyRouterAi ? "\uE73E" : "\uE8C8",
+            _diagCopiedKey == DiagCopyRouterAi ? L10n.T("diag.copied_btn") : L10n.T("diag.btn_copy_router_ai"),
+            primary: true);
         copyRouterAiBtn.Click += (_, _) =>
-        {
-            string prompt = LinkDiagnosisEvaluator.BuildRouterAiPrompt(report, evaluated);
-            try
-            {
-                System.Windows.Clipboard.SetText(prompt);
-                copyRouterAiBtn.Content = $"✓ {L10n.T("diag.copied_btn")}";
-            }
-            catch
-            {
-            }
-        };
-        Grid.SetColumn(copyRouterAiBtn, 1);
-        topGrid.Children.Add(copyRouterAiBtn);
-        col.Children.Add(topGrid);
+            CopyDiagText(LinkDiagnosisEvaluator.BuildRouterAiPrompt(report, evaluated), DiagCopyRouterAi);
+        col.Children.Add(BuildDiagGuideHeader("\uE701", accent, L10n.T("diag.router_card_title"), copyRouterAiBtn));
 
-        var badgesWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        var badgesWrap = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
         badgesWrap.Children.Add(CreateDiagEnvTag(evaluated.LocalEnvBadge, !report.LocalHasIpv6 || report.LocalNatType == "symmetric"));
         badgesWrap.Children.Add(CreateDiagEnvTag(evaluated.RemoteEnvBadge, !report.RemoteHasIpv6 || report.RemoteNatType == "symmetric"));
         col.Children.Add(badgesWrap);
@@ -2466,32 +2781,15 @@ public partial class MainWindow : Window
         {
             Text = L10n.T("diag.router_card_sub"),
             FontSize = 12,
-            Foreground = (SolidColorBrush)FindResource("TextSecondary"),
+            Foreground = DiagBrush("TextSecondary"),
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 6)
+            Margin = new Thickness(0, 8, 0, 10)
         });
 
         foreach (var tipKey in new[] { "diag.router_tip_1", "diag.router_tip_2", "diag.router_tip_3", "diag.router_tip_4" })
-        {
-            col.Children.Add(new TextBlock
-            {
-                Text = L10n.T(tipKey),
-                FontSize = 12,
-                Foreground = (SolidColorBrush)FindResource("TextPrimary"),
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 0, 0, 4)
-            });
-        }
+            col.Children.Add(BuildDiagNumberedTip(L10n.T(tipKey), accent));
 
-        col.Children.Add(new TextBlock
-        {
-            Text = $"💡 {L10n.T("diag.router_ai_hint")}",
-            FontSize = 11.5,
-            Foreground = (SolidColorBrush)FindResource("BrandBlue"),
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 4, 0, 0)
-        });
-
+        col.Children.Add(BuildDiagGuideFooter(L10n.T("diag.router_ai_hint"), accent));
         card.Child = col;
         return card;
     }
@@ -2499,68 +2797,27 @@ public partial class MainWindow : Window
     private Border BuildProxyDirectGuideCard(LinkDiagReportModel report, EvaluatedLinkDiagnosis evaluated)
     {
         bool proxyActive = !string.IsNullOrEmpty(evaluated.ActiveProxyBadge);
+        var tint = proxyActive ? DiagBrush("WarnAmber") : DiagBrush("AccentBrush");
         string rulesSnippet = LinkDiagnosisEvaluator.BuildProxyDirectRulesSnippet(
             _state.WanCoordUrl,
             _state.WanRelayUrl,
             _state.WanEnablePublicFallback
         );
 
-        var card = new Border
-        {
-            Style = (Style)FindResource("CardBorderStyle"),
-            Margin = new Thickness(0, 0, 0, 10)
-        };
-        if (proxyActive)
-        {
-            card.BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(245, 158, 11));
-        }
-
+        var card = CreateDiagCard(proxyActive ? tint : null, 16);
+        card.Margin = new Thickness(0, 0, 0, 14);
         var col = new StackPanel();
-        var topWrap = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-        topWrap.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        topWrap.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-        var titleTxt = new TextBlock
-        {
-            Text = $"🛡️ {L10n.T("diag.proxy_card_title")}",
-            FontSize = 13.5,
-            FontWeight = FontWeights.Bold,
-            Foreground = (SolidColorBrush)FindResource("TextPrimary"),
-            VerticalAlignment = VerticalAlignment.Center,
-            TextWrapping = TextWrapping.Wrap
-        };
-        Grid.SetColumn(titleTxt, 0);
-        topWrap.Children.Add(titleTxt);
+        var copyRulesBtn = CreateDiagGuideButton(
+            _diagCopiedKey == DiagCopyProxyRules ? "\uE73E" : "\uE8C8",
+            _diagCopiedKey == DiagCopyProxyRules ? L10n.T("diag.copied_btn") : L10n.T("diag.btn_copy_proxy_rules"),
+            primary: false);
+        copyRulesBtn.Click += (_, _) => CopyDiagText(rulesSnippet, DiagCopyProxyRules);
 
-        var btnRow = new StackPanel { Orientation = Orientation.Horizontal };
-        var copyRulesBtn = new System.Windows.Controls.Button
-        {
-            Content = $"📋 {L10n.T("diag.btn_copy_proxy_rules")}",
-            Padding = new Thickness(10, 5, 10, 5),
-            FontSize = 11.5,
-            Style = (Style)FindResource("SecondaryButtonStyle"),
-            Margin = new Thickness(6, 0, 6, 0)
-        };
-        copyRulesBtn.Click += (_, _) =>
-        {
-            try
-            {
-                System.Windows.Clipboard.SetText(rulesSnippet);
-                copyRulesBtn.Content = $"✓ {L10n.T("diag.copied_btn")}";
-            }
-            catch
-            {
-            }
-        };
-        btnRow.Children.Add(copyRulesBtn);
-
-        var copyProxyAiBtn = new System.Windows.Controls.Button
-        {
-            Content = $"🤖 {L10n.T("diag.btn_copy_proxy_ai")}",
-            Padding = new Thickness(11, 5, 11, 5),
-            FontSize = 11.5,
-            Style = (Style)FindResource("PrimaryButtonStyle")
-        };
+        var copyProxyAiBtn = CreateDiagGuideButton(
+            _diagCopiedKey == DiagCopyProxyAi ? "\uE73E" : "\uE8C8",
+            _diagCopiedKey == DiagCopyProxyAi ? L10n.T("diag.copied_btn") : L10n.T("diag.btn_copy_proxy_ai"),
+            primary: true);
         copyProxyAiBtn.Click += (_, _) =>
         {
             string prompt = LinkDiagnosisEvaluator.BuildProxyAiPrompt(
@@ -2570,23 +2827,13 @@ public partial class MainWindow : Window
                 _state.WanRelayUrl,
                 _state.WanEnablePublicFallback
             );
-            try
-            {
-                System.Windows.Clipboard.SetText(prompt);
-                copyProxyAiBtn.Content = $"✓ {L10n.T("diag.copied_btn")}";
-            }
-            catch
-            {
-            }
+            CopyDiagText(prompt, DiagCopyProxyAi);
         };
-        btnRow.Children.Add(copyProxyAiBtn);
-        Grid.SetColumn(btnRow, 1);
-        topWrap.Children.Add(btnRow);
-        col.Children.Add(topWrap);
+        col.Children.Add(BuildDiagGuideHeader("\uE8AB", tint, L10n.T("diag.proxy_card_title"), copyRulesBtn, copyProxyAiBtn));
 
         if (proxyActive)
         {
-            var badgeRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var badgeRow = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
             badgeRow.Children.Add(CreateDiagEnvTag(L10n.F("diag.proxy_detected_badge", evaluated.ActiveProxyBadge), true));
             col.Children.Add(badgeRow);
         }
@@ -2595,135 +2842,379 @@ public partial class MainWindow : Window
         {
             Text = L10n.T("diag.proxy_card_desc"),
             FontSize = 12,
-            Foreground = (SolidColorBrush)FindResource("TextSecondary"),
+            Foreground = DiagBrush("TextSecondary"),
             TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 8)
+            Margin = new Thickness(0, proxyActive ? 8 : 12, 0, 10)
         });
 
         col.Children.Add(new System.Windows.Controls.TextBox
         {
             Text = rulesSnippet,
             IsReadOnly = true,
-            FontFamily = new System.Windows.Media.FontFamily("Consolas"),
+            FontFamily = DiagMonoFont,
             FontSize = 11,
-            Padding = new Thickness(9),
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(248, 250, 252)),
-            BorderBrush = (SolidColorBrush)FindResource("BorderSubtle"),
+            Padding = new Thickness(10),
+            Background = DiagRgb(248, 250, 252),
+            BorderBrush = DiagBrush("CardBorder"),
             BorderThickness = new Thickness(1),
-            TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(0, 0, 0, 6)
-        });
-
-        col.Children.Add(new TextBlock
-        {
-            Text = $"💡 {L10n.T("diag.proxy_ai_hint")}",
-            FontSize = 11.5,
-            Foreground = proxyActive
-                ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(217, 119, 6))
-                : (SolidColorBrush)FindResource("BrandBlue"),
             TextWrapping = TextWrapping.Wrap
         });
 
+        col.Children.Add(BuildDiagGuideFooter(L10n.T("diag.proxy_ai_hint"), tint));
         card.Child = col;
         return card;
     }
 
-    private static Border CreateDiagEnvTag(string text, bool highlight)
+    private FrameworkElement BuildDiagGuideHeader(string glyph, SolidColorBrush tint, string title, params System.Windows.Controls.Button[] actions)
     {
-        var bg = highlight
-            ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(254, 243, 199))
-            : new SolidColorBrush(System.Windows.Media.Color.FromRgb(220, 252, 231));
-        var fg = highlight
-            ? new SolidColorBrush(System.Windows.Media.Color.FromRgb(180, 83, 9))
-            : new SolidColorBrush(System.Windows.Media.Color.FromRgb(21, 128, 61));
-        return new Border
+        var titleRow = new Grid();
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var tile = CreateDiagIconTile(glyph, tint, 28, 13, 8);
+        tile.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(tile, 0);
+        titleRow.Children.Add(tile);
+        var titleTxt = new TextBlock
         {
-            CornerRadius = new CornerRadius(10),
-            Padding = new Thickness(9, 3, 9, 3),
-            Margin = new Thickness(0, 0, 8, 4),
-            Background = bg,
+            Text = title,
+            FontSize = 13.5,
+            FontWeight = FontWeights.Bold,
+            Foreground = DiagBrush("TextPrimary"),
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(10, 0, 0, 0)
+        };
+        Grid.SetColumn(titleTxt, 1);
+        titleRow.Children.Add(titleTxt);
+
+        var actRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        for (int i = 0; i < actions.Length; i++)
+        {
+            actions[i].Margin = new Thickness(i == 0 ? 0 : 8, 0, 0, 0);
+            actRow.Children.Add(actions[i]);
+        }
+
+        if (_diagWideLayout)
+        {
+            var g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Grid.SetColumn(titleRow, 0);
+            g.Children.Add(titleRow);
+            actRow.Margin = new Thickness(12, 0, 0, 0);
+            Grid.SetColumn(actRow, 1);
+            g.Children.Add(actRow);
+            return g;
+        }
+
+        var sp = new StackPanel();
+        sp.Children.Add(titleRow);
+        actRow.Margin = new Thickness(38, 10, 0, 0);
+        actRow.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+        sp.Children.Add(actRow);
+        return sp;
+    }
+
+    private System.Windows.Controls.Button CreateDiagGuideButton(string glyph, string text, bool primary)
+    {
+        var btn = new System.Windows.Controls.Button
+        {
+            Style = (Style)FindResource(primary ? "PrimaryButtonStyle" : "SecondaryButtonStyle"),
+            Content = CreateDiagButtonContent(glyph, text),
+            FontSize = 11.5
+        };
+        btn.Padding = primary ? new Thickness(11, 6, 11, 6) : new Thickness(10, 5, 10, 5);
+        return btn;
+    }
+
+    private FrameworkElement BuildDiagNumberedTip(string text, SolidColorBrush accent)
+    {
+        var (number, body) = SplitDiagNumberPrefix(text);
+        var g = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(9) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var badge = new Border
+        {
+            Width = 18,
+            Height = 18,
+            CornerRadius = new CornerRadius(9),
+            Background = DiagAlpha(34, accent.Color),
+            VerticalAlignment = VerticalAlignment.Top,
             Child = new TextBlock
             {
-                Text = text,
-                FontSize = 11,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = fg
+                Text = number ?? "•",
+                FontSize = 10,
+                FontWeight = FontWeights.Bold,
+                Foreground = accent,
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
             }
         };
-    }
+        Grid.SetColumn(badge, 0);
+        g.Children.Add(badge);
 
-    private static (SolidColorBrush Bg, SolidColorBrush Border, SolidColorBrush Accent) GetLevelColors(DiagHealthLevel level)
-    {
-        return level switch
+        var bodyTxt = new TextBlock
         {
-            DiagHealthLevel.Good => (
-                new SolidColorBrush(System.Windows.Media.Color.FromRgb(240, 253, 244)),
-                new SolidColorBrush(System.Windows.Media.Color.FromRgb(134, 239, 172)),
-                new SolidColorBrush(System.Windows.Media.Color.FromRgb(22, 163, 74))
-            ),
-            DiagHealthLevel.Warning => (
-                new SolidColorBrush(System.Windows.Media.Color.FromRgb(255, 251, 235)),
-                new SolidColorBrush(System.Windows.Media.Color.FromRgb(252, 211, 77)),
-                new SolidColorBrush(System.Windows.Media.Color.FromRgb(217, 119, 6))
-            ),
-            _ => (
-                new SolidColorBrush(System.Windows.Media.Color.FromRgb(254, 242, 242)),
-                new SolidColorBrush(System.Windows.Media.Color.FromRgb(252, 165, 165)),
-                new SolidColorBrush(System.Windows.Media.Color.FromRgb(220, 38, 38))
-            )
-        };
-    }
-
-    private Border CreateDiagMetricPill(string label, string value)
-    {
-        var sp = new StackPanel();
-        sp.Children.Add(new TextBlock
-        {
-            Text = label,
-            FontSize = 10,
-            Foreground = (SolidColorBrush)FindResource("TextSecondary")
-        });
-        sp.Children.Add(new TextBlock
-        {
-            Text = value,
+            Text = body,
             FontSize = 12,
-            FontWeight = FontWeights.Bold,
-            FontFamily = new System.Windows.Media.FontFamily("Consolas"),
-            Foreground = (SolidColorBrush)FindResource("TextPrimary")
-        });
-        return new Border
-        {
-            CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(10, 5, 10, 5),
-            Margin = new Thickness(0, 0, 8, 4),
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromArgb(215, 255, 255, 255)),
-            Child = sp
+            Foreground = DiagRgb(30, 41, 59),
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 1, 0, 0)
         };
+        Grid.SetColumn(bodyTxt, 2);
+        g.Children.Add(bodyTxt);
+        return g;
     }
 
-    private Grid CreateDiagTechRow(string key, string val)
+    /// Splits a localized "1. ..." tip into its number and body so wrapped lines get a clean hanging indent.
+    private static (string? Number, string Body) SplitDiagNumberPrefix(string text)
     {
-        var g = new Grid { Margin = new Thickness(0, 2, 0, 2) };
-        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+        string t = text.TrimStart();
+        int i = 0;
+        while (i < t.Length && t[i] >= '0' && t[i] <= '9')
+            i++;
+        if (i == 0 || i >= t.Length || ".、)．".IndexOf(t[i]) < 0)
+            return (null, text);
+        return (t[..i], t[(i + 1)..].TrimStart());
+    }
+
+    private FrameworkElement BuildDiagGuideFooter(string text, SolidColorBrush tint)
+    {
+        var sp = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+        sp.Children.Add(new Border { Height = 1, Background = DiagBrush("DividerBrush"), Margin = new Thickness(0, 0, 0, 9) });
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        var icon = new TextBlock
+        {
+            Text = "\uEA80",
+            FontFamily = DiagIconFont,
+            FontSize = 11,
+            Foreground = tint,
+            Margin = new Thickness(0, 2, 7, 0),
+            VerticalAlignment = VerticalAlignment.Top
+        };
+        Grid.SetColumn(icon, 0);
+        g.Children.Add(icon);
+        var txt = new TextBlock
+        {
+            Text = text,
+            FontSize = 11.5,
+            Foreground = DiagBrush("TextSecondary"),
+            TextWrapping = TextWrapping.Wrap
+        };
+        Grid.SetColumn(txt, 1);
+        g.Children.Add(txt);
+        sp.Children.Add(g);
+        return sp;
+    }
+
+    // ---- Collapsible technical metrics ---------------------------------------------------
+
+    private void AppendDiagTechnicalMetrics(LinkDiagReportModel report, VideoStreamTelemetry? liveSnap)
+    {
+        var rows = new List<(string Key, string Value)>
+        {
+            (L10n.T("diag.tech_protocol"), $"{report.TransportProtocol} ({report.RemoteAddr})"),
+            (L10n.T("diag.tech_rtt_detail"), $"min {report.RttMinMs} ms / avg {report.RttAvgMs} ms / max {report.RttMaxMs} ms (jitter {report.JitterMs} ms)"),
+            (L10n.T("diag.tech_bw_loss"), $"{report.DownlinkMbps:F1} Mbps · Loss {report.LossPercent:F1}%"),
+            (L10n.T("diag.tech_local_env"),
+                $"IPv6: {(report.LocalHasIpv6 ? "Yes" : "No")} · NAT: {report.LocalNatType} · Remote IPv6: {(report.RemoteHasIpv6 ? "Yes" : "No")} ({report.RemoteNatType}) · TUN: {(report.LocalTunDetected ? report.LocalTunInterface : "None")} · Proxy: {(report.LocalProxyDetected ? report.LocalProxyDetail : "None")}")
+        };
+        if (liveSnap != null)
+        {
+            rows.Add((L10n.T("diag.tech_live_video"),
+                $"{liveSnap.CodecName} {liveSnap.EncodedWidth}x{liveSnap.EncodedHeight} ({liveSnap.ScaleRatio:F2}x) · {liveSnap.Fps} FPS · {liveSnap.BitrateMbps:F2} Mbps · Decode {liveSnap.AvgDecodeMs:F2} ms · MaxGap {liveSnap.MaxGapMs} ms"));
+        }
+
+        var table = new StackPanel { Margin = new Thickness(0, 10, 0, 0) };
+        for (int i = 0; i < rows.Count; i++)
+            table.Children.Add(CreateDiagTechRow(rows[i].Key, rows[i].Value, i % 2 == 0));
+
+        var expander = new Expander
+        {
+            Header = L10n.T("diag.tech_toggle"),
+            IsExpanded = _diagTechExpanded,
+            FontSize = 12,
+            Foreground = DiagBrush("TextSecondary"),
+            Content = table
+        };
+        expander.Expanded += (_, _) => _diagTechExpanded = true;
+        expander.Collapsed += (_, _) => _diagTechExpanded = false;
+
+        var card = CreateDiagCard(null, 12);
+        card.Margin = new Thickness(0, 0, 0, 4);
+        card.Child = expander;
+        DiagResultStackPanel.Children.Add(card);
+    }
+
+    private Border CreateDiagTechRow(string key, string val, bool shaded)
+    {
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(132) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var kTxt = new TextBlock
         {
             Text = key,
             FontSize = 11.5,
-            Foreground = (SolidColorBrush)FindResource("TextSecondary")
+            Foreground = DiagBrush("TextSecondary"),
+            TextWrapping = TextWrapping.Wrap
         };
         var vTxt = new TextBlock
         {
             Text = val,
-            FontSize = 11.5,
-            FontFamily = new System.Windows.Media.FontFamily("Consolas"),
-            Foreground = (SolidColorBrush)FindResource("TextPrimary"),
+            FontSize = 11,
+            FontFamily = DiagMonoFont,
+            Foreground = DiagBrush("TextPrimary"),
             TextWrapping = TextWrapping.Wrap
         };
         Grid.SetColumn(kTxt, 0);
-        Grid.SetColumn(vTxt, 1);
+        Grid.SetColumn(vTxt, 2);
         g.Children.Add(kTxt);
         g.Children.Add(vTxt);
-        return g;
+        return new Border
+        {
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 7, 10, 7),
+            Background = shaded ? DiagRgb(248, 250, 252) : System.Windows.Media.Brushes.Transparent,
+            Child = g
+        };
+    }
+
+    // ---- Shared building blocks -------------------------------------------------------------
+
+    private SolidColorBrush DiagBrush(string resourceKey) => (SolidColorBrush)FindResource(resourceKey);
+
+    private static SolidColorBrush DiagRgb(byte r, byte g, byte b) =>
+        new(System.Windows.Media.Color.FromRgb(r, g, b));
+
+    private static SolidColorBrush DiagAlpha(byte alpha, System.Windows.Media.Color c) =>
+        new(System.Windows.Media.Color.FromArgb(alpha, c.R, c.G, c.B));
+
+    /// Blends a level/accent color into white for a subtle tinted card surface.
+    private static SolidColorBrush DiagTintedSurface(System.Windows.Media.Color c, double amount = 0.055)
+    {
+        static byte Mix(byte channel, double amt) => (byte)Math.Round(255 + (channel - 255) * amt);
+        return new SolidColorBrush(System.Windows.Media.Color.FromRgb(Mix(c.R, amount), Mix(c.G, amount), Mix(c.B, amount)));
+    }
+
+    private Border CreateDiagCard(SolidColorBrush? tint, double padding)
+    {
+        return new Border
+        {
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(padding),
+            Margin = new Thickness(0, 0, 0, 14),
+            Background = tint == null ? DiagBrush("CardBg") : DiagTintedSurface(tint.Color),
+            BorderBrush = tint == null ? DiagBrush("CardBorder") : DiagAlpha(95, tint.Color),
+            BorderThickness = new Thickness(1)
+        };
+    }
+
+    private static Border CreateDiagIconTile(string glyph, SolidColorBrush accent, double size, double glyphSize, double radius)
+    {
+        return new Border
+        {
+            Width = size,
+            Height = size,
+            CornerRadius = new CornerRadius(radius),
+            Background = DiagAlpha(34, accent.Color),
+            VerticalAlignment = VerticalAlignment.Top,
+            Child = new TextBlock
+            {
+                Text = glyph,
+                FontFamily = DiagIconFont,
+                FontSize = glyphSize,
+                Foreground = accent,
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            }
+        };
+    }
+
+    private static StackPanel CreateDiagButtonContent(string glyph, string text)
+    {
+        var sp = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+        sp.Children.Add(new TextBlock
+        {
+            Text = glyph,
+            FontFamily = DiagIconFont,
+            FontSize = 11,
+            Margin = new Thickness(0, 1, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        sp.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
+        return sp;
+    }
+
+    private static Border CreateDiagStatusPill(DiagHealthLevel level, SolidColorBrush accent)
+    {
+        return new Border
+        {
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(8, 2, 8, 2.5),
+            Background = DiagAlpha(38, accent.Color),
+            Child = new TextBlock
+            {
+                Text = LinkDiagnosisEvaluator.GetBadgeText(level),
+                FontSize = 10.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = accent
+            }
+        };
+    }
+
+    private static string DiagLevelGlyph(DiagHealthLevel level) => level switch
+    {
+        DiagHealthLevel.Good => "\uE73E",
+        DiagHealthLevel.Warning => "\uE7BA",
+        _ => "\uE783"
+    };
+
+    private static Border CreateDiagEnvTag(string text, bool highlight)
+    {
+        var fg = highlight ? DiagRgb(180, 83, 9) : DiagRgb(21, 128, 61);
+        var sp = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+        sp.Children.Add(new TextBlock
+        {
+            Text = highlight ? "\uE7BA" : "\uE73E",
+            FontFamily = DiagIconFont,
+            FontSize = 9.5,
+            Foreground = fg,
+            Margin = new Thickness(0, 1, 5, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        sp.Children.Add(new TextBlock
+        {
+            Text = text,
+            FontSize = 11,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = fg,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        return new Border
+        {
+            CornerRadius = new CornerRadius(11),
+            Padding = new Thickness(9, 3, 10, 3),
+            Margin = new Thickness(0, 0, 8, 6),
+            Background = highlight ? DiagRgb(255, 251, 235) : DiagRgb(240, 253, 244),
+            BorderBrush = highlight ? DiagRgb(253, 230, 138) : DiagRgb(187, 247, 208),
+            BorderThickness = new Thickness(1),
+            Child = sp
+        };
+    }
+
+    private static (SolidColorBrush Bg, SolidColorBrush Border, SolidColorBrush Accent) GetLevelColors(DiagHealthLevel level)
+    {
+        // Toned surfaces (Tailwind 50 / 200 / 600 steps): subtle tint + crisp border, never neon blocks.
+        return level switch
+        {
+            DiagHealthLevel.Good => (DiagRgb(240, 253, 244), DiagRgb(187, 247, 208), DiagRgb(22, 163, 74)),
+            DiagHealthLevel.Warning => (DiagRgb(255, 251, 235), DiagRgb(253, 230, 138), DiagRgb(217, 119, 6)),
+            _ => (DiagRgb(254, 242, 242), DiagRgb(254, 202, 202), DiagRgb(220, 38, 38))
+        };
     }
 }

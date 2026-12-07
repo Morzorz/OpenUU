@@ -59,29 +59,58 @@ struct RemoteWorkspaceContainer: View {
         )
     }
 
+    private var isWideWorkspaceBar: Bool {
+        viewportSize.width >= 600
+    }
+
     var body: some View {
         ZStack(alignment: .top) {
             // Keep MobileRemoteCanvasView in the exact same VStack slot across rotation/fullscreen
             // so AVSampleBufferDisplayLayer never drops frames or re-initializes.
             VStack(spacing: 0) {
                 if dockTabStrip {
-                    WindowTabStrip(
-                        normalWindows: viewModel.normalWindows,
-                        selectedWindowID: viewModel.selectedWindowID,
-                        showAppLauncher: viewModel.showAppLauncher,
-                        touchMode: viewModel.touchMode,
-                        showKeyboardDock: showKeyboardDock,
-                        rttText: rttPillText,
-                        showCollapseButton: false,
-                        onStepBack: handleStepBack,
-                        onCollapse: {},
-                        onOpenApps: handleOpenAppsTap,
-                        onSelectWindow: { viewModel.selectWindow($0) },
-                        onCloseWindow: handleCloseWindowTab,
-                        onToggleTouchMode: toggleTouchMode,
-                        onToggleKeyboard: toggleKeyboardDockAndIME,
-                        onOpenSessionMenu: { showSessionSheet = true }
-                    )
+                    if isWideWorkspaceBar {
+                        WindowTabStrip(
+                            normalWindows: viewModel.normalWindows,
+                            selectedWindowID: viewModel.selectedWindowID,
+                            showAppLauncher: viewModel.showAppLauncher,
+                            touchMode: viewModel.touchMode,
+                            isAdaptiveLayout: viewModel.effectiveWindowLayoutIsAdaptive,
+                            canFitLayout: viewModel.canUseWindowLayoutFitting,
+                            showKeyboardDock: showKeyboardDock,
+                            rttText: rttPillText,
+                            showCollapseButton: false,
+                            onStepBack: handleStepBack,
+                            onCollapse: {},
+                            onOpenApps: handleOpenAppsTap,
+                            onSelectWindow: { viewModel.selectWindow($0) },
+                            onCloseWindow: handleCloseWindowTab,
+                            onToggleTouchMode: toggleTouchMode,
+                            onToggleLayoutMode: { viewModel.toggleWindowLayoutMode() },
+                            onToggleKeyboard: toggleKeyboardDockAndIME,
+                            onOpenSessionMenu: { showSessionSheet = true }
+                        )
+                    } else {
+                        MobilePortraitTopNavBar(
+                            activeTitle: viewModel.activeWindowDisplayTitle,
+                            activeIcon: viewModel.activeWindowAppIcon,
+                            isFullDesktop: viewModel.isFullDesktopActive,
+                            windowCount: viewModel.normalWindows.count,
+                            selectedWindowID: viewModel.selectedWindowID,
+                            showAppLauncher: viewModel.showAppLauncher,
+                            rttText: rttPillText,
+                            linkRttMs: viewModel.linkRttMs,
+                            showCollapseButton: false,
+                            onStepBack: handleStepBack,
+                            onOpenSwitcher: handleOpenAppsTap,
+                            onSwipeCycleWindow: { step in
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                viewModel.cycleActiveWindow(step: step)
+                            },
+                            onOpenSessionMenu: { showSessionSheet = true },
+                            onCollapse: {}
+                        )
+                    }
                 }
 
                 ZStack(alignment: .bottomLeading) {
@@ -256,45 +285,125 @@ struct RemoteWorkspaceContainer: View {
                     )
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+
+                if viewModel.selectedWindowID != 0 && dockTabStrip && !isWideWorkspaceBar {
+                    MobileBottomInputDock(
+                        touchMode: viewModel.touchMode,
+                        isAdaptiveLayout: viewModel.effectiveWindowLayoutIsAdaptive,
+                        canFitLayout: viewModel.canUseWindowLayoutFitting,
+                        showKeyboardDock: showKeyboardDock,
+                        onToggleTouchMode: toggleTouchMode,
+                        onToggleLayoutMode: { viewModel.toggleWindowLayoutMode() },
+                        onToggleKeyboard: toggleKeyboardDockAndIME,
+                        onRightClick: {
+                            UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+                            viewModel.triggerRightClickAtFocus()
+                        },
+                        onOpenSessionMenu: { showSessionSheet = true }
+                    )
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Fullscreen Auto-Revealed / Manual Overlay WindowTabStrip
+            // Fullscreen Auto-Revealed / Manual Overlay Bar
             if overlayTabStripVisible {
-                WindowTabStrip(
-                    normalWindows: viewModel.normalWindows,
-                    selectedWindowID: viewModel.selectedWindowID,
-                    showAppLauncher: viewModel.showAppLauncher,
-                    touchMode: viewModel.touchMode,
-                    showKeyboardDock: showKeyboardDock,
-                    rttText: rttPillText,
-                    showCollapseButton: true,
-                    onStepBack: handleStepBack,
-                    onCollapse: {
-                        withAnimation(.easeOut(duration: 0.18)) {
-                            manualTabStripRevealed = false
-                            tabStripAutoRevealed = false
+                VStack(spacing: 0) {
+                    if isWideWorkspaceBar {
+                        WindowTabStrip(
+                            normalWindows: viewModel.normalWindows,
+                            selectedWindowID: viewModel.selectedWindowID,
+                            showAppLauncher: viewModel.showAppLauncher,
+                            touchMode: viewModel.touchMode,
+                            isAdaptiveLayout: viewModel.effectiveWindowLayoutIsAdaptive,
+                            canFitLayout: viewModel.canUseWindowLayoutFitting,
+                            showKeyboardDock: showKeyboardDock,
+                            rttText: rttPillText,
+                            showCollapseButton: true,
+                            onStepBack: handleStepBack,
+                            onCollapse: {
+                                withAnimation(.easeOut(duration: 0.18)) {
+                                    manualTabStripRevealed = false
+                                    tabStripAutoRevealed = false
+                                }
+                            },
+                            onOpenApps: {
+                                manualTabStripRevealed = false
+                                tabStripAutoRevealed = false
+                                viewModel.showAppLauncher = true
+                                viewModel.refreshRemoteApps()
+                            },
+                            onSelectWindow: { viewModel.selectWindow($0) },
+                            onCloseWindow: handleCloseWindowTab,
+                            onToggleTouchMode: toggleTouchMode,
+                            onToggleLayoutMode: { viewModel.toggleWindowLayoutMode() },
+                            onToggleKeyboard: {
+                                manualTabStripRevealed = false
+                                tabStripAutoRevealed = false
+                                toggleKeyboardDockAndIME()
+                            },
+                            onOpenSessionMenu: {
+                                manualTabStripRevealed = false
+                                showSessionSheet = true
+                            }
+                        )
+                    } else {
+                        MobilePortraitTopNavBar(
+                            activeTitle: viewModel.activeWindowDisplayTitle,
+                            activeIcon: viewModel.activeWindowAppIcon,
+                            isFullDesktop: viewModel.isFullDesktopActive,
+                            windowCount: viewModel.normalWindows.count,
+                            selectedWindowID: viewModel.selectedWindowID,
+                            showAppLauncher: viewModel.showAppLauncher,
+                            rttText: rttPillText,
+                            linkRttMs: viewModel.linkRttMs,
+                            showCollapseButton: true,
+                            onStepBack: handleStepBack,
+                            onOpenSwitcher: {
+                                manualTabStripRevealed = false
+                                tabStripAutoRevealed = false
+                                viewModel.showAppLauncher = true
+                                viewModel.refreshRemoteApps()
+                            },
+                            onSwipeCycleWindow: { step in
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                viewModel.cycleActiveWindow(step: step)
+                            },
+                            onOpenSessionMenu: {
+                                manualTabStripRevealed = false
+                                showSessionSheet = true
+                            },
+                            onCollapse: {
+                                withAnimation(.easeOut(duration: 0.18)) {
+                                    manualTabStripRevealed = false
+                                    tabStripAutoRevealed = false
+                                }
+                            }
+                        )
+                        if viewModel.selectedWindowID != 0 {
+                            MobileBottomInputDock(
+                                touchMode: viewModel.touchMode,
+                                isAdaptiveLayout: viewModel.effectiveWindowLayoutIsAdaptive,
+                                canFitLayout: viewModel.canUseWindowLayoutFitting,
+                                showKeyboardDock: showKeyboardDock,
+                                onToggleTouchMode: toggleTouchMode,
+                                onToggleLayoutMode: { viewModel.toggleWindowLayoutMode() },
+                                onToggleKeyboard: {
+                                    manualTabStripRevealed = false
+                                    tabStripAutoRevealed = false
+                                    toggleKeyboardDockAndIME()
+                                },
+                                onRightClick: {
+                                    UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+                                    viewModel.triggerRightClickAtFocus()
+                                },
+                                onOpenSessionMenu: {
+                                    manualTabStripRevealed = false
+                                    showSessionSheet = true
+                                }
+                            )
                         }
-                    },
-                    onOpenApps: {
-                        manualTabStripRevealed = false
-                        tabStripAutoRevealed = false
-                        viewModel.showAppLauncher = true
-                        viewModel.refreshRemoteApps()
-                    },
-                    onSelectWindow: { viewModel.selectWindow($0) },
-                    onCloseWindow: handleCloseWindowTab,
-                    onToggleTouchMode: toggleTouchMode,
-                    onToggleKeyboard: {
-                        manualTabStripRevealed = false
-                        tabStripAutoRevealed = false
-                        toggleKeyboardDockAndIME()
-                    },
-                    onOpenSessionMenu: {
-                        manualTabStripRevealed = false
-                        showSessionSheet = true
                     }
-                )
+                }
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .zIndex(20)
             }
@@ -582,13 +691,265 @@ struct RemoteWorkspaceContainer: View {
     }
 }
 
-// MARK: - Browser-Style 38pt Window Tab Strip
+// MARK: - Portrait Layered Navigation Bar (40pt) + Bottom Input Dock (44pt)
+
+private struct MobilePortraitTopNavBar: View {
+    let activeTitle: String
+    let activeIcon: UIImage?
+    let isFullDesktop: Bool
+    let windowCount: Int
+    let selectedWindowID: UInt32
+    let showAppLauncher: Bool
+    let rttText: String
+    let linkRttMs: UInt32
+    let showCollapseButton: Bool
+    let onStepBack: () -> Void
+    let onOpenSwitcher: () -> Void
+    let onSwipeCycleWindow: (Int) -> Void
+    let onOpenSessionMenu: () -> Void
+    let onCollapse: () -> Void
+
+    private var statusDotColor: Color {
+        if linkRttMs >= 160 { return OpenUUTheme.destructive }
+        if linkRttMs >= 80 { return OpenUUTheme.warning }
+        return OpenUUTheme.liveDot
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 7) {
+                Button(action: onStepBack) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(OpenUUTheme.textPrimary)
+                        .frame(width: 32, height: 30)
+                        .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.t("a11y.step_back"))
+
+                // Full-width Window & App Switcher Capsule (no tiny close buttons; swipe left/right to cycle windows)
+                Button(action: onOpenSwitcher) {
+                    HStack(spacing: 6) {
+                        if let icon = activeIcon {
+                            Image(uiImage: icon)
+                                .resizable()
+                                .interpolation(.high)
+                                .frame(width: 16, height: 16)
+                                .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+                        } else {
+                            Image(systemName: isFullDesktop ? "desktopcomputer" : (selectedWindowID == 0 ? "square.grid.2x2" : "macwindow"))
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(OpenUUTheme.textSecondary)
+                        }
+
+                        Text(activeTitle)
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(OpenUUTheme.textPrimary)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if windowCount > 1 && selectedWindowID != 0 {
+                            Text("\(windowCount)")
+                                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(OpenUUTheme.textPrimary)
+                                .padding(.horizontal, 5.5)
+                                .padding(.vertical, 1.5)
+                                .background(OpenUUTheme.keycap, in: Capsule())
+                        }
+
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(OpenUUTheme.textSecondary)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(
+                        showAppLauncher && selectedWindowID != 0 ? OpenUUTheme.activeTab : OpenUUTheme.elevated,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(showAppLauncher && selectedWindowID != 0 ? OpenUUTheme.popoverBorder : OpenUUTheme.hairline, lineWidth: 0.5)
+                    )
+                }
+                .buttonStyle(.plain)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 28, coordinateSpace: .local)
+                        .onEnded { val in
+                            guard windowCount > 1, abs(val.translation.width) > 34, abs(val.translation.height) < 36 else {
+                                return
+                            }
+                            onSwipeCycleWindow(val.translation.width < 0 ? 1 : -1)
+                        }
+                )
+
+                // Compact RTT / Health Status Pill
+                Button(action: onOpenSessionMenu) {
+                    HStack(spacing: 4) {
+                        Circle()
+                            .fill(statusDotColor)
+                            .frame(width: 6.5, height: 6.5)
+                        Text(rttText)
+                            .font(.system(size: 11, weight: .medium, design: .monospaced))
+                            .foregroundStyle(OpenUUTheme.textPrimary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 30)
+                    .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.t("a11y.session_menu"))
+
+                if showCollapseButton {
+                    Button(action: onCollapse) {
+                        Image(systemName: "chevron.up")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(OpenUUTheme.textSecondary)
+                            .frame(width: 26, height: 30)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.t("a11y.collapse_bar"))
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 40)
+            .background(OpenUUTheme.barBg)
+
+            Rectangle()
+                .fill(OpenUUTheme.divider)
+                .frame(height: 0.5)
+        }
+    }
+}
+
+private struct MobileBottomInputDock: View {
+    let touchMode: TouchControlMode
+    let isAdaptiveLayout: Bool
+    let canFitLayout: Bool
+    let showKeyboardDock: Bool
+    let onToggleTouchMode: () -> Void
+    let onToggleLayoutMode: () -> Void
+    let onToggleKeyboard: () -> Void
+    let onRightClick: () -> Void
+    let onOpenSessionMenu: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(OpenUUTheme.divider)
+                .frame(height: 0.5)
+
+            HStack(spacing: 6) {
+                dockPillButton(
+                    icon: touchMode.systemImage,
+                    title: touchMode.shortLabel,
+                    active: touchMode == .snugTouch,
+                    enabled: true,
+                    action: onToggleTouchMode
+                )
+
+                dockPillButton(
+                    icon: isAdaptiveLayout ? "arrow.up.left.and.arrow.down.right.square.fill" : "macwindow",
+                    title: isAdaptiveLayout ? L10n.t("layout.adaptive_short") : L10n.t("layout.preserve_short"),
+                    active: isAdaptiveLayout,
+                    enabled: canFitLayout,
+                    action: onToggleLayoutMode
+                )
+
+                dockPillButton(
+                    icon: "keyboard",
+                    title: L10n.t("dock.keyboard"),
+                    active: showKeyboardDock,
+                    highlightPrimary: showKeyboardDock,
+                    enabled: true,
+                    action: onToggleKeyboard
+                )
+
+                dockPillButton(
+                    icon: "contextualmenu.and.cursorarrow",
+                    title: L10n.t("dock.right_click"),
+                    active: false,
+                    enabled: true,
+                    action: onRightClick
+                )
+
+                dockPillButton(
+                    icon: "ellipsis.circle",
+                    title: L10n.t("dock.more"),
+                    active: false,
+                    enabled: true,
+                    action: onOpenSessionMenu
+                )
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 44)
+            .background(OpenUUTheme.barBg)
+        }
+    }
+
+    private func dockPillButton(
+        icon: String,
+        title: String,
+        active: Bool,
+        highlightPrimary: Bool = false,
+        enabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 11.5, weight: .semibold))
+                Text(title)
+                    .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(
+                !enabled
+                    ? OpenUUTheme.textMuted
+                    : (highlightPrimary ? OpenUUTheme.background : OpenUUTheme.textPrimary)
+            )
+            .frame(maxWidth: .infinity)
+            .frame(height: 32)
+            .background(
+                highlightPrimary
+                    ? OpenUUTheme.primaryCTA
+                    : (active ? OpenUUTheme.activeTab : OpenUUTheme.elevated),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(
+                        highlightPrimary
+                            ? OpenUUTheme.primaryCTA
+                            : (active ? OpenUUTheme.popoverBorder : OpenUUTheme.hairline),
+                        lineWidth: 0.5
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+}
+
+// MARK: - Wide / Tablet 3-Zone Segmented Window Tab Strip (≥ 600pt)
 
 private struct WindowTabStrip: View {
     let normalWindows: [WindowTopologyItem]
     let selectedWindowID: UInt32
     let showAppLauncher: Bool
     let touchMode: TouchControlMode
+    let isAdaptiveLayout: Bool
+    let canFitLayout: Bool
     let showKeyboardDock: Bool
     let rttText: String
     let showCollapseButton: Bool
@@ -598,86 +959,94 @@ private struct WindowTabStrip: View {
     let onSelectWindow: (UInt32) -> Void
     let onCloseWindow: (UInt32) -> Void
     let onToggleTouchMode: () -> Void
+    let onToggleLayoutMode: () -> Void
     let onToggleKeyboard: () -> Void
     let onOpenSessionMenu: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 5) {
-                // Step-by-step Back button
-                Button(action: onStepBack) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(OpenUUTheme.textPrimary)
-                        .frame(width: 26, height: 26)
-                        .background(
-                            OpenUUTheme.elevated,
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
-                        )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.t("a11y.step_back"))
-
-                // Left [应用] pill
-                if selectedWindowID != 0 {
-                    Button(action: onOpenApps) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "square.grid.2x2")
-                                .font(.system(size: 11.5, weight: .semibold))
-                            Text(L10n.t("ws.apps"))
-                                .font(.system(size: 11.5, weight: .medium))
-                        }
-                        .foregroundStyle(showAppLauncher ? OpenUUTheme.background : OpenUUTheme.textPrimary)
-                        .padding(.horizontal, 8)
-                        .frame(height: 26)
-                        .background(
-                            showAppLauncher ? OpenUUTheme.primaryCTA : OpenUUTheme.elevated,
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .stroke(showAppLauncher ? OpenUUTheme.primaryCTA : OpenUUTheme.hairline, lineWidth: 0.5)
-                        )
+            HStack(spacing: 8) {
+                // Zone 1: Navigation
+                HStack(spacing: 5) {
+                    Button(action: onStepBack) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(OpenUUTheme.textPrimary)
+                            .frame(width: 28, height: 28)
+                            .background(
+                                OpenUUTheme.elevated,
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
+                            )
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.t("a11y.step_back"))
+
+                    if selectedWindowID != 0 {
+                        Button(action: onOpenApps) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "square.grid.2x2")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                Text(L10n.t("ws.apps"))
+                                    .font(.system(size: 11.5, weight: .medium))
+                            }
+                            .foregroundStyle(showAppLauncher ? OpenUUTheme.background : OpenUUTheme.textPrimary)
+                            .padding(.horizontal, 9)
+                            .frame(height: 28)
+                            .background(
+                                showAppLauncher ? OpenUUTheme.primaryCTA : OpenUUTheme.elevated,
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .stroke(showAppLauncher ? OpenUUTheme.primaryCTA : OpenUUTheme.hairline, lineWidth: 0.5)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
 
-                // Center scrollable browser-style window tabs
+                Rectangle()
+                    .fill(OpenUUTheme.divider)
+                    .frame(width: 0.5, height: 18)
+
+                // Zone 2: Scrollable window tabs (close button ONLY on active tab to eliminate accidental closes)
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         ForEach(normalWindows) { win in
                             let active = (win.window_id == selectedWindowID)
-                            HStack(spacing: 4) {
+                            HStack(spacing: 5) {
                                 Button {
                                     onSelectWindow(win.window_id)
                                 } label: {
                                     Text(win.displayTitle)
-                                        .font(.system(size: 11.5, weight: active ? .medium : .regular))
+                                        .font(.system(size: 12, weight: active ? .medium : .regular))
                                         .foregroundStyle(active ? OpenUUTheme.textPrimary : OpenUUTheme.textSecondary)
                                         .lineLimit(1)
-                                        .frame(maxWidth: 118, alignment: .leading)
+                                        .frame(maxWidth: 160, alignment: .leading)
                                 }
                                 .buttonStyle(.plain)
 
-                                Button {
-                                    onCloseWindow(win.window_id)
-                                } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 9.5, weight: .bold))
-                                        .foregroundStyle(active ? OpenUUTheme.textSecondary : OpenUUTheme.textMuted)
-                                        .frame(width: 18, height: 18)
-                                        .contentShape(Rectangle())
+                                if active {
+                                    Button {
+                                        onCloseWindow(win.window_id)
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .font(.system(size: 9.5, weight: .bold))
+                                            .foregroundStyle(OpenUUTheme.textSecondary)
+                                            .frame(width: 20, height: 20)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(L10n.t("a11y.close_window"))
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(L10n.t("a11y.close_window"))
                             }
-                            .padding(.leading, 8)
-                            .padding(.trailing, 4)
-                            .frame(height: 26)
+                            .padding(.leading, 9)
+                            .padding(.trailing, active ? 5 : 9)
+                            .frame(height: 28)
                             .background(
                                 active ? OpenUUTheme.activeTab : Color.clear,
                                 in: RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -691,82 +1060,110 @@ private struct WindowTabStrip: View {
                 }
                 .frame(maxWidth: .infinity)
 
-                // Right compact controls: TouchMode, Keyboard, [● 1ms ▾]
-                Button(action: onToggleTouchMode) {
-                    HStack(spacing: 3) {
-                        Image(systemName: touchMode.systemImage)
-                            .font(.system(size: 11, weight: .medium))
-                        Text(touchMode.shortLabel)
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                    .foregroundStyle(OpenUUTheme.textPrimary)
-                    .padding(.horizontal, 7)
-                    .frame(height: 26)
-                    .background(
-                        touchMode != .directTouch ? OpenUUTheme.activeTab : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .stroke(touchMode != .directTouch ? OpenUUTheme.popoverBorder : OpenUUTheme.hairline, lineWidth: 0.5)
-                    )
-                }
-                .buttonStyle(.plain)
+                Rectangle()
+                    .fill(OpenUUTheme.divider)
+                    .frame(width: 0.5, height: 18)
 
-                Button(action: onToggleKeyboard) {
-                    Image(systemName: "keyboard")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(showKeyboardDock ? OpenUUTheme.background : OpenUUTheme.textPrimary)
-                        .frame(width: 26, height: 26)
+                // Zone 3: Distinct Input & Layout Tools
+                HStack(spacing: 5) {
+                    Button(action: onToggleTouchMode) {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: touchMode.systemImage)
+                                .font(.system(size: 11, weight: .medium))
+                            Text(touchMode.shortLabel)
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(OpenUUTheme.textPrimary)
+                        .padding(.horizontal, 8)
+                        .frame(height: 28)
                         .background(
-                            showKeyboardDock ? OpenUUTheme.primaryCTA : OpenUUTheme.elevated,
+                            touchMode == .snugTouch ? OpenUUTheme.activeTab : OpenUUTheme.elevated,
                             in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                         )
                         .overlay(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .stroke(showKeyboardDock ? OpenUUTheme.primaryCTA : OpenUUTheme.hairline, lineWidth: 0.5)
+                                .stroke(touchMode == .snugTouch ? OpenUUTheme.popoverBorder : OpenUUTheme.hairline, lineWidth: 0.5)
                         )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.t("a11y.keyboard"))
-
-                Button(action: onOpenSessionMenu) {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(OpenUUTheme.liveDot)
-                            .frame(width: 6, height: 6)
-                        Text(rttText)
-                            .font(.system(size: 11, weight: .medium, design: .monospaced))
-                            .foregroundStyle(OpenUUTheme.textPrimary)
-                            .lineLimit(1)
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(OpenUUTheme.textSecondary)
-                    }
-                    .padding(.horizontal, 7)
-                    .frame(height: 26)
-                    .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.t("a11y.session_menu"))
-
-                if showCollapseButton {
-                    Button(action: onCollapse) {
-                        Image(systemName: "chevron.up")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(OpenUUTheme.textSecondary)
-                            .frame(width: 24, height: 26)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(L10n.t("a11y.collapse_bar"))
+
+                    Button(action: onToggleLayoutMode) {
+                        HStack(spacing: 3.5) {
+                            Image(systemName: isAdaptiveLayout ? "arrow.up.left.and.arrow.down.right.square.fill" : "macwindow")
+                                .font(.system(size: 11, weight: .medium))
+                            Text(isAdaptiveLayout ? L10n.t("layout.adaptive_short") : L10n.t("layout.preserve_short"))
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(canFitLayout ? OpenUUTheme.textPrimary : OpenUUTheme.textMuted)
+                        .padding(.horizontal, 8)
+                        .frame(height: 28)
+                        .background(
+                            isAdaptiveLayout ? OpenUUTheme.activeTab : OpenUUTheme.elevated,
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .stroke(isAdaptiveLayout ? OpenUUTheme.popoverBorder : OpenUUTheme.hairline, lineWidth: 0.5)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canFitLayout)
+
+                    Button(action: onToggleKeyboard) {
+                        Image(systemName: "keyboard")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(showKeyboardDock ? OpenUUTheme.background : OpenUUTheme.textPrimary)
+                            .frame(width: 28, height: 28)
+                            .background(
+                                showKeyboardDock ? OpenUUTheme.primaryCTA : OpenUUTheme.elevated,
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .stroke(showKeyboardDock ? OpenUUTheme.primaryCTA : OpenUUTheme.hairline, lineWidth: 0.5)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.t("a11y.keyboard"))
+
+                    Button(action: onOpenSessionMenu) {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(OpenUUTheme.liveDot)
+                                .frame(width: 6, height: 6)
+                            Text(rttText)
+                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .foregroundStyle(OpenUUTheme.textPrimary)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(OpenUUTheme.textSecondary)
+                        }
+                        .padding(.horizontal, 8)
+                        .frame(height: 28)
+                        .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.t("a11y.session_menu"))
+
+                    if showCollapseButton {
+                        Button(action: onCollapse) {
+                            Image(systemName: "chevron.up")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(OpenUUTheme.textSecondary)
+                                .frame(width: 24, height: 28)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(L10n.t("a11y.collapse_bar"))
+                    }
                 }
             }
-            .padding(.horizontal, 6)
-            .frame(height: 38)
+            .padding(.horizontal, 8)
+            .frame(height: 40)
             .background(OpenUUTheme.barBg)
 
             Rectangle()
@@ -776,7 +1173,7 @@ private struct WindowTabStrip: View {
     }
 }
 
-// MARK: - App Switcher Sheet & Grid
+// MARK: - Unified Window & App Switcher Sheet
 
 private struct RemoteAppSwitcherSheet: View {
     @ObservedObject var viewModel: MobileSessionViewModel
@@ -798,6 +1195,80 @@ private struct RemoteAppSwitcherSheet: View {
             .padding(.horizontal, 16)
             .padding(.top, 14)
             .padding(.bottom, 8)
+
+            if !viewModel.normalWindows.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(L10n.t("ws.opened_windows_sec"))
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(OpenUUTheme.textSecondary)
+                        Spacer()
+                        if viewModel.normalWindows.count > 1 {
+                            Text(L10n.t("ws.swipe_switch_hint"))
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(OpenUUTheme.textMuted)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(viewModel.normalWindows) { win in
+                                let active = (win.window_id == viewModel.selectedWindowID)
+                                HStack(spacing: 6) {
+                                    Button {
+                                        viewModel.selectWindow(win.window_id)
+                                        dismiss()
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            Circle()
+                                                .fill(active ? OpenUUTheme.liveDot : OpenUUTheme.textMuted)
+                                                .frame(width: 6, height: 6)
+                                            Text(win.displayTitle)
+                                                .font(.system(size: 12.5, weight: active ? .semibold : .regular))
+                                                .foregroundStyle(active ? OpenUUTheme.textPrimary : OpenUUTheme.textSecondary)
+                                                .lineLimit(1)
+                                                .frame(maxWidth: 180, alignment: .leading)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    if viewModel.normalWindows.count >= 2 {
+                                        Button {
+                                            viewModel.closeRemoteWindowTab(win.window_id)
+                                        } label: {
+                                            Image(systemName: "xmark.circle.fill")
+                                                .font(.system(size: 14))
+                                                .foregroundStyle(OpenUUTheme.textMuted)
+                                                .frame(width: 24, height: 24)
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(L10n.t("a11y.close_window"))
+                                    }
+                                }
+                                .padding(.leading, 10)
+                                .padding(.trailing, viewModel.normalWindows.count >= 2 ? 6 : 10)
+                                .frame(height: 34)
+                                .background(
+                                    active ? OpenUUTheme.activeTab : OpenUUTheme.elevated,
+                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .stroke(active ? OpenUUTheme.popoverBorder : OpenUUTheme.hairline, lineWidth: 0.5)
+                                )
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                    }
+                }
+                .padding(.bottom, 6)
+
+                Rectangle()
+                    .fill(OpenUUTheme.divider)
+                    .frame(height: 0.5)
+            }
 
             RemoteAppLauncherView(viewModel: viewModel)
         }
@@ -1453,7 +1924,189 @@ private struct SessionControlSheet: View {
                         .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
                 )
 
-                // Segmented Pickers: Touch Mode & Video Fit Mode
+                // Axis 1: Orthogonal Window Layout Mode (Preserve vs Snug In-Place Fit)
+                if !viewModel.isRemoteAndroidHost {
+                    VStack(alignment: .leading, spacing: 9) {
+                        HStack {
+                            Text(L10n.t("layout.header"))
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(OpenUUTheme.textPrimary)
+                            Spacer()
+                            if viewModel.effectiveWindowLayoutIsAdaptive {
+                                Text(L10n.f("snug.density_width_hint", viewModel.windowDensityPercent, viewModel.estimatedRemoteLogicalWidthPt))
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(OpenUUTheme.liveDot)
+                            }
+                        }
+
+                        if viewModel.isFullDesktopActive {
+                            Text(L10n.t("layout.full_desktop_note"))
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(OpenUUTheme.textSecondary)
+                        } else {
+                            Picker(L10n.t("layout.header"), selection: $viewModel.windowLayoutMode) {
+                                ForEach(RemoteWindowLayoutMode.allCases) { mode in
+                                    Text(mode.label).tag(mode)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+
+                            if !viewModel.activeWindowBundleID.isEmpty {
+                                Toggle(
+                                    L10n.t("layout.exclude_this_app"),
+                                    isOn: Binding(
+                                        get: { viewModel.isCurrentAppExcludedFromAdaptive },
+                                        set: { _ in viewModel.toggleExcludeCurrentAppFromAdaptive() }
+                                    )
+                                )
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(OpenUUTheme.textPrimary)
+                                .tint(OpenUUTheme.warning)
+                            }
+
+                            if viewModel.effectiveWindowLayoutIsAdaptive {
+                                Text(L10n.t("ws.touch_fit_desc"))
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(OpenUUTheme.textSecondary)
+
+                                // Quick 3-Preset Density + Fine 5% Stepper
+                                VStack(alignment: .leading, spacing: 6) {
+                                    HStack {
+                                        Text(L10n.t("snug.density_label"))
+                                            .font(.system(size: 12.5, weight: .medium))
+                                            .foregroundStyle(OpenUUTheme.textPrimary)
+                                        Spacer()
+                                        HStack(spacing: 0) {
+                                            Button {
+                                                viewModel.adjustWindowDensity(delta: -5)
+                                            } label: {
+                                                Image(systemName: "minus")
+                                                    .font(.system(size: 11, weight: .bold))
+                                                    .frame(width: 30, height: 26)
+                                            }
+                                            .disabled(viewModel.windowDensityPercent <= 75)
+
+                                            Button {
+                                                viewModel.setWindowDensityPercent(100)
+                                            } label: {
+                                                Text("\(viewModel.windowDensityPercent)%")
+                                                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                                    .frame(minWidth: 44, minHeight: 26)
+                                            }
+
+                                            Button {
+                                                viewModel.adjustWindowDensity(delta: 5)
+                                            } label: {
+                                                Image(systemName: "plus")
+                                                    .font(.system(size: 11, weight: .bold))
+                                                    .frame(width: 30, height: 26)
+                                            }
+                                            .disabled(viewModel.windowDensityPercent >= 150)
+                                        }
+                                        .foregroundStyle(OpenUUTheme.textPrimary)
+                                        .background(OpenUUTheme.keycap, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    }
+
+                                    HStack(spacing: 6) {
+                                        ForEach([(85, L10n.t("snug.density_compact")), (100, L10n.t("snug.density_standard")), (125, L10n.t("snug.density_large"))], id: \.0) { pct, title in
+                                            let selected = viewModel.windowDensityPercent == pct
+                                            Button {
+                                                viewModel.setWindowDensityPercent(pct)
+                                            } label: {
+                                                Text(title)
+                                                    .font(.system(size: 11.5, weight: selected ? .semibold : .regular))
+                                                    .foregroundStyle(selected ? OpenUUTheme.textPrimary : OpenUUTheme.textSecondary)
+                                                    .frame(maxWidth: .infinity)
+                                                    .padding(.vertical, 6)
+                                                    .background(
+                                                        selected ? OpenUUTheme.activeTab : OpenUUTheme.barBg,
+                                                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                    )
+                                                    .overlay(
+                                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                            .stroke(selected ? OpenUUTheme.popoverBorder : OpenUUTheme.hairline, lineWidth: 0.5)
+                                                    )
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+
+                                // Remote Font Size Stepper (A- / A+)
+                                if viewModel.selectedWindowID != 0 {
+                                    HStack {
+                                        Text(L10n.t("ws.font_zoom_label"))
+                                            .font(.system(size: 12.5))
+                                            .foregroundStyle(OpenUUTheme.textPrimary)
+                                        Spacer()
+                                        HStack(spacing: 0) {
+                                            Button {
+                                                viewModel.adjustRemoteFontZoom(delta: -1)
+                                            } label: {
+                                                Text("A−")
+                                                    .font(.system(size: 12.5, weight: .bold))
+                                                    .frame(width: 36, height: 28)
+                                            }
+
+                                            Button {
+                                                viewModel.resetRemoteFontZoom()
+                                            } label: {
+                                                let step = viewModel.currentFontZoomOffset
+                                                let text = step == 0 ? L10n.t("ws.font_zoom_reset") : (step > 0 ? "+\(step)" : "\(step)")
+                                                Text(text)
+                                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                                                    .frame(minWidth: 44, minHeight: 28)
+                                            }
+
+                                            Button {
+                                                viewModel.adjustRemoteFontZoom(delta: 1)
+                                            } label: {
+                                                Text("A+")
+                                                    .font(.system(size: 12.5, weight: .bold))
+                                                    .frame(width: 36, height: 28)
+                                            }
+                                        }
+                                        .foregroundStyle(OpenUUTheme.textPrimary)
+                                        .background(OpenUUTheme.keycap, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                                .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Button {
+                                viewModel.forceRestoreAllHostWindows()
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "arrow.uturn.backward.square")
+                                        .font(.system(size: 12.5, weight: .medium))
+                                    Text(L10n.t("layout.restore_now"))
+                                        .font(.system(size: 12.5, weight: .medium))
+                                }
+                                .foregroundStyle(OpenUUTheme.textPrimary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7)
+                                .background(OpenUUTheme.keycap, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
+                    )
+                }
+
+                // Axis 2: Orthogonal Touch Gesture Mode & Video Fit Mode
                 VStack(alignment: .leading, spacing: 10) {
                     Picker(
                         L10n.t("ws.touch_picker"),
@@ -1470,31 +2123,6 @@ private struct SessionControlSheet: View {
                     }
                     .pickerStyle(.segmented)
 
-                    if viewModel.touchMode == .snugTouch && !viewModel.isRemoteAndroidHost {
-                        Text(L10n.t("ws.touch_fit_desc"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(OpenUUTheme.textSecondary)
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(L10n.t("ws.density_header"))
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(OpenUUTheme.textPrimary)
-                            Picker(L10n.t("ws.density_header"), selection: $viewModel.densityPreset) {
-                                ForEach(MobileDensityPreset.allCases) { preset in
-                                    Text(preset.label).tag(preset)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
-                        )
-                    }
-
                     Picker(L10n.t("ws.fit_picker"), selection: $viewModel.videoFitMode) {
                         Text(VideoFitMode.fit.fullLabel).tag(VideoFitMode.fit)
                         Text(VideoFitMode.fill.fullLabel).tag(VideoFitMode.fill)
@@ -1503,56 +2131,6 @@ private struct SessionControlSheet: View {
                     .onChange(of: viewModel.videoFitMode) { _, mode in
                         viewModel.videoRenderer.setVideoFitMode(mode)
                     }
-                }
-
-                // Remote Font Size Stepper (Touch Fit Mode)
-                if viewModel.touchMode == .snugTouch && !viewModel.isRemoteAndroidHost && viewModel.selectedWindowID != 0 {
-                    HStack {
-                        Text(L10n.t("ws.font_zoom_label"))
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(OpenUUTheme.textPrimary)
-                        Spacer()
-                        HStack(spacing: 0) {
-                            Button {
-                                viewModel.adjustRemoteFontZoom(delta: -1)
-                            } label: {
-                                Text("A−")
-                                    .font(.system(size: 12.5, weight: .bold))
-                                    .frame(width: 38, height: 30)
-                            }
-
-                            Button {
-                                viewModel.resetRemoteFontZoom()
-                            } label: {
-                                let step = viewModel.currentFontZoomOffset
-                                let text = step == 0 ? L10n.t("ws.font_zoom_reset") : (step > 0 ? "+\(step)" : "\(step)")
-                                Text(text)
-                                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                                    .frame(minWidth: 46, minHeight: 30)
-                            }
-
-                            Button {
-                                viewModel.adjustRemoteFontZoom(delta: 1)
-                            } label: {
-                                Text("A+")
-                                    .font(.system(size: 12.5, weight: .bold))
-                                    .frame(width: 38, height: 30)
-                            }
-                        }
-                        .foregroundStyle(OpenUUTheme.textPrimary)
-                        .background(OpenUUTheme.keycap, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
-                        )
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(OpenUUTheme.elevated, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(OpenUUTheme.hairline, lineWidth: 0.5)
-                    )
                 }
 
                 // Zoom Stepper Row

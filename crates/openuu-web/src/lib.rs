@@ -228,6 +228,16 @@ enum OutgoingControlCmd {
         has_default_zoom_override: bool,
         #[serde(default)]
         default_zoom_steps: i32,
+        #[serde(default)]
+        height_overflow_policy: u32,
+        #[serde(default)]
+        defer_restore_until_disconnect: bool,
+        #[serde(default)]
+        has_disconnect_grace_override: bool,
+        #[serde(default)]
+        disconnect_grace_secs: u32,
+        #[serde(default)]
+        force_restore_all: bool,
     },
     AppAction {
         action: i32,
@@ -397,6 +407,11 @@ fn cmd_json_to_envelope(cmd_json: &str) -> Result<pb::ControlEnvelope, String> {
             font_zoom_delta,
             has_default_zoom_override,
             default_zoom_steps,
+            height_overflow_policy,
+            defer_restore_until_disconnect,
+            has_disconnect_grace_override,
+            disconnect_grace_secs,
+            force_restore_all,
         } => pb::control_envelope::Payload::MobileViewport(pb::MobileViewportRequest {
             enabled,
             canvas_width_pt,
@@ -408,6 +423,11 @@ fn cmd_json_to_envelope(cmd_json: &str) -> Result<pb::ControlEnvelope, String> {
             font_zoom_delta,
             has_default_zoom_override,
             default_zoom_steps,
+            height_overflow_policy,
+            defer_restore_until_disconnect,
+            has_disconnect_grace_override,
+            disconnect_grace_secs,
+            force_restore_all,
         }),
         OutgoingControlCmd::AppAction {
             action,

@@ -100,7 +100,12 @@ object OpenUUNativeBridge {
         targetWindowId: Int,
         fontZoomDelta: Int,
         hasDefaultZoomOverride: Boolean,
-        defaultZoomSteps: Int
+        defaultZoomSteps: Int,
+        heightOverflowPolicy: Int = 0,
+        deferRestoreUntilDisconnect: Boolean = false,
+        hasDisconnectGraceOverride: Boolean = false,
+        disconnectGraceSecs: Int = 15,
+        forceRestoreAll: Boolean = false
     ): Int
 
     @JvmStatic

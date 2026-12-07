@@ -304,6 +304,11 @@ struct SettingsLogsSheet: View {
                             Text(preset.shortLabel).tag(preset)
                         }
                     }
+                    Picker(L10n.t("snug.default_layout"), selection: $viewModel.windowLayoutMode) {
+                        ForEach(RemoteWindowLayoutMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
                     Picker(
                         L10n.t("settings.default_touch"),
                         selection: Binding(
@@ -335,6 +340,62 @@ struct SettingsLogsSheet: View {
                     } label: {
                         Label(L10n.t("settings.gesture_guide"), systemImage: "hand.draw")
                             .foregroundStyle(OpenUUTheme.textPrimary)
+                    }
+                }
+                .listRowBackground(OpenUUTheme.surface)
+
+                Section(L10n.t("snug.section_title")) {
+                    Stepper(
+                        value: Binding(
+                            get: { viewModel.windowDensityPercent },
+                            set: { viewModel.setWindowDensityPercent($0) }
+                        ),
+                        in: 75...150,
+                        step: 5
+                    ) {
+                        HStack {
+                            Text(L10n.t("snug.density_label"))
+                            Spacer()
+                            Text(L10n.f("snug.density_width_hint", viewModel.windowDensityPercent, viewModel.estimatedRemoteLogicalWidthPt))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(OpenUUTheme.textSecondary)
+                        }
+                    }
+                    Picker(L10n.t("snug.height_policy"), selection: $viewModel.heightOverflowPolicy) {
+                        ForEach(MobileHeightOverflowPolicy.allCases) { policy in
+                            Text(policy.label).tag(policy)
+                        }
+                    }
+                    Toggle(
+                        L10n.t("snug.switch_restore"),
+                        isOn: Binding(
+                            get: { !viewModel.deferRestoreUntilDisconnect },
+                            set: { viewModel.deferRestoreUntilDisconnect = !$0 }
+                        )
+                    )
+                    .tint(OpenUUTheme.liveDot)
+                    Toggle(L10n.t("snug.follow_rotate"), isOn: $viewModel.followOrientationResize)
+                        .tint(OpenUUTheme.liveDot)
+                    Picker(L10n.t("snug.disconnect_grace"), selection: $viewModel.disconnectGracePreset) {
+                        ForEach(MobileDisconnectGracePreset.allCases) { preset in
+                            Text(preset.label).tag(preset)
+                        }
+                    }
+                    if !viewModel.layoutExcludedBundleIDs.isEmpty {
+                        ForEach(viewModel.layoutExcludedBundleIDs, id: \.self) { bid in
+                            HStack {
+                                Text(bid)
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(OpenUUTheme.textSecondary)
+                                    .lineLimit(1)
+                                Spacer()
+                                Button(L10n.t("btn.revoke"), role: .destructive) {
+                                    viewModel.removeExcludedApp(bid)
+                                }
+                                .font(.caption)
+                                .foregroundStyle(OpenUUTheme.destructive)
+                            }
+                        }
                     }
                 }
                 .listRowBackground(OpenUUTheme.surface)

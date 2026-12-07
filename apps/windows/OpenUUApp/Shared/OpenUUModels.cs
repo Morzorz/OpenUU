@@ -25,9 +25,9 @@ public enum SidebarTab
 {
     RemoteHome,
     DeviceList,
-    LinkDiagnostics,
     SecurityQuality,
-    NetworkLogs
+    NetworkLogs,
+    LinkDiagnostics
 }
 
 public static class SidebarTabExtensions
@@ -515,6 +515,21 @@ public sealed class ControlEventMessage
 
     [JsonPropertyName("default_zoom_steps")]
     public int? DefaultZoomSteps { get; set; }
+
+    [JsonPropertyName("height_overflow_policy")]
+    public uint? HeightOverflowPolicy { get; set; }
+
+    [JsonPropertyName("defer_restore_until_disconnect")]
+    public bool? DeferRestoreUntilDisconnect { get; set; }
+
+    [JsonPropertyName("has_disconnect_grace_override")]
+    public bool? HasDisconnectGraceOverride { get; set; }
+
+    [JsonPropertyName("disconnect_grace_secs")]
+    public uint? DisconnectGraceSecs { get; set; }
+
+    [JsonPropertyName("force_restore_all")]
+    public bool? ForceRestoreAll { get; set; }
 
     [JsonPropertyName("action")]
     public int? Action { get; set; }

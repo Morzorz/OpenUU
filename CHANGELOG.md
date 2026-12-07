@@ -4,6 +4,48 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.9.0-exp.2] - 2026-12-07 (Beta Pre-release / 测试分支 `feat/snug-mobile-interaction`)
+
+### English
+
+#### 📱 Layered Mobile Workspace Bar, In-Place Physical-Screen Fitting & Orthogonal Snug Controls (iOS, Android, Mobile Web, macOS & Windows)
+- **Layered Portrait Navigation Capsule + Bottom Thumb Input Dock (`RemoteWorkspaceViews.swift`, `RemoteWorkspaceView.kt`)**:
+  - Redesigned the mobile portrait workspace (`< 600pt/dp`) from a single crowded strip into a clean **40pt top window-capsule bar** (`‹ Back` + full-width active window capsule with app icon & multi-window count badge + `● RTT` status pill, removing cramped per-tab `✕` buttons to eliminate accidental window closes; tap opens the unified **Opened Windows + Running/All Apps Switcher**, swipe left/right cycles windows with haptic feedback) and a **44pt bottom thumb input dock** (`Touch Gesture`, `Window Layout`, `Keyboard`, `Right-Click`, `More`).
+  - Tablets and wide screens (`≥ 600pt/dp`) use a 3-zone divided single bar (`Navigation | Window Tabs | Tools`) showing `✕` only on the active tab.
+- **In-Place Physical-Screen Window Fitting — Never Moves Open Windows to a Virtual Display (`MobileViewportCoordinator.swift`, `MobileViewportCoordinator.cs`, `OpenUUApp.swift`)**:
+  - Removed automatic virtual-display creation and cross-display relocation for mobile viewport sessions on macOS; both macOS and Windows now resize the focused window **in place on its existing physical monitor (`visibleFrame`)**, anchoring horizontal center + top edge, skipping macOS native Full Screen Spaces safely, and automatically yielding (`userOverridden`) whenever the host user manually drags/resizes a window at the computer.
+- **Orthogonal Window Layout Mode × Touch Gesture Mode + Snug Configurable Parameters (all 10 languages)**:
+  - Decoupled **Window Layout Mode** (`Original Layout` — zero host window changes vs `Snug Fit` — in-place mobile aspect fitting with crash-safe restoration) from **Touch Gesture Mode** (`Touch Scroll` 60/120Hz inertia / `Trackpad` / `Direct Touch`).
+  - Added Snug parameters across Session Sheet & Global Settings: `75%–150%` **View Density** (`Compact 85% / Standard 100% / Large 125%` presets + `5%` fine stepper with live logical-width preview), **Short-Screen Policy** (`Proportional Fit` vs `Preserve Width`), **1.5s Debounced Restore on Window Switch** vs **Restore on Disconnect**, **Follow Device Rotation**, **Disconnect Grace Period** (`Immediate / 15s / 60s`), per-app **Keep Original Layout** exclusions, and a one-tap **Restore All Host Windows Now** button.
+- **Android Beta Update UX Fix (`AppUpdater.kt`, `MainScreen.kt`)**:
+  - Switching update channel or tapping **Check Now** now appends `refresh=1` to bypass the 60s edge cache and automatically dismisses the Settings bottom sheet before presenting the update install dialog.
+
+#### 🩺 Link Health Diagnostics: Per-Device Caching, NAT/IPv6 Badges & One-Click AI Tuning Prompts (macOS & Windows)
+- **Explicit check flow & per-device report memory (`LinkDiagnosticsView.swift`, `OpenUUApp.swift`, `MainWindow.xaml.cs`, `AppState.cs`)**:
+  - Cached link health reports per device across tab/device switches with last-checked timestamps and explicit **Start Check / Run Again** triggers.
+  - Added side-by-side local & remote **NAT Type (`Cone NAT` / `Symmetric NAT4` / `UDP Blocked`) + Public IPv6 readiness** badges, plus one-click **Copy AI Optimization Prompt** templates for router IPv6/UPnP/NAT1 hole-punching and proxy (`Clash / Mihomo / Surge / Sing-box / v2rayN`) `DIRECT` + TUN Fake-IP bypass rules across all 10 languages.
+
+### 简体中文
+
+#### 📱 移动端分层胶囊导航栏 + 底部拇指 Dock、原物理屏就地缩放与正交 Snug 参数（iOS、Android、手机网页端、macOS & Windows）
+- **竖屏分层「顶栏窗口胶囊 + 底部拇指输入 Dock」重设计（`RemoteWorkspaceViews.swift`、`RemoteWorkspaceView.kt`）**：
+  - 彻底重构手机竖屏（`< 600pt/dp`）原本挤成一排的单行顶栏：**顶部 40pt 导航栏**仅保留 `‹ 返回` + **占满宽度的当前窗口胶囊**（展示应用图标、窗口标题与多窗口数量角标，移除常驻小 `✕` 杜绝误触关窗；点击展开「当前打开窗口 + 运行中/全部应用」统一面板，**左右轻扫胶囊直接快速切窗**）+ 右侧 `● 延迟` 胶囊；**底部 44pt 拇指输入 Dock** 集中放置 `✋ 触控手势`、`📐 原布局/自适应`、`⌨ 键盘`、`🖱 右键`、`⋯ 更多`。
+  - 平板与宽屏（`≥ 600pt/dp`）采用竖线分隔的三段式单行栏（导航区 `|` 窗口 Tab 区 `|` 工具区），且仅在当前激活 Tab 显示关闭 `✕`。
+- **原物理屏就地缩放——绝不把打开的窗口挪到虚拟屏（`MobileViewportCoordinator.swift`、`MobileViewportCoordinator.cs`、`OpenUUApp.swift`）**：
+  - 移除 macOS 手机模式下创建虚拟显示器及跨屏挪动窗口的逻辑；macOS 与 Windows 统一在**窗口当前所在的原物理屏幕 `visibleFrame` 内就地调整尺寸并保持水平中心 + 顶边锚定**，安全跳过 macOS 原生全屏空间窗口，并在检测到电脑前用户手动拖拽窗口时自动放手不覆盖。
+- **正交双模式（窗口布局 × 触控手势）与 Snug 可配置参数（覆盖全部 10 种语言）**：
+  - 将 **「窗口布局模式」**（`保持原窗口布局` vs `Snug 自适应手机窗口`）与 **「触控手势模式」**（`单指 60/120Hz 惯性滚动` / `触控板` / `直接触控`）完全解耦，可任意自由组合。
+  - 新增会话快捷与全局 Snug 参数：`75%–150%` **视野密度**（`紧凑 85% / 标准 100% / 大字 125%` 预设 + `5%` 细调与实时逻辑宽度预览）、**电脑屏幕高度不足策略**（`等比缩放铺满无黑边` vs `优先保持窗口宽度`）、**切窗 1.5s 防抖还原 vs 断开统一还原**、**横竖屏旋转自动跟随**、**断线还原宽限期**（`立即 / 15s / 60s`）、单应用「始终保持原布局」白名单及 **「立即还原被控端所有窗口」** 一键恢复按钮。
+- **Android 测试版检查更新体验优化（`AppUpdater.kt`、`MainScreen.kt`）**：
+  - 切换更新通道或点击「立即检查」时自动附带 `refresh=1` 绕过 60 秒边缘缓存，并在弹出更新对话框前自动收起设置抽屉避免遮挡。
+
+#### 🩺 链路健康检测升级：按设备缓存报告、双端 NAT/IPv6 徽章与一键复制 AI 调优提示词（macOS & Windows）
+- **按设备记忆体检结果与显式开始/重测流程（`LinkDiagnosticsView.swift`、`OpenUUApp.swift`、`MainWindow.xaml.cs`、`AppState.cs`）**：
+  - 支持在切换设备或标签页后保留每台设备的上次检测报告与时间戳，点击「开始检测 / 重新检测」按需发起非抢占探测。
+  - 新增本机与被控端 **NAT 类型（锥形 NAT / 对称型 NAT4 / UDP 受限）+ 公网 IPv6 状态** 对比徽章，并提供面向桌面 AI Agent 与对话式 AI 的 **一键复制路由器 IPv6/UPnP 打洞提示词** 与 **代理软件（Clash / Mihomo / Surge / Sing-box / v2rayN）DIRECT 直连分流 + Fake-IP 绕过提示词**（覆盖全部 10 种语言）。
+
+---
+
 ## [v0.9.0-exp.1] - 2026-12-07 (Beta Pre-release / 测试分支 `feat/snug-mobile-interaction`)
 
 ### English

@@ -6,19 +6,19 @@
 // - Always-on-top Document Picture-in-Picture (Chrome/Edge 116+)
 // - Native CJK IME input, cross-OS shortcut translation, clipboard sync, drag-drop file transfer
 
-import { detectLang, setLang, t } from "./i18n.js?v=0.9.0-exp.1";
-import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.9.0-exp.1";
+import { detectLang, setLang, t } from "./i18n.js?v=0.9.0-exp.2";
+import { buildModifierMask, mapKeyCode, isModifierOnlyCode } from "./keymap.js?v=0.9.0-exp.2";
 import {
   probeHevcWebCodecsSupport,
   WindowVideoDecoder,
   RemoteAudioPlayer,
-} from "./media.js?v=0.9.0-exp.1";
+} from "./media.js?v=0.9.0-exp.2";
 import {
   OpenUUHybridClient,
   DEFAULT_COORD_URL,
   DEFAULT_RELAY_URL,
   DEFAULT_RELAY_AUTH_TOKEN,
-} from "./transport.js?v=0.9.0-exp.1";
+} from "./transport.js?v=0.9.0-exp.2";
 
 // Tag the master workbench window so child pop-outs spawned by other pop-outs can resolve it directly.
 window.__openuuMaster = true;
@@ -40,6 +40,8 @@ const state = {
   remoteName: "",
   hevcSupported: false,
   touchFitMode: IS_TOUCH_CAPABLE,
+  windowLayoutAdaptive: localStorage.getItem("openuu_web_snug_layout") === "1",
+  snugDensityPct: Number(localStorage.getItem("openuu_web_snug_density")) || 100,
   stableTouchCanvas: { portrait: null, landscape: null },
   lastViewportKey: "",
   audioEnabled: false,
@@ -121,6 +123,9 @@ const el = {
   selQuality: document.getElementById("sel-quality"),
   btnTouchFit: document.getElementById("btn-touch-fit"),
   touchFitLabel: document.getElementById("touch-fit-label"),
+  btnLayoutFit: document.getElementById("btn-layout-fit"),
+  layoutFitLabel: document.getElementById("layout-fit-label"),
+  selSnugDensity: document.getElementById("sel-snug-density"),
   btnAudioToggle: document.getElementById("btn-audio-toggle"),
   audioToggleLabel: document.getElementById("audio-toggle-label"),
   btnMuteHost: document.getElementById("btn-mute-host"),
@@ -432,13 +437,27 @@ function renderHud() {
 }
 
 function renderTouchFitButton() {
-  if (!el.btnTouchFit) return;
   const isAndroidHost = String(state.remoteOs || "").toLowerCase() === "android";
-  el.btnTouchFit.hidden = !IS_TOUCH_CAPABLE || isAndroidHost;
-  const active = state.touchFitMode && !isAndroidHost;
-  el.touchFitLabel.textContent = t(active ? "touchFitOn" : "touchFitOff", state.lang);
-  el.btnTouchFit.title = el.touchFitLabel.textContent;
-  el.btnTouchFit.classList.toggle("is-on", active);
+  const isFullDesktop = state.activeWindowId === FULL_DESKTOP_WINDOW_ID;
+  if (el.btnTouchFit) {
+    el.btnTouchFit.hidden = !IS_TOUCH_CAPABLE || isAndroidHost;
+    const active = state.touchFitMode && !isAndroidHost;
+    el.touchFitLabel.textContent = t(active ? "touchFitOn" : "touchFitOff", state.lang);
+    el.btnTouchFit.title = el.touchFitLabel.textContent;
+    el.btnTouchFit.classList.toggle("is-on", active);
+  }
+  if (el.btnLayoutFit) {
+    el.btnLayoutFit.hidden = !IS_TOUCH_CAPABLE || isAndroidHost;
+    el.btnLayoutFit.disabled = isFullDesktop;
+    const layoutOn = Boolean(state.windowLayoutAdaptive && !isAndroidHost && !isFullDesktop);
+    el.layoutFitLabel.textContent = t(layoutOn ? "layoutFitOn" : "layoutFitOff", state.lang);
+    el.btnLayoutFit.title = el.layoutFitLabel.textContent;
+    el.btnLayoutFit.classList.toggle("is-on", layoutOn);
+    if (el.selSnugDensity) {
+      el.selSnugDensity.hidden = !layoutOn;
+      el.selSnugDensity.value = String(state.snugDensityPct || 100);
+    }
+  }
 }
 
 function syncMobileViewportToHost(force = false) {
@@ -448,7 +467,7 @@ function syncMobileViewportToHost(force = false) {
 
   const targetWin = state.activeWindowId || 0;
   const isFullDesktop = targetWin === FULL_DESKTOP_WINDOW_ID;
-  const enabled = Boolean(state.touchFitMode && !isFullDesktop);
+  const enabled = Boolean(state.windowLayoutAdaptive && !isFullDesktop);
   const dpr = Math.min(4, Math.max(1, window.devicePixelRatio || 2));
 
   if (!enabled) {
@@ -481,7 +500,12 @@ function syncMobileViewportToHost(force = false) {
     h: rawH,
   };
   const deviceKind = Math.min(chosen.w, chosen.h) >= 580 ? "tablet" : "phone";
-  const key = `en:${Math.round(chosen.w)}x${Math.round(chosen.h)}:w=${targetWin}`;
+  const pct = Math.min(150, Math.max(75, Number(state.snugDensityPct) || 100));
+  const baseW = deviceKind === "tablet"
+    ? Math.max(640, chosen.w / 1.24)
+    : (isLand ? Math.max(760, 430 / Math.max(0.36, chosen.h / Math.max(chosen.w, 1))) : 430);
+  const preferredBaseWidth = Math.max(300, Math.round((baseW * 100) / pct));
+  const key = `en:${Math.round(chosen.w)}x${Math.round(chosen.h)}:p=${preferredBaseWidth}:w=${targetWin}`;
   if (!force && key === state.lastViewportKey) return;
   state.lastViewportKey = key;
 
@@ -491,9 +515,13 @@ function syncMobileViewportToHost(force = false) {
     canvas_width_pt: chosen.w,
     canvas_height_pt: chosen.h,
     device_pixel_ratio: dpr,
-    preferred_base_width: 0,
+    preferred_base_width: preferredBaseWidth,
     device_kind: deviceKind,
     target_window_id: targetWin,
+    height_overflow_policy: 0,
+    defer_restore_until_disconnect: false,
+    has_disconnect_grace_override: true,
+    disconnect_grace_secs: 15,
   });
 }
 
@@ -938,10 +966,10 @@ function fitStageCanvas() {
   const cw = el.stageCanvas.width;
   const ch = el.stageCanvas.height;
   if (!cw || !ch) return;
-  const pad = state.touchFitMode && IS_TOUCH_CAPABLE ? 0 : 20;
+  const pad = state.windowLayoutAdaptive && IS_TOUCH_CAPABLE ? 0 : 20;
   const vw = Math.max(200, el.viewportWrap.clientWidth - pad);
   const vh = Math.max(150, el.viewportWrap.clientHeight - pad);
-  const maxScale = state.touchFitMode && IS_TOUCH_CAPABLE ? 4 : 1;
+  const maxScale = state.windowLayoutAdaptive && IS_TOUCH_CAPABLE ? 4 : 1;
   const scale = Math.min(vw / cw, vh / ch, maxScale);
   el.stageCanvas.style.width = `${Math.round(cw * scale)}px`;
   el.stageCanvas.style.height = `${Math.round(ch * scale)}px`;
@@ -2744,7 +2772,19 @@ el.btnRefreshApps.addEventListener("click", () => {
 el.btnTouchFit?.addEventListener("click", () => {
   state.touchFitMode = !state.touchFitMode;
   renderTouchFitButton();
+});
+
+el.btnLayoutFit?.addEventListener("click", () => {
+  state.windowLayoutAdaptive = !state.windowLayoutAdaptive;
+  localStorage.setItem("openuu_web_snug_layout", state.windowLayoutAdaptive ? "1" : "0");
+  renderTouchFitButton();
   fitStageCanvas();
+  syncMobileViewportToHost(true);
+});
+
+el.selSnugDensity?.addEventListener("change", () => {
+  state.snugDensityPct = Number(el.selSnugDensity.value) || 100;
+  localStorage.setItem("openuu_web_snug_density", String(state.snugDensityPct));
   syncMobileViewportToHost(true);
 });
 

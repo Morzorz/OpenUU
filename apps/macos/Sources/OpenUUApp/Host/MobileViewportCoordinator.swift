@@ -3,113 +3,6 @@ import ApplicationServices
 import CoreGraphics
 import Foundation
 
-/// Computes `2× HiDPI` virtual display mode ladders and window sizes matching a mobile client's live canvas aspect ratio.
-struct MobileScreenFit: Equatable, Sendable {
-    static let minLongSide = 800
-    static let minShortSide = 525
-    static let minPhonePortraitWidth = 540
-    static let step = 20
-    static let tabletScale = 1.24
-    static let portraitPixelLimit = CGSize(width: 2160, height: 4600)
-    static let landscapePixelLimit = CGSize(width: 6144, height: 3840)
-
-    let isPortrait: Bool
-    /// Height / Width ratio of the mobile client's usable video canvas.
-    let ratio: Double
-    let baseWidth: Int
-    let ladderWidths: [Int]
-
-    init(
-        canvasWidthPt: CGFloat,
-        canvasHeightPt: CGFloat,
-        deviceKind: String,
-        preferredBaseWidth: Int = 0
-    ) {
-        let rawW = max(Double(canvasWidthPt), 160.0)
-        let rawH = max(Double(canvasHeightPt), 160.0)
-        let portrait = rawH >= rawW
-        self.isPortrait = portrait
-
-        let clampedRatio: Double
-        if portrait {
-            clampedRatio = min(max(rawH / rawW, 1.0), 2.10)
-        } else {
-            clampedRatio = min(max(rawH / rawW, 0.36), 1.0)
-        }
-        self.ratio = clampedRatio
-
-        let pixelCap = portrait ? Self.portraitPixelLimit : Self.landscapePixelLimit
-        let menuAllowance = Double(VirtualDisplayManager.mobileMenuBarAllowance)
-        let maxWByPixels = Int(
-            min(
-                pixelCap.width / 2.0,
-                ((pixelCap.height / 2.0) - menuAllowance) / clampedRatio
-            ).rounded(.down)
-        )
-
-        let minWThreshold: Int
-        if portrait {
-            let minByLong = Int(ceil(Double(Self.minLongSide) / clampedRatio))
-            let floorW = (deviceKind == "tablet") ? Self.minShortSide : Self.minPhonePortraitWidth
-            minWThreshold = max(floorW, minByLong)
-        } else {
-            let minByShort = Int(ceil(Double(Self.minShortSide) / clampedRatio))
-            minWThreshold = max(Self.minLongSide, minByShort)
-        }
-
-        let naturalWanted: Int
-        if deviceKind == "tablet" {
-            naturalWanted = max(minWThreshold, Int((rawW / Self.tabletScale).rounded()))
-        } else {
-            naturalWanted = minWThreshold
-        }
-
-        let safeLimit = max(minWThreshold, maxWByPixels)
-        let defaultBase = min(max(naturalWanted, minWThreshold), safeLimit)
-        let maxSelectable = min(defaultBase * 2, safeLimit)
-
-        let chosenBase: Int
-        if preferredBaseWidth > 0 {
-            chosenBase = min(max(preferredBaseWidth, defaultBase), maxSelectable)
-        } else {
-            chosenBase = defaultBase
-        }
-        self.baseWidth = chosenBase
-
-        let topLadder = min(max(chosenBase * 2, maxSelectable), safeLimit)
-        self.ladderWidths = Self.buildLadder(from: chosenBase, through: topLadder)
-    }
-
-    /// Excludes any width `w` where `w == 2 * earlier - 1` (macOS marks `2x` mode unusable on `CGError 1001`).
-    private static func buildLadder(from start: Int, through end: Int) -> [Int] {
-        guard end >= start else { return [start] }
-        var raw = Array(stride(from: start, through: end, by: step))
-        if raw.last != end {
-            raw.append(end)
-        }
-        let set = Set(raw)
-        let filtered = raw.filter { $0.isMultiple(of: 2) || !set.contains(($0 + 1) / 2) }
-        return filtered.isEmpty ? [start] : filtered
-    }
-
-    func windowSize(forWidth width: Int) -> CGSize {
-        CGSize(width: CGFloat(width), height: CGFloat((Double(width) * ratio).rounded()))
-    }
-
-    /// Picks the narrowest width step in `ladderWidths` capable of fitting an app that enforced a minimum window size.
-    func promotedWidth(forActualWindow actual: CGSize, attemptedTarget target: CGSize, currentWidth: Int) -> Int {
-        let tol: CGFloat = 3.0
-        guard actual.width > target.width + tol || actual.height > target.height + tol else {
-            return currentWidth
-        }
-        let needed = max(
-            CGFloat(currentWidth) * actual.width / max(target.width, 1),
-            CGFloat(currentWidth) * actual.height / max(target.height, 1)
-        ).rounded(.up)
-        return ladderWidths.first(where: { CGFloat($0) >= needed }) ?? ladderWidths.last ?? currentWidth
-    }
-}
-
 /// Persisted per-app font zoom memory (`⌘+` / `⌘-`) for supported macOS terminals and code editors.
 struct MobileZoomBook: Codable, Sendable {
     static let supportedBundleIDs: Set<String> = [
@@ -167,6 +60,8 @@ struct PlacedMobileWindowRecord: Codable, Sendable {
     var appliedZoomSteps: Int
     var placedWidth: Double
     var placedHeight: Double
+    var hasPlacedGeometry: Bool?
+    var userOverridden: Bool?
     var updatedAtEpochSec: Int64
 
     var originalFrame: CGRect {
@@ -174,8 +69,8 @@ struct PlacedMobileWindowRecord: Codable, Sendable {
     }
 }
 
-/// Crash-safe coordinator for Snug-style Mobile Touch Mode window placement, min-width scaling,
-/// terminal/editor font auto-zoom, and 100% non-destructive restoration.
+/// Crash-safe coordinator for Snug-style in-place physical-screen window fitting,
+/// terminal/editor font auto-zoom, and 100% non-destructive restoration (never moves open windows to a virtual display).
 @MainActor
 final class MobileViewportCoordinator {
     struct ActiveSpec: Equatable {
@@ -186,6 +81,9 @@ final class MobileViewportCoordinator {
         var preferredBaseWidth: Int
         var deviceKind: String
         var targetWindowID: UInt32
+        var heightOverflowPolicy: UInt32 // 0 = proportional fit, 1 = preserve width
+        var deferRestoreUntilDisconnect: Bool
+        var disconnectGraceSecs: UInt32
     }
 
     private let virtualDisplayManager: VirtualDisplayManager
@@ -194,12 +92,17 @@ final class MobileViewportCoordinator {
     private(set) var zoomBook: MobileZoomBook
     private var placedRecords: [UInt32: PlacedMobileWindowRecord] = [:]
     private var leftBehindByBundle: [String: PlacedMobileWindowRecord] = [:]
+    private var pendingSwitchRestoreTasks: [UInt32: Task<Void, Never>] = [:]
     private(set) var activeSpec: ActiveSpec?
     private var disconnectGraceTask: Task<Void, Never>?
     var onWindowFitted: ((UInt32) -> Void)?
 
     var activePlacedWindowID: UInt32 {
         activeSpec?.enabled == true ? (activeSpec?.targetWindowID ?? 0) : 0
+    }
+
+    var configuredDisconnectGraceSeconds: TimeInterval {
+        TimeInterval(min(activeSpec?.disconnectGraceSecs ?? 15, 120))
     }
 
     init(virtualDisplayManager: VirtualDisplayManager) {
@@ -244,7 +147,7 @@ final class MobileViewportCoordinator {
         }
     }
 
-    /// Restores any windows left on a mobile virtual display or zoomed from a prior unexpected exit.
+    /// Restores any windows resized or zoomed from a prior unexpected exit.
     func restoreCrashLeftoversIfNeeded() {
         guard let data = try? Data(contentsOf: ledgerURL),
               let saved = try? JSONDecoder().decode([PlacedMobileWindowRecord].self, from: data),
@@ -264,20 +167,60 @@ final class MobileViewportCoordinator {
         disconnectGraceTask = nil
     }
 
-    /// Holds mobile virtual display & fitted window for `seconds` across brief mobile network switches (Wi-Fi <-> 5G),
+    private func cancelAllSwitchRestores() {
+        for task in pendingSwitchRestoreTasks.values {
+            task.cancel()
+        }
+        pendingSwitchRestoreTasks.removeAll()
+    }
+
+    private func cancelSwitchRestore(for windowID: UInt32) {
+        pendingSwitchRestoreTasks.removeValue(forKey: windowID)?.cancel()
+    }
+
+    private func scheduleDebouncedSwitchRestore(for windowID: UInt32, delaySeconds: TimeInterval = 1.5) {
+        guard placedRecords[windowID] != nil else { return }
+        if pendingSwitchRestoreTasks[windowID] != nil { return }
+        pendingSwitchRestoreTasks[windowID] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delaySeconds))
+            guard !Task.isCancelled, let self else { return }
+            self.pendingSwitchRestoreTasks.removeValue(forKey: windowID)
+            if self.activeSpec?.enabled == true && self.activeSpec?.targetWindowID == windowID {
+                return
+            }
+            if let rec = self.placedRecords.removeValue(forKey: windowID) {
+                if !self.restoreSingleRecord(rec) {
+                    self.leftBehindByBundle[rec.bundleID] = rec
+                }
+                self.saveLedger()
+            }
+        }
+    }
+
+    /// Holds fitted window state for `seconds` across brief mobile network switches (Wi-Fi <-> 5G),
     /// then restores original desktop window frames & font zoom if the client has not reconnected.
     func scheduleDisconnectGraceRestore(
-        seconds: TimeInterval = 15.0,
-        keepDesktopVirtualDisplay: Bool,
+        seconds: TimeInterval? = nil,
+        keepDesktopVirtualDisplay: Bool = false,
         onRestored: (@MainActor () -> Void)? = nil
     ) {
         guard activeSpec?.enabled == true || !placedRecords.isEmpty else {
             onRestored?()
             return
         }
+        let effectiveSeconds = max(0.0, seconds ?? configuredDisconnectGraceSeconds)
         disconnectGraceTask?.cancel()
+        if effectiveSeconds <= 0.05 {
+            disconnectGraceTask = nil
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                await self.restoreAll(destroyMobileVirtualDisplay: !keepDesktopVirtualDisplay)
+                onRestored?()
+            }
+            return
+        }
         disconnectGraceTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(seconds))
+            try? await Task.sleep(for: .seconds(effectiveSeconds))
             guard !Task.isCancelled, let self else { return }
             self.disconnectGraceTask = nil
             await self.restoreAll(destroyMobileVirtualDisplay: !keepDesktopVirtualDisplay)
@@ -291,13 +234,15 @@ final class MobileViewportCoordinator {
 
     /// Restores a specific placed window before closing it so the app does not persist mobile dimensions or font zoom.
     func restoreBeforeClosing(windowID: UInt32) {
+        cancelSwitchRestore(for: windowID)
         guard let rec = placedRecords.removeValue(forKey: windowID) else { return }
         _ = restoreSingleRecord(rec)
         saveLedger()
     }
 
-    func restoreAll(destroyMobileVirtualDisplay: Bool) async {
+    func restoreAll(destroyMobileVirtualDisplay: Bool = false) async {
         cancelDisconnectGrace()
+        cancelAllSwitchRestores()
         activeSpec = nil
         let records = Array(placedRecords.values)
         placedRecords.removeAll()
@@ -311,6 +256,7 @@ final class MobileViewportCoordinator {
         }
     }
 
+    // swiftlint:disable:next function_parameter_count
     func handleViewportRequest(
         enabled: Bool,
         canvasWidthPt: Float,
@@ -322,7 +268,12 @@ final class MobileViewportCoordinator {
         fontZoomDelta: Int32,
         hasDefaultZoomOverride: Bool,
         defaultZoomSteps: Int32,
-        keepDesktopVirtualDisplay: Bool
+        heightOverflowPolicy: UInt32 = 0,
+        deferRestoreUntilDisconnect: Bool = false,
+        hasDisconnectGraceOverride: Bool = false,
+        disconnectGraceSecs: UInt32 = 15,
+        forceRestoreAll: Bool = false,
+        keepDesktopVirtualDisplay: Bool = false
     ) async {
         cancelDisconnectGrace()
         let normalizedKind = (deviceKind == "tablet") ? "tablet" : "phone"
@@ -344,11 +295,12 @@ final class MobileViewportCoordinator {
             }
         }
 
-        if !enabled {
+        if forceRestoreAll || !enabled {
             await restoreAll(destroyMobileVirtualDisplay: !keepDesktopVirtualDisplay)
             return
         }
 
+        let effectiveGrace: UInt32 = hasDisconnectGraceOverride ? min(disconnectGraceSecs, 120) : 15
         let spec = ActiveSpec(
             enabled: true,
             canvasWidthPt: CGFloat(max(canvasWidthPt, 200)),
@@ -356,22 +308,29 @@ final class MobileViewportCoordinator {
             devicePixelRatio: CGFloat(max(devicePixelRatio, 1.0)),
             preferredBaseWidth: Int(preferredBaseWidth),
             deviceKind: normalizedKind,
-            targetWindowID: targetWindowID
+            targetWindowID: targetWindowID,
+            heightOverflowPolicy: heightOverflowPolicy,
+            deferRestoreUntilDisconnect: deferRestoreUntilDisconnect,
+            disconnectGraceSecs: effectiveGrace
         )
         let prevSpec = activeSpec
         activeSpec = spec
 
-        // Restore any previously placed window that is NO LONGER the target window!
+        if targetWindowID != 0 {
+            cancelSwitchRestore(for: targetWindowID)
+        }
+
+        // Handle previously placed windows that are no longer the active target window
         let staleIDs = placedRecords.keys.filter { $0 != targetWindowID }
-        for oldID in staleIDs {
-            if let rec = placedRecords.removeValue(forKey: oldID) {
-                if !restoreSingleRecord(rec) {
-                    // Window may have been closed externally; remember it so re-opening restores desktop size.
-                    leftBehindByBundle[rec.bundleID] = rec
-                }
+        if !deferRestoreUntilDisconnect {
+            for oldID in staleIDs {
+                scheduleDebouncedSwitchRestore(for: oldID, delaySeconds: 1.5)
+            }
+        } else {
+            for oldID in staleIDs {
+                cancelSwitchRestore(for: oldID)
             }
         }
-        saveLedger()
 
         guard targetWindowID != 0, targetWindowID != MultiWindowCaptureManager.fullDesktopWindowID else {
             return
@@ -384,7 +343,7 @@ final class MobileViewportCoordinator {
         await fitTargetWindow(spec: spec, prevSpec: prevSpec, fontZoomDelta: Int(fontZoomDelta))
     }
 
-    /// Re-applies fitting when a newly launched app's primary window first surfaces while mobile Touch Mode is active.
+    /// Re-applies fitting when a newly launched app's primary window first surfaces while Snug Window Fit is active.
     func fitNewlyAdoptedWindowIfNeeded(windowID: UInt32) async {
         guard var spec = activeSpec, spec.enabled, windowID != 0, windowID != MultiWindowCaptureManager.fullDesktopWindowID else {
             return
@@ -392,8 +351,44 @@ final class MobileViewportCoordinator {
         if spec.targetWindowID == 0 || spec.targetWindowID == windowID {
             spec.targetWindowID = windowID
             activeSpec = spec
+            cancelSwitchRestore(for: windowID)
             await fitTargetWindow(spec: spec, prevSpec: nil, fontZoomDelta: 0)
         }
+    }
+
+    /// Computes CoreGraphics top-left coordinate `visibleFrame` for the screen currently hosting `windowFrame`.
+    /// Never moves the window onto another screen or virtual display.
+    private static func inPlaceScreenWorkArea(for windowFrame: CGRect) -> CGRect {
+        let screens = NSScreen.screens
+        let mainBounds = CGDisplayBounds(CGMainDisplayID())
+        let primaryHeight = screens.first?.frame.height ?? mainBounds.height
+
+        var bestVisibleCG: CGRect?
+        var bestArea: CGFloat = -1
+        let center = CGPoint(x: windowFrame.midX, y: windowFrame.midY)
+
+        for screen in screens {
+            let sf = screen.frame
+            let vf = screen.visibleFrame
+            let cgFull = CGRect(x: sf.minX, y: primaryHeight - sf.maxY, width: sf.width, height: sf.height)
+            let cgVis = CGRect(x: vf.minX, y: primaryHeight - vf.maxY, width: vf.width, height: vf.height)
+
+            let inter = cgFull.intersection(windowFrame)
+            let area = inter.isNull ? 0 : (inter.width * inter.height)
+            let bonus: CGFloat = cgFull.contains(center) ? 1_000_000 : 0
+            if area + bonus > bestArea {
+                bestArea = area + bonus
+                bestVisibleCG = cgVis
+            }
+        }
+
+        let chosen = bestVisibleCG ?? CGRect(
+            x: mainBounds.minX,
+            y: mainBounds.minY + 28,
+            width: mainBounds.width,
+            height: max(360, mainBounds.height - 80)
+        )
+        return chosen.insetBy(dx: 6, dy: 6)
     }
 
     private func fitTargetWindow(spec: ActiveSpec, prevSpec: ActiveSpec?, fontZoomDelta: Int) async {
@@ -415,7 +410,19 @@ final class MobileViewportCoordinator {
 
         // 1. Capture & persist original desktop frame BEFORE any mutation
         var record: PlacedMobileWindowRecord
-        if let existing = placedRecords[spec.targetWindowID] {
+        if var existing = placedRecords[spec.targetWindowID] {
+            // Detect if Host user manually dragged/resized the window while placed
+            if existing.hasPlacedGeometry == true,
+               existing.userOverridden != true,
+               !AXWindowLookup.isMinimized(axWin),
+               !AXWindowLookup.isFullScreen(axWin),
+               let live = AXWindowLookup.frame(of: axWin),
+               (abs(live.width - existing.placedWidth) > 28 || abs(live.height - existing.placedHeight) > 28) {
+                existing.userOverridden = true
+                placedRecords[spec.targetWindowID] = existing
+                saveLedger()
+                OpenUULogger.shared.info("MOBILE_VP", "detected host user manual resize on window \(spec.targetWindowID); yielding layout control")
+            }
             record = existing
         } else {
             let wasMin = AXWindowLookup.isMinimized(axWin)
@@ -424,14 +431,8 @@ final class MobileViewportCoordinator {
                 AXWindowLookup.unminimize(axWin)
                 try? await Task.sleep(for: .milliseconds(140))
             }
+            // Do NOT force-exit macOS native Full Screen Space; keep open windows calmly on their own screen/Space.
             var origFrame = AXWindowLookup.frame(of: axWin) ?? cgRect ?? CGRect(x: 120, y: 100, width: 1024, height: 720)
-            if wasFS {
-                _ = AXWindowLookup.setFullScreen(axWin, false)
-                try? await Task.sleep(for: .milliseconds(520))
-                if let windowed = AXWindowLookup.frame(of: axWin) {
-                    origFrame = windowed
-                }
-            }
             var inheritedZoom = 0
             if let owed = leftBehindByBundle[bundleID],
                abs(origFrame.width - owed.placedWidth) < 8 && abs(origFrame.height - owed.placedHeight) < 8 {
@@ -453,6 +454,8 @@ final class MobileViewportCoordinator {
                 appliedZoomSteps: inheritedZoom,
                 placedWidth: origFrame.size.width,
                 placedHeight: origFrame.size.height,
+                hasPlacedGeometry: false,
+                userOverridden: false,
                 updatedAtEpochSec: Int64(Date().timeIntervalSince1970)
             )
             placedRecords[spec.targetWindowID] = record
@@ -462,63 +465,75 @@ final class MobileViewportCoordinator {
             }
         }
 
-        // 2. If ONLY font zoom was adjusted (A- / A+) without viewport dimension change, skip display mode churn!
+        // 2. Resize window IN PLACE on its current physical screen (unless native Full Screen or manually overridden)
+        let isCurrentlyFullScreen = AXWindowLookup.isFullScreen(axWin)
         let geometryUnchanged = prevSpec != nil
             && prevSpec?.targetWindowID == spec.targetWindowID
             && abs((prevSpec?.canvasWidthPt ?? 0) - spec.canvasWidthPt) < 2
             && abs((prevSpec?.canvasHeightPt ?? 0) - spec.canvasHeightPt) < 2
             && prevSpec?.preferredBaseWidth == spec.preferredBaseWidth
-            && virtualDisplayManager.isActive
-            && virtualDisplayManager.isMobileViewportActive
+            && prevSpec?.heightOverflowPolicy == spec.heightOverflowPolicy
+            && record.hasPlacedGeometry == true
 
-        if !geometryUnchanged {
-            let fit = MobileScreenFit(
-                canvasWidthPt: spec.canvasWidthPt,
-                canvasHeightPt: spec.canvasHeightPt,
-                deviceKind: spec.deviceKind,
-                preferredBaseWidth: spec.preferredBaseWidth
-            )
-            let vdReady = await virtualDisplayManager.ensureMobileVirtualDisplay(
-                isPortrait: fit.isPortrait,
-                ladderWidths: fit.ladderWidths,
-                aspectRatio: fit.ratio,
-                targetWidth: fit.baseWidth
-            )
-            if vdReady, let vBounds = virtualDisplayManager.displayBounds {
-                let topInset = CGFloat(VirtualDisplayManager.mobileMenuBarAllowance - 4)
-                var targetSize = fit.windowSize(forWidth: fit.baseWidth)
-                var targetOrigin = CGPoint(x: vBounds.minX, y: vBounds.minY + topInset)
+        if !geometryUnchanged && !isCurrentlyFullScreen && record.userOverridden != true {
+            let liveFrame = AXWindowLookup.frame(of: axWin) ?? record.originalFrame
+            let workArea = Self.inPlaceScreenWorkArea(for: liveFrame)
+            let availW = max(300, workArea.width)
+            let availH = max(300, workArea.height)
 
-                _ = AXWindowLookup.setSize(axWin, targetSize)
-                _ = AXWindowLookup.setPosition(axWin, targetOrigin)
-                _ = AXWindowLookup.setSize(axWin, targetSize)
+            let ratio = min(max(Double(spec.canvasHeightPt / max(spec.canvasWidthPt, 1)), 0.36), 2.25)
+            let baseLogicalW: CGFloat
+            if spec.preferredBaseWidth > 0 {
+                baseLogicalW = CGFloat(min(max(spec.preferredBaseWidth, 300), 1920))
+            } else if spec.deviceKind == "tablet" {
+                baseLogicalW = max(640, (spec.canvasWidthPt / 1.24).rounded())
+            } else {
+                baseLogicalW = ratio >= 1.0 ? 430 : max(760, CGFloat((430.0 / ratio).rounded()))
+            }
 
-                if let actual = AXWindowLookup.frame(of: axWin)?.size {
-                    let promotedW = fit.promotedWidth(
-                        forActualWindow: actual,
-                        attemptedTarget: targetSize,
-                        currentWidth: fit.baseWidth
-                    )
-                    if promotedW > fit.baseWidth {
-                        virtualDisplayManager.switchVirtualDisplayWidth(to: promotedW)
-                        try? await Task.sleep(for: .milliseconds(90))
-                        if let newBounds = virtualDisplayManager.displayBounds {
-                            targetSize = fit.windowSize(forWidth: promotedW)
-                            targetOrigin = CGPoint(x: newBounds.minX, y: newBounds.minY + topInset)
-                            _ = AXWindowLookup.setPosition(axWin, targetOrigin)
-                            _ = AXWindowLookup.setSize(axWin, targetSize)
-                            _ = AXWindowLookup.setPosition(axWin, targetOrigin)
-                        }
-                    }
+            var targetW = min(availW, max(300, baseLogicalW))
+            var targetH = CGFloat((Double(targetW) * ratio).rounded())
+            if targetH > availH {
+                targetH = availH
+                if spec.heightOverflowPolicy == 0 {
+                    // Proportional fit to screen height so phone canvas stays 0-black-bar 1:1 aspect
+                    targetW = min(availW, max(300, CGFloat((Double(targetH) / ratio).rounded())))
                 }
+            }
 
-                if let settled = AXWindowLookup.frame(of: axWin) {
-                    record.placedWidth = settled.width
-                    record.placedHeight = settled.height
-                    record.updatedAtEpochSec = Int64(Date().timeIntervalSince1970)
-                    placedRecords[spec.targetWindowID] = record
-                    saveLedger()
+            let anchorFrame = record.originalFrame
+            let clampOrigin = { (w: CGFloat, h: CGFloat) -> CGPoint in
+                let x = min(max(anchorFrame.midX - w * 0.5, workArea.minX), max(workArea.minX, workArea.maxX - w))
+                let y = min(max(anchorFrame.minY, workArea.minY), max(workArea.minY, workArea.maxY - h))
+                return CGPoint(x: x.rounded(), y: y.rounded())
+            }
+
+            let targetSize = CGSize(width: targetW, height: targetH)
+            let targetOrigin = clampOrigin(targetW, targetH)
+            _ = AXWindowLookup.setSize(axWin, targetSize)
+            _ = AXWindowLookup.setPosition(axWin, targetOrigin)
+            _ = AXWindowLookup.setSize(axWin, targetSize)
+
+            // Single-pass min-width fallback: if app enforced a wider minimum width, grow height proportionally up to availH
+            if spec.heightOverflowPolicy == 0,
+               let actual = AXWindowLookup.frame(of: axWin)?.size,
+               actual.width > targetW + 8 {
+                let promotedH = min(availH, CGFloat((Double(actual.width) * ratio).rounded()))
+                if promotedH > actual.height + 6 {
+                    let promotedSize = CGSize(width: actual.width, height: promotedH)
+                    let promotedOrigin = clampOrigin(actual.width, promotedH)
+                    _ = AXWindowLookup.setPosition(axWin, promotedOrigin)
+                    _ = AXWindowLookup.setSize(axWin, promotedSize)
                 }
+            }
+
+            if let settled = AXWindowLookup.frame(of: axWin) {
+                record.placedWidth = settled.width
+                record.placedHeight = settled.height
+                record.hasPlacedGeometry = true
+                record.updatedAtEpochSec = Int64(Date().timeIntervalSince1970)
+                placedRecords[spec.targetWindowID] = record
+                saveLedger()
             }
         }
 
@@ -563,32 +578,40 @@ final class MobileViewportCoordinator {
             sendFontZoomSteps(-rec.appliedZoomSteps, toPID: rec.pid)
         }
 
-        if AXWindowLookup.isFullScreen(axWin) && !rec.wasFullScreen {
-            _ = AXWindowLookup.setFullScreen(axWin, false)
-            usleep(220_000)
+        // Respect manual host user resize override: do not clobber geometry if user dragged window on Mac
+        var userResizedNow = (rec.userOverridden == true)
+        if !userResizedNow,
+           rec.hasPlacedGeometry == true,
+           !AXWindowLookup.isMinimized(axWin),
+           !AXWindowLookup.isFullScreen(axWin),
+           let live = AXWindowLookup.frame(of: axWin),
+           (abs(live.width - rec.placedWidth) > 28 || abs(live.height - rec.placedHeight) > 28) {
+            userResizedNow = true
         }
 
-        let mainBounds = CGDisplayBounds(CGMainDisplayID())
-        let physical = VirtualDisplayManager.physicalDisplayBounds(excluding: virtualDisplayManager.displayID)
-        let orig = rec.originalFrame
-        let origCenter = CGPoint(x: orig.midX, y: orig.midY)
-        let targetOrigin: CGPoint
-        if physical.contains(where: { $0.contains(origCenter) }) {
-            targetOrigin = orig.origin
-        } else {
-            targetOrigin = CGPoint(
-                x: mainBounds.minX + max(40, (mainBounds.width - orig.width) * 0.5),
-                y: mainBounds.minY + max(48, (mainBounds.height - orig.height) * 0.5)
-            )
+        if !userResizedNow && !rec.wasFullScreen && !AXWindowLookup.isFullScreen(axWin) {
+            let mainBounds = CGDisplayBounds(CGMainDisplayID())
+            let physical = VirtualDisplayManager.physicalDisplayBounds(excluding: virtualDisplayManager.displayID)
+            let orig = rec.originalFrame
+            let origCenter = CGPoint(x: orig.midX, y: orig.midY)
+            let targetOrigin: CGPoint
+            if physical.isEmpty || physical.contains(where: { $0.contains(origCenter) }) {
+                targetOrigin = orig.origin
+            } else {
+                targetOrigin = CGPoint(
+                    x: mainBounds.minX + max(40, (mainBounds.width - orig.width) * 0.5),
+                    y: mainBounds.minY + max(48, (mainBounds.height - orig.height) * 0.5)
+                )
+            }
+
+            if rec.hasPlacedGeometry == true {
+                _ = AXWindowLookup.setSize(axWin, orig.size)
+                _ = AXWindowLookup.setPosition(axWin, targetOrigin)
+                _ = AXWindowLookup.setSize(axWin, orig.size)
+            }
         }
 
-        _ = AXWindowLookup.setSize(axWin, orig.size)
-        _ = AXWindowLookup.setPosition(axWin, targetOrigin)
-        _ = AXWindowLookup.setSize(axWin, orig.size)
-
-        if rec.wasFullScreen {
-            _ = AXWindowLookup.setFullScreen(axWin, true)
-        } else if rec.wasMinimized {
+        if rec.wasMinimized && !userResizedNow {
             AXUIElementSetAttributeValue(axWin, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
         }
         return true

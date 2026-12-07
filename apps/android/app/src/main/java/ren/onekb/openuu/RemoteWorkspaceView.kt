@@ -153,6 +153,7 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
@@ -234,6 +235,9 @@ fun RemoteWorkspaceView(
     val remoteAudioEnabled by viewModel.remoteAudioEnabled.collectAsState()
     val muteHostAudio by viewModel.muteHostAudio.collectAsState()
     val touchMode by viewModel.touchMode.collectAsState()
+    val windowLayoutMode by viewModel.windowLayoutMode.collectAsState()
+    val windowDensityPercent by viewModel.windowDensityPercent.collectAsState()
+    val layoutExcludedBundleIds by viewModel.layoutExcludedBundleIds.collectAsState()
     val remotePeerOs by viewModel.remotePeerOs.collectAsState()
     val densityPreset by viewModel.densityPreset.collectAsState()
     val appLibraryTab by viewModel.appLibraryTab.collectAsState()
@@ -358,6 +362,31 @@ fun RemoteWorkspaceView(
 
     val dockTabStrip = !isImmersiveFullscreen || pinLandscapeTabBar
     val overlayTabStripVisible = isImmersiveFullscreen && !pinLandscapeTabBar && (tabStripAutoRevealed || manualTabStripRevealed)
+    val isWideWorkspaceBar = LocalConfiguration.current.screenWidthDp >= 600
+    val haptic = LocalHapticFeedback.current
+
+    val isFullDesktopActive = selectedWindowId == OpenUUConstants.FULL_DESKTOP_WINDOW_ID
+    val activeBundleId = remember(selectedWindowId, remoteApps) {
+        when {
+            selectedWindowId == 0 -> ""
+            selectedWindowId == OpenUUConstants.FULL_DESKTOP_WINDOW_ID -> OpenUUConstants.FULL_DESKTOP_BUNDLE_ID
+            else -> remoteApps.firstOrNull { app -> app.windows.any { it.windowId == selectedWindowId } }?.bundleId.orEmpty()
+        }
+    }
+    val activeAppIcon = if (activeBundleId.isNotEmpty()) appIcons[activeBundleId] else null
+    val activeWindowTitle = remember(selectedWindowId, normalWindows, remoteApps) {
+        when {
+            selectedWindowId == 0 -> L10n.t("ws.apps")
+            selectedWindowId == OpenUUConstants.FULL_DESKTOP_WINDOW_ID -> L10n.t("ws.full_desktop_title")
+            else -> normalWindows.firstOrNull { it.windowId == selectedWindowId }?.displayTitle
+                ?: remoteApps.firstOrNull { it.bundleId == activeBundleId }?.name
+                ?: L10n.t("ws.current_window")
+        }
+    }
+    val isCurrentAppExcluded = activeBundleId.isNotEmpty() && layoutExcludedBundleIds.contains(activeBundleId)
+    val canFitWindowLayout = remotePeerOs != "android" && selectedWindowId != 0 && !isFullDesktopActive
+    val effectiveAdaptiveLayout = remotePeerOs != "android" && !isFullDesktopActive &&
+        windowLayoutMode == RemoteWindowLayoutMode.SNUG_ADAPTIVE && !isCurrentAppExcluded
 
     val handleStepBack: () -> Unit = {
         when {
@@ -413,27 +442,56 @@ fun RemoteWorkspaceView(
         // so SurfaceView & hardware MediaCodec never re-initialize on rotation!
         Column(modifier = Modifier.fillMaxSize()) {
             if (dockTabStrip) {
-                WindowTabStrip(
-                    normalWindows = normalWindows,
-                    selectedWindowId = selectedWindowId,
-                    showAppLauncher = showAppLauncher,
-                    touchMode = touchMode,
-                    showKeyboardDock = showKeyboardDock,
-                    rttText = rttPillText,
-                    onStepBack = handleStepBack,
-                    onOpenApps = {
-                        if (selectedWindowId == 0) {
-                            viewModel.refreshRemoteApps()
-                        } else {
-                            viewModel.setShowAppLauncher(!showAppLauncher)
-                        }
-                    },
-                    onSelectWindow = { viewModel.selectRemoteWindow(it) },
-                    onCloseWindow = handleCloseTab,
-                    onToggleTouchMode = toggleTouch,
-                    onToggleKeyboard = toggleKeyboardDockAndIme,
-                    onOpenSessionMenu = { showSessionSheet = true }
-                )
+                if (isWideWorkspaceBar) {
+                    WindowTabStrip(
+                        normalWindows = normalWindows,
+                        selectedWindowId = selectedWindowId,
+                        showAppLauncher = showAppLauncher,
+                        touchMode = touchMode,
+                        isAdaptiveLayout = effectiveAdaptiveLayout,
+                        canFitLayout = canFitWindowLayout,
+                        showKeyboardDock = showKeyboardDock,
+                        rttText = rttPillText,
+                        onStepBack = handleStepBack,
+                        onOpenApps = {
+                            if (selectedWindowId == 0) {
+                                viewModel.refreshRemoteApps()
+                            } else {
+                                viewModel.setShowAppLauncher(!showAppLauncher)
+                            }
+                        },
+                        onSelectWindow = { viewModel.selectRemoteWindow(it) },
+                        onCloseWindow = handleCloseTab,
+                        onToggleTouchMode = toggleTouch,
+                        onToggleLayoutMode = { viewModel.toggleWindowLayoutMode() },
+                        onToggleKeyboard = toggleKeyboardDockAndIme,
+                        onOpenSessionMenu = { showSessionSheet = true }
+                    )
+                } else {
+                    MobilePortraitTopNavBar(
+                        activeTitle = activeWindowTitle,
+                        activeIcon = activeAppIcon,
+                        isFullDesktop = isFullDesktopActive,
+                        windowCount = normalWindows.size,
+                        selectedWindowId = selectedWindowId,
+                        showAppLauncher = showAppLauncher,
+                        rttText = rttPillText,
+                        linkRttMs = linkRttMs,
+                        onStepBack = handleStepBack,
+                        onOpenSwitcher = {
+                            if (selectedWindowId == 0) {
+                                viewModel.refreshRemoteApps()
+                            } else {
+                                viewModel.setShowAppLauncher(!showAppLauncher)
+                            }
+                        },
+                        onSwipeCycleWindow = { step ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.cycleActiveWindow(step)
+                        },
+                        onOpenSessionMenu = { showSessionSheet = true }
+                    )
+                }
             }
 
             BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -535,55 +593,141 @@ fun RemoteWorkspaceView(
                     onCloseDock = closeKeyboardAndIme
                 )
             }
+
+            if (selectedWindowId != 0 && dockTabStrip && !isWideWorkspaceBar) {
+                MobileBottomInputDock(
+                    touchMode = touchMode,
+                    isAdaptiveLayout = effectiveAdaptiveLayout,
+                    canFitLayout = canFitWindowLayout,
+                    showKeyboardDock = showKeyboardDock,
+                    onToggleTouchMode = toggleTouch,
+                    onToggleLayoutMode = { viewModel.toggleWindowLayoutMode() },
+                    onToggleKeyboard = toggleKeyboardDockAndIme,
+                    onRightClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        viewModel.triggerRightClickAtFocus()
+                    },
+                    onOpenSessionMenu = { showSessionSheet = true }
+                )
+            }
         }
 
-        // Fullscreen Auto-Revealed / Manual Overlay WindowTabStrip
+        // Fullscreen Auto-Revealed / Manual Overlay Bar
         AnimatedVisibility(
             visible = overlayTabStripVisible,
             enter = slideInVertically { -it } + fadeIn(),
             exit = slideOutVertically { -it } + fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter)
         ) {
-            WindowTabStrip(
-                normalWindows = normalWindows,
-                selectedWindowId = selectedWindowId,
-                showAppLauncher = showAppLauncher,
-                touchMode = touchMode,
-                showKeyboardDock = showKeyboardDock,
-                rttText = rttPillText,
-                showCollapseBtn = true,
-                onCollapse = {
-                    manualTabStripRevealed = false
-                    tabStripAutoRevealed = false
-                },
-                onStepBack = {
-                    manualTabStripRevealed = false
-                    tabStripAutoRevealed = false
-                    if (selectedWindowId != 0 && viewModel.canNavigateBackWindow()) {
-                        viewModel.navigateBackWindow()
-                    } else if (selectedWindowId != 0) {
-                        viewModel.enterAppLauncherPage()
-                    } else {
-                        viewModel.selectTab(MainTab.CONNECT)
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (isWideWorkspaceBar) {
+                    WindowTabStrip(
+                        normalWindows = normalWindows,
+                        selectedWindowId = selectedWindowId,
+                        showAppLauncher = showAppLauncher,
+                        touchMode = touchMode,
+                        isAdaptiveLayout = effectiveAdaptiveLayout,
+                        canFitLayout = canFitWindowLayout,
+                        showKeyboardDock = showKeyboardDock,
+                        rttText = rttPillText,
+                        showCollapseBtn = true,
+                        onCollapse = {
+                            manualTabStripRevealed = false
+                            tabStripAutoRevealed = false
+                        },
+                        onStepBack = {
+                            manualTabStripRevealed = false
+                            tabStripAutoRevealed = false
+                            if (selectedWindowId != 0 && viewModel.canNavigateBackWindow()) {
+                                viewModel.navigateBackWindow()
+                            } else if (selectedWindowId != 0) {
+                                viewModel.enterAppLauncherPage()
+                            } else {
+                                viewModel.selectTab(MainTab.CONNECT)
+                            }
+                        },
+                        onOpenApps = {
+                            manualTabStripRevealed = false
+                            viewModel.setShowAppLauncher(true)
+                        },
+                        onSelectWindow = { viewModel.selectRemoteWindow(it) },
+                        onCloseWindow = handleCloseTab,
+                        onToggleTouchMode = toggleTouch,
+                        onToggleLayoutMode = { viewModel.toggleWindowLayoutMode() },
+                        onToggleKeyboard = {
+                            manualTabStripRevealed = false
+                            tabStripAutoRevealed = false
+                            toggleKeyboardDockAndIme()
+                        },
+                        onOpenSessionMenu = {
+                            manualTabStripRevealed = false
+                            showSessionSheet = true
+                        }
+                    )
+                } else {
+                    MobilePortraitTopNavBar(
+                        activeTitle = activeWindowTitle,
+                        activeIcon = activeAppIcon,
+                        isFullDesktop = isFullDesktopActive,
+                        windowCount = normalWindows.size,
+                        selectedWindowId = selectedWindowId,
+                        showAppLauncher = showAppLauncher,
+                        rttText = rttPillText,
+                        linkRttMs = linkRttMs,
+                        showCollapseBtn = true,
+                        onCollapse = {
+                            manualTabStripRevealed = false
+                            tabStripAutoRevealed = false
+                        },
+                        onStepBack = {
+                            manualTabStripRevealed = false
+                            tabStripAutoRevealed = false
+                            if (selectedWindowId != 0 && viewModel.canNavigateBackWindow()) {
+                                viewModel.navigateBackWindow()
+                            } else if (selectedWindowId != 0) {
+                                viewModel.enterAppLauncherPage()
+                            } else {
+                                viewModel.selectTab(MainTab.CONNECT)
+                            }
+                        },
+                        onOpenSwitcher = {
+                            manualTabStripRevealed = false
+                            viewModel.setShowAppLauncher(true)
+                        },
+                        onSwipeCycleWindow = { step ->
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            viewModel.cycleActiveWindow(step)
+                        },
+                        onOpenSessionMenu = {
+                            manualTabStripRevealed = false
+                            showSessionSheet = true
+                        }
+                    )
+                    if (selectedWindowId != 0) {
+                        MobileBottomInputDock(
+                            touchMode = touchMode,
+                            isAdaptiveLayout = effectiveAdaptiveLayout,
+                            canFitLayout = canFitWindowLayout,
+                            showKeyboardDock = showKeyboardDock,
+                            onToggleTouchMode = toggleTouch,
+                            onToggleLayoutMode = { viewModel.toggleWindowLayoutMode() },
+                            onToggleKeyboard = {
+                                manualTabStripRevealed = false
+                                tabStripAutoRevealed = false
+                                toggleKeyboardDockAndIme()
+                            },
+                            onRightClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                viewModel.triggerRightClickAtFocus()
+                            },
+                            onOpenSessionMenu = {
+                                manualTabStripRevealed = false
+                                showSessionSheet = true
+                            }
+                        )
                     }
-                },
-                onOpenApps = {
-                    manualTabStripRevealed = false
-                    viewModel.setShowAppLauncher(true)
-                },
-                onSelectWindow = { viewModel.selectRemoteWindow(it) },
-                onCloseWindow = handleCloseTab,
-                onToggleTouchMode = toggleTouch,
-                onToggleKeyboard = {
-                    manualTabStripRevealed = false
-                    tabStripAutoRevealed = false
-                    toggleKeyboardDockAndIme()
-                },
-                onOpenSessionMenu = {
-                    manualTabStripRevealed = false
-                    showSessionSheet = true
                 }
-            )
+            }
         }
 
         // Minimal Collapsed Fullscreen Edge Pill (Top-End)
@@ -665,7 +809,7 @@ fun RemoteWorkspaceView(
         }
     }
 
-    // App Switcher ModalBottomSheet over live video stream
+    // Unified Window & App Switcher ModalBottomSheet over live video stream
     if (showAppLauncher && selectedWindowId != 0) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
@@ -674,29 +818,119 @@ fun RemoteWorkspaceView(
             containerColor = WsCardBg,
             contentColor = WsTextPrimary
         ) {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 320.dp, max = 560.dp)
+                    .heightIn(min = 340.dp, max = 580.dp)
                     .padding(bottom = 16.dp)
             ) {
-                RemoteAppLauncherGrid(
-                    apps = remoteApps,
-                    appIcons = appIcons,
-                    selectedWindowId = selectedWindowId,
-                    isRemoteAndroidHost = remotePeerOs == "android",
-                    appLibraryTab = appLibraryTab,
-                    pinnedBundleIds = pinnedAppBundleIds,
-                    onSelectTab = { viewModel.setAppLibraryTab(it) },
-                    onRequestInstalledApps = { viewModel.requestAllInstalledAppsIfNeeded() },
-                    onRefreshApps = { wantAll -> viewModel.refreshRemoteApps(includeInstalled = wantAll) },
-                    onOpenFullDesktop = { viewModel.openFullDesktop() },
-                    onOpenApp = { app, winId -> viewModel.openRemoteApp(app.bundleId, app.name, winId) },
-                    onTogglePin = { viewModel.togglePinApp(it) },
-                    onAppAction = { action, app, winId ->
-                        viewModel.performRemoteAppAction(action, app.bundleId, app.pid, winId)
+                if (normalWindows.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = tr("ws.opened_windows_sec"),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = WsTextMuted
+                            )
+                            if (normalWindows.size > 1) {
+                                Text(
+                                    text = tr("ws.swipe_switch_hint"),
+                                    fontSize = 10.5.sp,
+                                    color = WsTextMuted
+                                )
+                            }
+                        }
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(normalWindows, key = { it.windowId }) { win ->
+                                val active = win.windowId == selectedWindowId
+                                Surface(
+                                    onClick = {
+                                        viewModel.selectRemoteWindow(win.windowId)
+                                        viewModel.setShowAppLauncher(false)
+                                    },
+                                    color = if (active) WsActiveTabBg else WsElevatedBg,
+                                    shape = RoundedCornerShape(9.dp),
+                                    border = BorderStroke(0.5.dp, if (active) WsPopoverBorder else WsBorder)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(
+                                            start = 10.dp,
+                                            end = if (normalWindows.size >= 2) 6.dp else 10.dp,
+                                            top = 7.dp,
+                                            bottom = 7.dp
+                                        ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(if (active) WsOnline else WsTextMuted)
+                                        )
+                                        Text(
+                                            text = win.displayTitle,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (active) WsTextPrimary else WsTextMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 176.dp)
+                                        )
+                                        if (normalWindows.size >= 2) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(22.dp)
+                                                    .clip(RoundedCornerShape(5.dp))
+                                                    .clickable { viewModel.closeRemoteWindowTab(win.windowId) },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Close,
+                                                    contentDescription = tr("ws.a11y_close_win"),
+                                                    tint = WsTextMuted,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = WsDivider)
                     }
-                )
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    RemoteAppLauncherGrid(
+                        apps = remoteApps,
+                        appIcons = appIcons,
+                        selectedWindowId = selectedWindowId,
+                        isRemoteAndroidHost = remotePeerOs == "android",
+                        appLibraryTab = appLibraryTab,
+                        pinnedBundleIds = pinnedAppBundleIds,
+                        onSelectTab = { viewModel.setAppLibraryTab(it) },
+                        onRequestInstalledApps = { viewModel.requestAllInstalledAppsIfNeeded() },
+                        onRefreshApps = { wantAll -> viewModel.refreshRemoteApps(includeInstalled = wantAll) },
+                        onOpenFullDesktop = { viewModel.openFullDesktop() },
+                        onOpenApp = { app, winId -> viewModel.openRemoteApp(app.bundleId, app.name, winId) },
+                        onTogglePin = { viewModel.togglePinApp(it) },
+                        onAppAction = { action, app, winId ->
+                            viewModel.performRemoteAppAction(action, app.bundleId, app.pid, winId)
+                        }
+                    )
+                }
             }
         }
     }
@@ -707,8 +941,14 @@ fun RemoteWorkspaceView(
             hostName = hostName,
             linkBadge = linkBadge,
             touchMode = touchMode,
+            windowLayoutMode = windowLayoutMode,
+            effectiveAdaptiveLayout = effectiveAdaptiveLayout,
+            isFullDesktopActive = isFullDesktopActive,
+            activeBundleId = activeBundleId,
+            isCurrentAppExcluded = isCurrentAppExcluded,
+            windowDensityPercent = windowDensityPercent,
+            estimatedLogicalWidthDp = viewModel.estimatedRemoteLogicalWidthDp(),
             isRemoteAndroidHost = remotePeerOs == "android",
-            densityPreset = densityPreset,
             fontZoomOffset = currentFontZoomOffset,
             streamQualityPreset = streamQualityPreset,
             videoTelemetry = videoTelemetry,
@@ -726,8 +966,20 @@ fun RemoteWorkspaceView(
                 viewModel.setTouchMode(mode)
                 showGestureToast(L10n.t("ws.toast_mode", mode.label))
             },
-            onSelectDensityPreset = { preset ->
-                viewModel.setDensityPreset(preset)
+            onSelectWindowLayoutMode = { mode ->
+                viewModel.setWindowLayoutMode(mode)
+            },
+            onToggleExcludeCurrentApp = {
+                viewModel.toggleExcludeCurrentAppFromAdaptive()
+            },
+            onSetDensityPercent = { pct ->
+                viewModel.setWindowDensityPercent(pct)
+            },
+            onAdjustDensity = { delta ->
+                viewModel.adjustWindowDensity(delta)
+            },
+            onForceRestoreAllWindows = {
+                viewModel.forceRestoreAllHostWindows()
             },
             onFontZoomOut = { viewModel.adjustRemoteFontZoom(-1) },
             onFontZoomReset = { viewModel.resetRemoteFontZoom() },
@@ -804,11 +1056,330 @@ fun RemoteWorkspaceView(
 }
 
 @Composable
+private fun MobilePortraitTopNavBar(
+    activeTitle: String,
+    activeIcon: ImageBitmap?,
+    isFullDesktop: Boolean,
+    windowCount: Int,
+    selectedWindowId: Int,
+    showAppLauncher: Boolean,
+    rttText: String,
+    linkRttMs: Int,
+    showCollapseBtn: Boolean = false,
+    onCollapse: () -> Unit = {},
+    onStepBack: () -> Unit,
+    onOpenSwitcher: () -> Unit,
+    onSwipeCycleWindow: (Int) -> Unit,
+    onOpenSessionMenu: () -> Unit
+) {
+    val dotColor = when {
+        linkRttMs >= 160 -> WsDanger
+        linkRttMs >= 80 -> WsWarn
+        else -> WsOnline
+    }
+    val swipeThresholdPx = with(LocalDensity.current) { 34.dp.toPx() }
+
+    Column(modifier = Modifier.fillMaxWidth().background(WsBarBg)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Surface(
+                onClick = onStepBack,
+                color = WsElevatedBg,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(0.5.dp, WsBorder)
+            ) {
+                Box(modifier = Modifier.size(width = 32.dp, height = 30.dp), contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = tr("ws.a11y_step_back"),
+                        tint = WsTextPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+
+            // Full-width Window & App Switcher Capsule (tap to open switcher; swipe horizontally to cycle windows)
+            Surface(
+                onClick = onOpenSwitcher,
+                color = if (showAppLauncher && selectedWindowId != 0) WsActiveTabBg else WsElevatedBg,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(
+                    0.5.dp,
+                    if (showAppLauncher && selectedWindowId != 0) WsPopoverBorder else WsBorder
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .height(30.dp)
+                    .pointerInput(windowCount) {
+                        if (windowCount <= 1) return@pointerInput
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            var totalDx = 0f
+                            var totalDy = 0f
+                            var lastPos = down.position
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val chg = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!chg.pressed) break
+                                totalDx += chg.position.x - lastPos.x
+                                totalDy += chg.position.y - lastPos.y
+                                lastPos = chg.position
+                            }
+                            if (abs(totalDx) > swipeThresholdPx && abs(totalDy) < swipeThresholdPx) {
+                                onSwipeCycleWindow(if (totalDx < 0f) 1 else -1)
+                            }
+                        }
+                    }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (activeIcon != null) {
+                        Image(
+                            bitmap = activeIcon,
+                            contentDescription = null,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clip(RoundedCornerShape(3.5.dp))
+                        )
+                    } else {
+                        Icon(
+                            imageVector = when {
+                                isFullDesktop -> Icons.Rounded.DesktopMac
+                                selectedWindowId == 0 -> Icons.Rounded.Apps
+                                else -> Icons.Rounded.AspectRatio
+                            },
+                            contentDescription = null,
+                            tint = WsTextMuted,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+
+                    Text(
+                        text = activeTitle,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = WsTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    if (windowCount > 1 && selectedWindowId != 0) {
+                        Surface(
+                            color = WsKeycapBg,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text(
+                                text = "$windowCount",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = WsTextPrimary,
+                                modifier = Modifier.padding(horizontal = 5.5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = WsTextMuted,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+
+            Surface(
+                onClick = onOpenSessionMenu,
+                color = WsElevatedBg,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(0.5.dp, WsBorder)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .height(30.dp)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(Modifier.size(6.5.dp).clip(CircleShape).background(dotColor))
+                    Text(
+                        text = rttText,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        color = WsTextPrimary,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            if (showCollapseBtn) {
+                Box(
+                    modifier = Modifier
+                        .size(width = 26.dp, height = 30.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onCollapse),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = tr("ws.a11y_collapse_bar"),
+                        tint = WsTextMuted,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = WsDivider)
+    }
+}
+
+@Composable
+private fun MobileBottomInputDock(
+    touchMode: TouchMode,
+    isAdaptiveLayout: Boolean,
+    canFitLayout: Boolean,
+    showKeyboardDock: Boolean,
+    onToggleTouchMode: () -> Unit,
+    onToggleLayoutMode: () -> Unit,
+    onToggleKeyboard: () -> Unit,
+    onRightClick: () -> Unit,
+    onOpenSessionMenu: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth().background(WsBarBg)) {
+        HorizontalDivider(thickness = 0.5.dp, color = WsDivider)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val modeIcon = when (touchMode) {
+                TouchMode.SNUG_TOUCH -> Icons.Rounded.PanToolAlt
+                TouchMode.TRACKPAD -> Icons.Rounded.Mouse
+                TouchMode.DIRECT_TOUCH -> Icons.Rounded.TouchApp
+            }
+            DockActionPill(
+                icon = modeIcon,
+                title = touchMode.shortLabel,
+                active = touchMode == TouchMode.SNUG_TOUCH,
+                enabled = true,
+                onClick = onToggleTouchMode,
+                modifier = Modifier.weight(1f)
+            )
+            DockActionPill(
+                icon = Icons.Rounded.AspectRatio,
+                title = if (isAdaptiveLayout) tr("layout.adaptive_short") else tr("layout.preserve_short"),
+                active = isAdaptiveLayout,
+                enabled = canFitLayout,
+                onClick = onToggleLayoutMode,
+                modifier = Modifier.weight(1f)
+            )
+            DockActionPill(
+                icon = Icons.Rounded.Keyboard,
+                title = tr("dock.keyboard"),
+                active = showKeyboardDock,
+                highlightPrimary = showKeyboardDock,
+                enabled = true,
+                onClick = onToggleKeyboard,
+                modifier = Modifier.weight(1f)
+            )
+            DockActionPill(
+                icon = Icons.Rounded.TouchApp,
+                title = tr("dock.right_click"),
+                active = false,
+                enabled = true,
+                onClick = onRightClick,
+                modifier = Modifier.weight(1f)
+            )
+            DockActionPill(
+                icon = Icons.Rounded.MoreVert,
+                title = tr("dock.more"),
+                active = false,
+                enabled = true,
+                onClick = onOpenSessionMenu,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun DockActionPill(
+    icon: ImageVector,
+    title: String,
+    active: Boolean,
+    highlightPrimary: Boolean = false,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bgColor = when {
+        highlightPrimary -> WsTextPrimary
+        active -> WsActiveTabBg
+        else -> WsElevatedBg
+    }
+    val borderColor = when {
+        highlightPrimary -> WsTextPrimary
+        active -> WsPopoverBorder
+        else -> WsBorder
+    }
+    val fgColor = when {
+        !enabled -> WsTextMuted
+        highlightPrimary -> WsBg
+        else -> WsTextPrimary
+    }
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        color = bgColor,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(0.5.dp, borderColor),
+        modifier = modifier.height(32.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = fgColor,
+                modifier = Modifier.size(13.dp)
+            )
+            Spacer(Modifier.width(3.dp))
+            Text(
+                text = title,
+                fontSize = 11.sp,
+                fontWeight = if (active || highlightPrimary) FontWeight.SemiBold else FontWeight.Medium,
+                color = fgColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun WindowTabStrip(
     normalWindows: List<WindowTopologyItem>,
     selectedWindowId: Int,
     showAppLauncher: Boolean,
     touchMode: TouchMode,
+    isAdaptiveLayout: Boolean,
+    canFitLayout: Boolean,
     showKeyboardDock: Boolean,
     rttText: String,
     showCollapseBtn: Boolean = false,
@@ -818,6 +1389,7 @@ private fun WindowTabStrip(
     onSelectWindow: (Int) -> Unit,
     onCloseWindow: (Int) -> Unit,
     onToggleTouchMode: () -> Unit,
+    onToggleLayoutMode: () -> Unit,
     onToggleKeyboard: () -> Unit,
     onOpenSessionMenu: () -> Unit
 ) {
@@ -825,62 +1397,65 @@ private fun WindowTabStrip(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(38.dp)
-                .padding(horizontal = 6.dp),
+                .height(40.dp)
+                .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Leading step-back button (previous window -> app launcher -> host list)
-            Surface(
-                onClick = onStepBack,
-                color = WsElevatedBg,
-                shape = RoundedCornerShape(7.dp),
-                border = BorderStroke(0.5.dp, WsBorder)
-            ) {
-                Box(modifier = Modifier.size(26.dp), contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = tr("ws.a11y_step_back"),
-                        tint = WsTextPrimary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-            }
-
-            // [应用] switcher pill
-            if (selectedWindowId != 0) {
+            // Zone 1: Navigation
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Surface(
-                    onClick = onOpenApps,
-                    color = if (showAppLauncher) WsTextPrimary else WsElevatedBg,
+                    onClick = onStepBack,
+                    color = WsElevatedBg,
                     shape = RoundedCornerShape(7.dp),
-                    border = BorderStroke(0.5.dp, if (showAppLauncher) WsTextPrimary else WsBorder)
+                    border = BorderStroke(0.5.dp, WsBorder)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
+                    Box(modifier = Modifier.size(28.dp), contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Rounded.Apps,
-                            contentDescription = tr("ws.apps"),
-                            tint = if (showAppLauncher) WsBg else WsTextPrimary,
-                            modifier = Modifier.size(14.dp)
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = tr("ws.a11y_step_back"),
+                            tint = WsTextPrimary,
+                            modifier = Modifier.size(15.dp)
                         )
-                        Text(
-                            text = tr("ws.apps"),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (showAppLauncher) WsBg else WsTextPrimary
-                        )
+                    }
+                }
+
+                if (selectedWindowId != 0) {
+                    Surface(
+                        onClick = onOpenApps,
+                        color = if (showAppLauncher) WsTextPrimary else WsElevatedBg,
+                        shape = RoundedCornerShape(7.dp),
+                        border = BorderStroke(0.5.dp, if (showAppLauncher) WsTextPrimary else WsBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.height(28.dp).padding(horizontal = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Apps,
+                                contentDescription = tr("ws.apps"),
+                                tint = if (showAppLauncher) WsBg else WsTextPrimary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = tr("ws.apps"),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (showAppLauncher) WsBg else WsTextPrimary
+                            )
+                        }
                     }
                 }
             }
 
-            // Center scrollable browser-style window tabs
+            Box(Modifier.width(0.5.dp).height(18.dp).background(WsDivider))
+
+            // Zone 2: Scrollable window tabs (close button ONLY on active tab)
             LazyRow(
                 modifier = Modifier.weight(1f).fillMaxHeight(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 items(normalWindows, key = { it.windowId }) { win ->
                     val active = win.windowId == selectedWindowId
@@ -891,127 +1466,161 @@ private fun WindowTabStrip(
                         border = if (active) BorderStroke(0.5.dp, WsPopoverBorder) else null
                     ) {
                         Row(
-                            modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            modifier = Modifier
+                                .height(28.dp)
+                                .padding(start = 9.dp, end = if (active) 5.dp else 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
                                 text = win.displayTitle,
-                                fontSize = 11.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
                                 color = if (active) WsTextPrimary else WsTextMuted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 112.dp)
+                                modifier = Modifier.widthIn(max = 156.dp)
                             )
-                            Box(
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .clickable { onCloseWindow(win.windowId) },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = tr("ws.a11y_close_win"),
-                                    tint = if (active) WsTextMuted else Color(0xFF63636E),
-                                    modifier = Modifier.size(12.dp)
-                                )
+                            if (active) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .clickable { onCloseWindow(win.windowId) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = tr("ws.a11y_close_win"),
+                                        tint = WsTextMuted,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            // Right compact controls: TouchMode, Keyboard, RTT/Menu pill
-            Surface(
-                onClick = onToggleTouchMode,
-                color = if (touchMode != TouchMode.DIRECT_TOUCH) WsActiveTabBg else Color.Transparent,
-                shape = RoundedCornerShape(7.dp),
-                border = BorderStroke(0.5.dp, if (touchMode != TouchMode.DIRECT_TOUCH) WsPopoverBorder else WsBorder)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+            Box(Modifier.width(0.5.dp).height(18.dp).background(WsDivider))
+
+            // Zone 3: Input & Layout Tools
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Surface(
+                    onClick = onToggleTouchMode,
+                    color = if (touchMode == TouchMode.SNUG_TOUCH) WsActiveTabBg else WsElevatedBg,
+                    shape = RoundedCornerShape(7.dp),
+                    border = BorderStroke(0.5.dp, if (touchMode == TouchMode.SNUG_TOUCH) WsPopoverBorder else WsBorder)
                 ) {
-                    val modeIcon = when (touchMode) {
-                        TouchMode.SNUG_TOUCH -> Icons.Rounded.PanToolAlt
-                        TouchMode.TRACKPAD -> Icons.Rounded.Mouse
-                        TouchMode.DIRECT_TOUCH -> Icons.Rounded.TouchApp
+                    Row(
+                        modifier = Modifier.height(28.dp).padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.5.dp)
+                    ) {
+                        val modeIcon = when (touchMode) {
+                            TouchMode.SNUG_TOUCH -> Icons.Rounded.PanToolAlt
+                            TouchMode.TRACKPAD -> Icons.Rounded.Mouse
+                            TouchMode.DIRECT_TOUCH -> Icons.Rounded.TouchApp
+                        }
+                        Icon(
+                            imageVector = modeIcon,
+                            contentDescription = touchMode.label,
+                            tint = WsTextPrimary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = touchMode.shortLabel,
+                            fontSize = 11.sp,
+                            color = WsTextPrimary
+                        )
                     }
-                    Icon(
-                        imageVector = modeIcon,
-                        contentDescription = touchMode.label,
-                        tint = WsTextPrimary,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = touchMode.shortLabel,
-                        fontSize = 11.sp,
-                        color = WsTextPrimary
-                    )
                 }
-            }
 
-            Surface(
-                onClick = onToggleKeyboard,
-                color = if (showKeyboardDock) WsTextPrimary else WsElevatedBg,
-                shape = RoundedCornerShape(7.dp),
-                border = BorderStroke(0.5.dp, if (showKeyboardDock) WsTextPrimary else WsBorder)
-            ) {
-                Box(modifier = Modifier.size(26.dp), contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.Keyboard,
-                        contentDescription = tr("ws.a11y_keyboard"),
-                        tint = if (showKeyboardDock) WsBg else WsTextPrimary,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-            }
-
-            Surface(
-                onClick = onOpenSessionMenu,
-                color = WsElevatedBg,
-                shape = RoundedCornerShape(7.dp),
-                border = BorderStroke(0.5.dp, WsBorder)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Surface(
+                    onClick = onToggleLayoutMode,
+                    enabled = canFitLayout,
+                    color = if (isAdaptiveLayout) WsActiveTabBg else WsElevatedBg,
+                    shape = RoundedCornerShape(7.dp),
+                    border = BorderStroke(0.5.dp, if (isAdaptiveLayout) WsPopoverBorder else WsBorder)
                 ) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(WsOnline))
-                    Text(
-                        text = rttText,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = WsTextPrimary,
-                        maxLines = 1
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = tr("ws.a11y_session_menu"),
-                        tint = WsTextMuted,
-                        modifier = Modifier.size(13.dp)
-                    )
+                    Row(
+                        modifier = Modifier.height(28.dp).padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AspectRatio,
+                            contentDescription = null,
+                            tint = if (canFitLayout) WsTextPrimary else WsTextMuted,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = if (isAdaptiveLayout) tr("layout.adaptive_short") else tr("layout.preserve_short"),
+                            fontSize = 11.sp,
+                            color = if (canFitLayout) WsTextPrimary else WsTextMuted
+                        )
+                    }
                 }
-            }
 
-            if (showCollapseBtn) {
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable(onClick = onCollapse),
-                    contentAlignment = Alignment.Center
+                Surface(
+                    onClick = onToggleKeyboard,
+                    color = if (showKeyboardDock) WsTextPrimary else WsElevatedBg,
+                    shape = RoundedCornerShape(7.dp),
+                    border = BorderStroke(0.5.dp, if (showKeyboardDock) WsTextPrimary else WsBorder)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = tr("ws.a11y_collapse_bar"),
-                        tint = WsTextMuted,
-                        modifier = Modifier.size(14.dp)
-                    )
+                    Box(modifier = Modifier.size(28.dp), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Keyboard,
+                            contentDescription = tr("ws.a11y_keyboard"),
+                            tint = if (showKeyboardDock) WsBg else WsTextPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onOpenSessionMenu,
+                    color = WsElevatedBg,
+                    shape = RoundedCornerShape(7.dp),
+                    border = BorderStroke(0.5.dp, WsBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.height(28.dp).padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(WsOnline))
+                        Text(
+                            text = rttText,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            color = WsTextPrimary,
+                            maxLines = 1
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = tr("ws.a11y_session_menu"),
+                            tint = WsTextMuted,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+
+                if (showCollapseBtn) {
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onCollapse),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = tr("ws.a11y_collapse_bar"),
+                            tint = WsTextMuted,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
             }
         }
@@ -1025,8 +1634,14 @@ private fun SessionControlSheet(
     hostName: String,
     linkBadge: String,
     touchMode: TouchMode,
+    windowLayoutMode: RemoteWindowLayoutMode,
+    effectiveAdaptiveLayout: Boolean,
+    isFullDesktopActive: Boolean,
+    activeBundleId: String,
+    isCurrentAppExcluded: Boolean,
+    windowDensityPercent: Int,
+    estimatedLogicalWidthDp: Int,
     isRemoteAndroidHost: Boolean,
-    densityPreset: MobileDensityPreset,
     fontZoomOffset: Int,
     streamQualityPreset: StreamQualityPreset,
     videoTelemetry: VideoTelemetry,
@@ -1041,7 +1656,11 @@ private fun SessionControlSheet(
     hasActiveWindow: Boolean,
     onDismiss: () -> Unit,
     onSelectTouchMode: (TouchMode) -> Unit,
-    onSelectDensityPreset: (MobileDensityPreset) -> Unit,
+    onSelectWindowLayoutMode: (RemoteWindowLayoutMode) -> Unit,
+    onToggleExcludeCurrentApp: () -> Unit,
+    onSetDensityPercent: (Int) -> Unit,
+    onAdjustDensity: (Int) -> Unit,
+    onForceRestoreAllWindows: () -> Unit,
     onFontZoomOut: () -> Unit,
     onFontZoomReset: () -> Unit,
     onFontZoomIn: () -> Unit,
@@ -1170,7 +1789,247 @@ private fun SessionControlSheet(
                 }
             }
 
-            // Touch Control Mode + Touch Fit Density & Font Zoom
+            // Axis 1: Orthogonal Window Layout Mode (Preserve vs Snug In-Place Fit)
+            if (!isRemoteAndroidHost) {
+                Surface(
+                    color = WsElevatedBg,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(0.5.dp, WsBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(tr("layout.header"), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = WsTextPrimary)
+                            if (effectiveAdaptiveLayout) {
+                                Text(
+                                    text = L10n.t("snug.density_width_hint", windowDensityPercent, estimatedLogicalWidthDp),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.5.sp,
+                                    color = WsOnline
+                                )
+                            }
+                        }
+
+                        if (isFullDesktopActive) {
+                            Text(tr("layout.full_desktop_note"), fontSize = 11.5.sp, color = WsTextMuted)
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(WsBarBg)
+                                    .padding(2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                RemoteWindowLayoutMode.entries.forEach { mode ->
+                                    val selected = windowLayoutMode == mode
+                                    Surface(
+                                        onClick = { onSelectWindowLayoutMode(mode) },
+                                        color = if (selected) WsKeycapBg else Color.Transparent,
+                                        shape = RoundedCornerShape(6.dp),
+                                        border = if (selected) BorderStroke(0.5.dp, WsPopoverBorder) else null,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(vertical = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = mode.label,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (selected) WsTextPrimary else WsTextMuted,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (activeBundleId.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = tr("layout.exclude_this_app"),
+                                        fontSize = 12.5.sp,
+                                        color = WsTextPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Switch(
+                                        checked = isCurrentAppExcluded,
+                                        onCheckedChange = { onToggleExcludeCurrentApp() }
+                                    )
+                                }
+                            }
+
+                            if (effectiveAdaptiveLayout) {
+                                Text(tr("ws.touch_fit_desc"), fontSize = 11.sp, color = WsTextMuted)
+
+                                // Density 3 presets + fine 5% stepper
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(tr("snug.density_label"), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = WsTextPrimary)
+                                    Surface(
+                                        color = WsKeycapBg,
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(0.5.dp, WsBorder)
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = "−",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (windowDensityPercent > 75) WsTextPrimary else WsTextMuted,
+                                                modifier = Modifier
+                                                    .clickable(enabled = windowDensityPercent > 75) { onAdjustDensity(-5) }
+                                                    .padding(horizontal = 11.dp, vertical = 5.dp)
+                                            )
+                                            Text(
+                                                text = "$windowDensityPercent%",
+                                                fontFamily = FontFamily.Monospace,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = WsTextPrimary,
+                                                modifier = Modifier
+                                                    .clickable { onSetDensityPercent(100) }
+                                                    .padding(horizontal = 7.dp, vertical = 5.dp)
+                                            )
+                                            Text(
+                                                text = "+",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (windowDensityPercent < 150) WsTextPrimary else WsTextMuted,
+                                                modifier = Modifier
+                                                    .clickable(enabled = windowDensityPercent < 150) { onAdjustDensity(5) }
+                                                    .padding(horizontal = 11.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(
+                                        85 to tr("snug.density_compact"),
+                                        100 to tr("snug.density_standard"),
+                                        125 to tr("snug.density_large")
+                                    ).forEach { (pct, label) ->
+                                        val selected = windowDensityPercent == pct
+                                        Surface(
+                                            onClick = { onSetDensityPercent(pct) },
+                                            color = if (selected) WsActiveTabBg else WsBarBg,
+                                            shape = RoundedCornerShape(7.dp),
+                                            border = BorderStroke(0.5.dp, if (selected) WsPopoverBorder else WsBorder),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.padding(vertical = 6.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = if (selected) WsTextPrimary else WsTextMuted,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (hasActiveWindow) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(tr("ws.font_zoom_label"), fontSize = 12.5.sp, color = WsTextPrimary)
+                                        Surface(
+                                            color = WsKeycapBg,
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(0.5.dp, WsBorder)
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = "A−",
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = WsTextPrimary,
+                                                    modifier = Modifier
+                                                        .clickable(onClick = onFontZoomOut)
+                                                        .padding(horizontal = 11.dp, vertical = 6.dp)
+                                                )
+                                                val stepLabel = when {
+                                                    fontZoomOffset == 0 -> tr("ws.font_zoom_reset")
+                                                    fontZoomOffset > 0 -> "+$fontZoomOffset"
+                                                    else -> "$fontZoomOffset"
+                                                }
+                                                Text(
+                                                    text = stepLabel,
+                                                    fontFamily = FontFamily.Monospace,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = WsTextPrimary,
+                                                    modifier = Modifier
+                                                        .clickable(onClick = onFontZoomReset)
+                                                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                                                )
+                                                Text(
+                                                    text = "A+",
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = WsTextPrimary,
+                                                    modifier = Modifier
+                                                        .clickable(onClick = onFontZoomIn)
+                                                        .padding(horizontal = 11.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                onClick = onForceRestoreAllWindows,
+                                color = WsKeycapBg,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(0.5.dp, WsBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = tr("layout.restore_now"),
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = WsTextPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Axis 2: Orthogonal Touch Gesture Mode
             Surface(
                 color = WsElevatedBg,
                 shape = RoundedCornerShape(10.dp),
@@ -1215,95 +2074,6 @@ private fun SessionControlSheet(
                                         color = if (selected) WsTextPrimary else WsTextMuted,
                                         maxLines = 1
                                     )
-                                }
-                            }
-                        }
-                    }
-
-                    if (touchMode == TouchMode.SNUG_TOUCH && !isRemoteAndroidHost) {
-                        Text(tr("ws.touch_fit_desc"), fontSize = 11.sp, color = WsTextMuted)
-
-                        Text(tr("ws.density_header"), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = WsTextPrimary)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(WsBarBg)
-                                .padding(2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            MobileDensityPreset.entries.forEach { preset ->
-                                val selected = densityPreset == preset
-                                Surface(
-                                    onClick = { onSelectDensityPreset(preset) },
-                                    color = if (selected) WsKeycapBg else Color.Transparent,
-                                    shape = RoundedCornerShape(6.dp),
-                                    border = if (selected) BorderStroke(0.5.dp, WsPopoverBorder) else null,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Box(
-                                        modifier = Modifier.padding(vertical = 6.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = preset.label,
-                                            fontSize = 11.5.sp,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = if (selected) WsTextPrimary else WsTextMuted,
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (hasActiveWindow) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(tr("ws.font_zoom_label"), fontSize = 13.sp, color = WsTextPrimary)
-                                Surface(
-                                    color = WsKeycapBg,
-                                    shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(0.5.dp, WsBorder)
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = "A−",
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = WsTextPrimary,
-                                            modifier = Modifier
-                                                .clickable(onClick = onFontZoomOut)
-                                                .padding(horizontal = 11.dp, vertical = 6.dp)
-                                        )
-                                        val stepLabel = when {
-                                            fontZoomOffset == 0 -> tr("ws.font_zoom_reset")
-                                            fontZoomOffset > 0 -> "+$fontZoomOffset"
-                                            else -> "$fontZoomOffset"
-                                        }
-                                        Text(
-                                            text = stepLabel,
-                                            fontFamily = FontFamily.Monospace,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = WsTextPrimary,
-                                            modifier = Modifier
-                                                .clickable(onClick = onFontZoomReset)
-                                                .padding(horizontal = 8.dp, vertical = 6.dp)
-                                        )
-                                        Text(
-                                            text = "A+",
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = WsTextPrimary,
-                                            modifier = Modifier
-                                                .clickable(onClick = onFontZoomIn)
-                                                .padding(horizontal = 11.dp, vertical = 6.dp)
-                                        )
-                                    }
                                 }
                             }
                         }

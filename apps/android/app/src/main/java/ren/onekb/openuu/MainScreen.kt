@@ -846,6 +846,12 @@ private fun HostsHomeScreen(
         )
     }
 
+    LaunchedEffect(showUpdateDialog) {
+        if (showUpdateDialog && showSettingsSheet) {
+            showSettingsSheet = false
+        }
+    }
+
     if (showSettingsSheet) {
         SettingsAndLogsSheet(
             viewModel = viewModel,
@@ -1839,6 +1845,255 @@ private fun SettingsAndLogsSheet(
                         fontSize = 11.sp,
                         color = TextSecondary
                     )
+                }
+            }
+
+            // Default Window Layout & Snug Adaptive Fit Settings
+            val winLayoutMode by viewModel.windowLayoutMode.collectAsState()
+            val defaultTouchMode by viewModel.touchMode.collectAsState()
+            val winDensityPct by viewModel.windowDensityPercent.collectAsState()
+            val heightPolicy by viewModel.heightOverflowPolicy.collectAsState()
+            val deferRestore by viewModel.deferRestoreUntilDisconnect.collectAsState()
+            val followRotate by viewModel.followOrientationResize.collectAsState()
+            val gracePreset by viewModel.disconnectGracePreset.collectAsState()
+            val excludedApps by viewModel.layoutExcludedBundleIds.collectAsState()
+
+            Surface(
+                color = SurfaceElevated,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(0.5.dp, BorderHairline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(tr("snug.section_title"), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+
+                    // Default Window Layout Mode
+                    Text(tr("snug.default_layout"), fontSize = 12.sp, color = TextSecondary)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(BgObsidian)
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        RemoteWindowLayoutMode.entries.forEach { mode ->
+                            val selected = winLayoutMode == mode
+                            Surface(
+                                onClick = { viewModel.setWindowLayoutMode(mode) },
+                                color = if (selected) SurfaceElevated else Color.Transparent,
+                                shape = RoundedCornerShape(6.dp),
+                                border = if (selected) BorderStroke(0.5.dp, BorderHairline) else null,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = mode.label,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) TextPrimary else TextSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Default Touch Gesture Mode
+                    Text(tr("settings.default_touch"), fontSize = 12.sp, color = TextSecondary)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(BgObsidian)
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        TouchMode.entries.forEach { mode ->
+                            val selected = defaultTouchMode == mode
+                            Surface(
+                                onClick = { viewModel.setTouchMode(mode, persistDefault = true) },
+                                color = if (selected) SurfaceElevated else Color.Transparent,
+                                shape = RoundedCornerShape(6.dp),
+                                border = if (selected) BorderStroke(0.5.dp, BorderHairline) else null,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = mode.label,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) TextPrimary else TextSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // View Density (75% - 150%)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(tr("snug.density_label"), fontSize = 12.5.sp, color = TextPrimary)
+                            Text(
+                                text = L10n.t("snug.density_width_hint", winDensityPct, viewModel.estimatedRemoteLogicalWidthDp()),
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                color = TextSecondary
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OutlinedButton(
+                                onClick = { viewModel.adjustWindowDensity(-5) },
+                                enabled = winDensityPct > 75,
+                                shape = RoundedCornerShape(7.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                            ) { Text("−", color = TextPrimary) }
+                            OutlinedButton(
+                                onClick = { viewModel.setWindowDensityPercent(100) },
+                                shape = RoundedCornerShape(7.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) { Text("$winDensityPct%", fontFamily = FontFamily.Monospace, fontSize = 11.5.sp, color = TextPrimary) }
+                            OutlinedButton(
+                                onClick = { viewModel.adjustWindowDensity(5) },
+                                enabled = winDensityPct < 150,
+                                shape = RoundedCornerShape(7.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                            ) { Text("+", color = TextPrimary) }
+                        }
+                    }
+
+                    // Height Overflow Policy
+                    Text(tr("snug.height_policy"), fontSize = 12.sp, color = TextSecondary)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(BgObsidian)
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        MobileHeightOverflowPolicy.entries.forEach { p ->
+                            val selected = heightPolicy == p
+                            Surface(
+                                onClick = { viewModel.setHeightOverflowPolicy(p) },
+                                color = if (selected) SurfaceElevated else Color.Transparent,
+                                shape = RoundedCornerShape(6.dp),
+                                border = if (selected) BorderStroke(0.5.dp, BorderHairline) else null,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = p.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) TextPrimary else TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Switch restore & rotation toggles
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(tr("snug.switch_restore"), fontSize = 12.5.sp, color = TextPrimary, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = !deferRestore,
+                            onCheckedChange = { viewModel.setDeferRestoreUntilDisconnect(!it) }
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(tr("snug.follow_rotate"), fontSize = 12.5.sp, color = TextPrimary, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = followRotate,
+                            onCheckedChange = { viewModel.setFollowOrientationResize(it) }
+                        )
+                    }
+
+                    // Disconnect grace period
+                    Text(tr("snug.disconnect_grace"), fontSize = 12.sp, color = TextSecondary)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(BgObsidian)
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        MobileDisconnectGracePreset.entries.forEach { preset ->
+                            val selected = gracePreset == preset
+                            Surface(
+                                onClick = { viewModel.setDisconnectGracePreset(preset) },
+                                color = if (selected) SurfaceElevated else Color.Transparent,
+                                shape = RoundedCornerShape(6.dp),
+                                border = if (selected) BorderStroke(0.5.dp, BorderHairline) else null,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = preset.label,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) TextPrimary else TextSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (excludedApps.isNotEmpty()) {
+                        Text(L10n.t("snug.excluded_apps", excludedApps.size), fontSize = 12.sp, color = TextSecondary)
+                        excludedApps.forEach { bid ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = bid,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.5.sp,
+                                    color = TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = { viewModel.removeExcludedApp(bid) }) {
+                                    Text(tr("btn.revoke"), fontSize = 11.5.sp, color = Color(0xFFFF453A))
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

@@ -294,6 +294,11 @@ struct ControlEventMessage: Codable, Sendable {
     let font_zoom_delta: Int32?
     let has_default_zoom_override: Bool?
     let default_zoom_steps: Int32?
+    let height_overflow_policy: UInt32?
+    let defer_restore_until_disconnect: Bool?
+    let has_disconnect_grace_override: Bool?
+    let disconnect_grace_secs: UInt32?
+    let force_restore_all: Bool?
     let action: Int32?
     let pid: UInt32?
     let audio_enabled: Bool?

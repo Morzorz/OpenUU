@@ -205,6 +205,45 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
     )
     val touchMode: StateFlow<TouchMode> = _touchMode.asStateFlow()
 
+    private val _windowLayoutMode = MutableStateFlow(
+        RemoteWindowLayoutMode.fromPref(audioPrefs.getString("window_layout_mode", RemoteWindowLayoutMode.PRESERVE.prefValue))
+    )
+    val windowLayoutMode: StateFlow<RemoteWindowLayoutMode> = _windowLayoutMode.asStateFlow()
+
+    private val _windowDensityPercent = MutableStateFlow(
+        audioPrefs.getInt("window_density_pct", 100).coerceIn(75, 150)
+    )
+    val windowDensityPercent: StateFlow<Int> = _windowDensityPercent.asStateFlow()
+
+    private val _heightOverflowPolicy = MutableStateFlow(
+        MobileHeightOverflowPolicy.fromCode(audioPrefs.getInt("height_overflow_policy", 0))
+    )
+    val heightOverflowPolicy: StateFlow<MobileHeightOverflowPolicy> = _heightOverflowPolicy.asStateFlow()
+
+    private val _deferRestoreUntilDisconnect = MutableStateFlow(
+        audioPrefs.getBoolean("defer_restore_until_disconnect", false)
+    )
+    val deferRestoreUntilDisconnect: StateFlow<Boolean> = _deferRestoreUntilDisconnect.asStateFlow()
+
+    private val _followOrientationResize = MutableStateFlow(
+        audioPrefs.getBoolean("follow_orientation_resize", true)
+    )
+    val followOrientationResize: StateFlow<Boolean> = _followOrientationResize.asStateFlow()
+
+    private val _disconnectGracePreset = MutableStateFlow(
+        MobileDisconnectGracePreset.fromSeconds(audioPrefs.getInt("disconnect_grace_secs", 15))
+    )
+    val disconnectGracePreset: StateFlow<MobileDisconnectGracePreset> = _disconnectGracePreset.asStateFlow()
+
+    private val _layoutExcludedBundleIds = MutableStateFlow<List<String>>(
+        audioPrefs.getString("layout_excluded_apps", "")
+            ?.split("|")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?: emptyList()
+    )
+    val layoutExcludedBundleIds: StateFlow<List<String>> = _layoutExcludedBundleIds.asStateFlow()
+
     private val _remotePeerOs = MutableStateFlow("")
     val remotePeerOs: StateFlow<String> = _remotePeerOs.asStateFlow()
 
@@ -1292,11 +1331,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         if (persistDefault || !isRemoteAndroidHost()) {
             audioPrefs.edit().putString("default_touch_mode", mode.prefValue).apply()
         }
-        val changed = (_touchMode.value != mode)
         _touchMode.value = mode
-        if (changed && _connectionPhase.value.isConnected) {
-            syncMobileViewportToHost(force = true)
-        }
     }
 
     fun cycleUserTouchMode(): TouchMode {
@@ -1309,12 +1344,196 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         return next
     }
 
-    fun setDensityPreset(preset: MobileDensityPreset) {
-        _densityPreset.value = preset
-        audioPrefs.edit().putString("mobile_density_preset", preset.prefValue).apply()
+    fun setWindowLayoutMode(mode: RemoteWindowLayoutMode) {
+        val changed = (_windowLayoutMode.value != mode)
+        _windowLayoutMode.value = mode
+        audioPrefs.edit().putString("window_layout_mode", mode.prefValue).apply()
+        if (mode == RemoteWindowLayoutMode.SNUG_ADAPTIVE && !userOverrodeTouchModeInSession && !isRemoteAndroidHost()) {
+            _touchMode.value = TouchMode.SNUG_TOUCH
+        }
+        if (changed && _connectionPhase.value.isConnected) {
+            syncMobileViewportToHost(force = true)
+        }
+    }
+
+    fun activeWindowBundleId(targetWinId: Int = _selectedWindowId.value): String {
+        if (targetWinId == 0) return ""
+        if (targetWinId == OpenUUConstants.FULL_DESKTOP_WINDOW_ID) return OpenUUConstants.FULL_DESKTOP_BUNDLE_ID
+        return _remoteApps.value.firstOrNull { app -> app.windows.any { it.windowId == targetWinId } }?.bundleId.orEmpty()
+    }
+
+    fun isAppExcludedFromAdaptive(bundleId: String): Boolean =
+        bundleId.isNotEmpty() && _layoutExcludedBundleIds.value.contains(bundleId)
+
+    fun toggleWindowLayoutMode(): Boolean {
+        if (isRemoteAndroidHost() || _selectedWindowId.value == OpenUUConstants.FULL_DESKTOP_WINDOW_ID) {
+            return false
+        }
+        val bid = activeWindowBundleId()
+        if (_windowLayoutMode.value == RemoteWindowLayoutMode.SNUG_ADAPTIVE && isAppExcludedFromAdaptive(bid)) {
+            removeExcludedApp(bid)
+            return true
+        }
+        val next = if (_windowLayoutMode.value == RemoteWindowLayoutMode.SNUG_ADAPTIVE) {
+            RemoteWindowLayoutMode.PRESERVE
+        } else {
+            RemoteWindowLayoutMode.SNUG_ADAPTIVE
+        }
+        setWindowLayoutMode(next)
+        return next == RemoteWindowLayoutMode.SNUG_ADAPTIVE
+    }
+
+    fun toggleExcludeCurrentAppFromAdaptive() {
+        val bid = activeWindowBundleId()
+        if (bid.isEmpty() || bid == OpenUUConstants.FULL_DESKTOP_BUNDLE_ID) return
+        val cur = _layoutExcludedBundleIds.value.toMutableList()
+        if (cur.contains(bid)) cur.remove(bid) else cur.add(bid)
+        _layoutExcludedBundleIds.value = cur
+        audioPrefs.edit().putString("layout_excluded_apps", cur.joinToString("|")).apply()
         if (_connectionPhase.value.isConnected) {
             syncMobileViewportToHost(force = true)
         }
+    }
+
+    fun removeExcludedApp(bundleId: String) {
+        val cur = _layoutExcludedBundleIds.value.filter { it != bundleId }
+        _layoutExcludedBundleIds.value = cur
+        audioPrefs.edit().putString("layout_excluded_apps", cur.joinToString("|")).apply()
+        if (_connectionPhase.value.isConnected) {
+            syncMobileViewportToHost(force = true)
+        }
+    }
+
+    fun setWindowDensityPercent(pct: Int) {
+        val snapped = (((pct + 2) / 5) * 5).coerceIn(75, 150)
+        if (_windowDensityPercent.value != snapped) {
+            _windowDensityPercent.value = snapped
+            audioPrefs.edit().putInt("window_density_pct", snapped).apply()
+            if (_connectionPhase.value.isConnected) {
+                syncMobileViewportToHost(force = true)
+            }
+        }
+    }
+
+    fun adjustWindowDensity(delta: Int) {
+        setWindowDensityPercent(_windowDensityPercent.value + delta)
+    }
+
+    fun setHeightOverflowPolicy(policy: MobileHeightOverflowPolicy) {
+        if (_heightOverflowPolicy.value != policy) {
+            _heightOverflowPolicy.value = policy
+            audioPrefs.edit().putInt("height_overflow_policy", policy.code).apply()
+            if (_connectionPhase.value.isConnected) {
+                syncMobileViewportToHost(force = true)
+            }
+        }
+    }
+
+    fun setDeferRestoreUntilDisconnect(defer: Boolean) {
+        if (_deferRestoreUntilDisconnect.value != defer) {
+            _deferRestoreUntilDisconnect.value = defer
+            audioPrefs.edit().putBoolean("defer_restore_until_disconnect", defer).apply()
+            if (_connectionPhase.value.isConnected) {
+                syncMobileViewportToHost(force = true)
+            }
+        }
+    }
+
+    fun setFollowOrientationResize(follow: Boolean) {
+        if (_followOrientationResize.value != follow) {
+            _followOrientationResize.value = follow
+            audioPrefs.edit().putBoolean("follow_orientation_resize", follow).apply()
+            if (_connectionPhase.value.isConnected) {
+                syncMobileViewportToHost(force = true)
+            }
+        }
+    }
+
+    fun setDisconnectGracePreset(preset: MobileDisconnectGracePreset) {
+        if (_disconnectGracePreset.value != preset) {
+            _disconnectGracePreset.value = preset
+            audioPrefs.edit().putInt("disconnect_grace_secs", preset.seconds).apply()
+            if (_connectionPhase.value.isConnected) {
+                syncMobileViewportToHost(force = true)
+            }
+        }
+    }
+
+    fun estimatedRemoteLogicalWidthDp(): Int {
+        val (cw, ch) = effectiveStableCanvasDp()
+        val isLand = cw > ch
+        val base = when {
+            lastCanvasIsTablet -> maxOf(640.0, cw.toDouble() / 1.24)
+            isLand -> maxOf(760.0, 430.0 / maxOf(0.36, (ch / maxOf(cw, 1f)).toDouble()))
+            else -> 430.0
+        }
+        val pct = _windowDensityPercent.value.coerceIn(75, 150).toDouble()
+        return maxOf(300, ((base * 100.0) / pct).toInt())
+    }
+
+    private fun postWindowSwitchNotice(text: String) {
+        _windowSwitchNotice.value = text
+        viewModelScope.launch {
+            delay(1600L)
+            if (_windowSwitchNotice.value == text) {
+                _windowSwitchNotice.value = null
+            }
+        }
+    }
+
+    fun forceRestoreAllHostWindows() {
+        val handle = runtimeHandle
+        if (handle == 0L || !_connectionPhase.value.isConnected || isRemoteAndroidHost()) return
+        lastSentViewportKey = "disabled"
+        OpenUUNativeBridge.nativeSendMobileViewport(
+            handle,
+            false,
+            0f,
+            0f,
+            lastCanvasDensityScale,
+            0,
+            if (lastCanvasIsTablet) "tablet" else "phone",
+            0,
+            0,
+            false,
+            0,
+            _heightOverflowPolicy.value.code,
+            _deferRestoreUntilDisconnect.value,
+            true,
+            _disconnectGracePreset.value.seconds,
+            true
+        )
+        postWindowSwitchNotice(L10n.t("layout.restored_toast"))
+    }
+
+    fun triggerRightClickAtFocus() {
+        if (_selectedWindowId.value == 0) return
+        val cur = _cursorPos.value
+        val nx = cur.x.coerceIn(0.02f, 0.98f)
+        val ny = cur.y.coerceIn(0.02f, 0.98f)
+        sendMouseNormalized(nx, ny, 1, 1, 1)
+        sendMouseNormalized(nx, ny, 2, 1, 1)
+    }
+
+    fun cycleActiveWindow(step: Int) {
+        val wins = _normalWindows.value
+        if (wins.size < 2 || step == 0) return
+        val curIdx = wins.indexOfFirst { it.windowId == _selectedWindowId.value }.let { if (it >= 0) it else 0 }
+        val nextIdx = (curIdx + step + wins.size) % wins.size
+        val target = wins[nextIdx]
+        selectRemoteWindow(target.windowId)
+        postWindowSwitchNotice(target.displayTitle)
+    }
+
+    fun setDensityPreset(preset: MobileDensityPreset) {
+        _densityPreset.value = preset
+        audioPrefs.edit().putString("mobile_density_preset", preset.prefValue).apply()
+        val pct = when (preset) {
+            MobileDensityPreset.AUTO -> 100
+            MobileDensityPreset.SHARP -> 125
+            MobileDensityPreset.WIDE -> 85
+        }
+        setWindowDensityPercent(pct)
     }
 
     fun reportCanvasViewport(
@@ -1348,18 +1567,19 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
     }
 
     private fun effectiveStableCanvasDp(): Pair<Float, Float> {
-        if (activeCanvasIsLandscape && stableLandscapeCanvasW > 120f && stableLandscapeCanvasH > 120f) {
+        val useLandscape = if (_followOrientationResize.value) activeCanvasIsLandscape else false
+        if (useLandscape && stableLandscapeCanvasW > 120f && stableLandscapeCanvasH > 120f) {
             return stableLandscapeCanvasW to stableLandscapeCanvasH
         }
-        if (!activeCanvasIsLandscape && stablePortraitCanvasW > 120f && stablePortraitCanvasH > 120f) {
+        if (!useLandscape && stablePortraitCanvasW > 120f && stablePortraitCanvasH > 120f) {
             return stablePortraitCanvasW to stablePortraitCanvasH
         }
         val dm = appContext.resources.displayMetrics
         val density = dm.density.coerceAtLeast(1f)
         val sw = dm.widthPixels / density
         val sh = dm.heightPixels / density
-        val w = if (activeCanvasIsLandscape) maxOf(sw, sh) else minOf(sw, sh)
-        val h = if (activeCanvasIsLandscape) minOf(sw, sh) else (maxOf(sw, sh) - 86f)
+        val w = if (useLandscape) maxOf(sw, sh) else minOf(sw, sh)
+        val h = if (useLandscape) minOf(sw, sh) else (maxOf(sw, sh) - 86f)
         return maxOf(w, 320f) to maxOf(h, 240f)
     }
 
@@ -1399,9 +1619,14 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
 
         val targetWin = targetWindowOverride ?: _selectedWindowId.value
         val isFullDesktop = (targetWin == OpenUUConstants.FULL_DESKTOP_WINDOW_ID)
-        val shouldEnable = (_touchMode.value == TouchMode.SNUG_TOUCH) && !isFullDesktop
+        val targetBundle = activeWindowBundleId(targetWin)
+        val isExcluded = isAppExcludedFromAdaptive(targetBundle)
+        val shouldEnable = (_windowLayoutMode.value == RemoteWindowLayoutMode.SNUG_ADAPTIVE) && !isFullDesktop && !isExcluded
         val deviceKind = if (lastCanvasIsTablet) "tablet" else "phone"
         val dpr = lastCanvasDensityScale
+        val heightPolicy = _heightOverflowPolicy.value.code
+        val deferRestore = _deferRestoreUntilDisconnect.value
+        val graceSecs = _disconnectGracePreset.value.seconds
 
         if (!shouldEnable) {
             if (force || lastSentViewportKey != "disabled") {
@@ -1417,21 +1642,21 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                     0,
                     0,
                     false,
-                    0
+                    0,
+                    heightPolicy,
+                    deferRestore,
+                    true,
+                    graceSecs,
+                    false
                 )
             }
             return
         }
 
         val (cw, ch) = effectiveStableCanvasDp()
-        val isLand = cw > ch
-        val preferredWidth = when (_densityPreset.value) {
-            MobileDensityPreset.AUTO -> 0
-            MobileDensityPreset.SHARP -> maxOf(360, ((cw * dpr) / 2f).toInt())
-            MobileDensityPreset.WIDE -> maxOf(660, (cw * if (isLand) 1.32f else 1.75f).toInt())
-        }
+        val preferredWidth = estimatedRemoteLogicalWidthDp()
 
-        val key = "en:${cw.toInt()}x${ch.toInt()}:p=$preferredWidth:w=$targetWin"
+        val key = "en:${cw.toInt()}x${ch.toInt()}:p=$preferredWidth:w=$targetWin:hp=$heightPolicy:dr=$deferRestore:gr=$graceSecs"
         if (!force && fontZoomDelta == 0 && !hasDefaultZoomOverride && key == lastSentViewportKey) {
             return
         }
@@ -1447,7 +1672,12 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
             targetWin,
             fontZoomDelta,
             hasDefaultZoomOverride,
-            defaultZoomSteps
+            defaultZoomSteps,
+            heightPolicy,
+            deferRestore,
+            true,
+            graceSecs,
+            false
         )
     }
 

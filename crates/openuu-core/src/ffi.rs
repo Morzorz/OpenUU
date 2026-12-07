@@ -748,6 +748,11 @@ enum ControlEventJson {
         font_zoom_delta: i32,
         has_default_zoom_override: bool,
         default_zoom_steps: i32,
+        height_overflow_policy: u32,
+        defer_restore_until_disconnect: bool,
+        has_disconnect_grace_override: bool,
+        disconnect_grace_secs: u32,
+        force_restore_all: bool,
     },
     AppAction {
         action: i32,
@@ -938,6 +943,11 @@ fn envelope_to_json(env: &pb::ControlEnvelope) -> String {
                 font_zoom_delta: mv.font_zoom_delta,
                 has_default_zoom_override: mv.has_default_zoom_override,
                 default_zoom_steps: mv.default_zoom_steps,
+                height_overflow_policy: mv.height_overflow_policy,
+                defer_restore_until_disconnect: mv.defer_restore_until_disconnect,
+                has_disconnect_grace_override: mv.has_disconnect_grace_override,
+                disconnect_grace_secs: mv.disconnect_grace_secs,
+                force_restore_all: mv.force_restore_all,
             }
         }
         Some(pb::control_envelope::Payload::AppAction(aa)) => ControlEventJson::AppAction {
@@ -4556,6 +4566,11 @@ pub unsafe extern "C" fn openuu_send_mobile_viewport(
     font_zoom_delta: i32,
     has_default_zoom_override: bool,
     default_zoom_steps: i32,
+    height_overflow_policy: u32,
+    defer_restore_until_disconnect: bool,
+    has_disconnect_grace_override: bool,
+    disconnect_grace_secs: u32,
+    force_restore_all: bool,
 ) -> i32 {
     if rt.is_null() {
         return -1;
@@ -4581,6 +4596,11 @@ pub unsafe extern "C" fn openuu_send_mobile_viewport(
             font_zoom_delta,
             has_default_zoom_override,
             default_zoom_steps,
+            height_overflow_policy,
+            defer_restore_until_disconnect,
+            has_disconnect_grace_override,
+            disconnect_grace_secs,
+            force_restore_all,
         }),
     )
 }
@@ -6870,6 +6890,11 @@ mod tests {
                     1,
                     true,
                     2,
+                    1,
+                    true,
+                    true,
+                    60,
+                    false,
                 ),
                 0
             );
@@ -6897,6 +6922,11 @@ mod tests {
                                 assert_eq!(v["target_window_id"], 101);
                                 assert_eq!(v["font_zoom_delta"], 1);
                                 assert_eq!(v["default_zoom_steps"], 2);
+                                assert_eq!(v["height_overflow_policy"], 1);
+                                assert_eq!(v["defer_restore_until_disconnect"], true);
+                                assert_eq!(v["has_disconnect_grace_override"], true);
+                                assert_eq!(v["disconnect_grace_secs"], 60);
+                                assert_eq!(v["force_restore_all"], false);
                                 seen_vp = true;
                             }
                             "scroll" => {

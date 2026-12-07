@@ -1230,6 +1230,7 @@ public sealed class AppState : ObservableBase, IDisposable
         RefreshConnectedSessionsList();
         if (SelectedSessionId == device.Id)
             SelectedSessionId = ConnectedSessions.FirstOrDefault()?.Id;
+        PurgeDiagnosticsCache(device.Id);
         StatusLog = L10n.F("state.deleted_device", device.Alias);
         OnSessionStatsChanged();
     }
@@ -1548,7 +1549,7 @@ public sealed class AppState : ObservableBase, IDisposable
         ActiveStreamCount = 0;
         HostBridge.SendWindowTopology(Array.Empty<WindowTopologyItem>());
         if (MobileViewport.CurrentSpec?.Enabled == true)
-            MobileViewport.ScheduleDisconnectGraceRestore(TimeSpan.FromSeconds(15));
+            MobileViewport.ScheduleDisconnectGraceRestore();
         StatusLog = L10n.T("state.host_streams_stopped");
     }
 
@@ -2340,13 +2341,38 @@ public sealed class AppState : ObservableBase, IDisposable
     public string DiagPasswordInput { get; set; } = "";
     public bool DiagRememberPassword { get; set; } = true;
     public bool DiagNeedsPasswordPrompt { get; private set; }
+    /// True while any probe is in flight (it may belong to a device other than the selected one).
     public bool DiagIsRunning { get; private set; }
+    /// Device whose probe is currently in flight; stage/progress below belong to this device.
+    public string? DiagTestingDeviceId { get; private set; }
     public string DiagStageKey { get; private set; } = "";
     public double DiagProgressValue { get; private set; }
-    public LinkDiagReportModel? DiagReport { get; private set; }
-    public VideoStreamTelemetry? DiagLiveTelemetrySnapshot { get; private set; }
     public string DiagOptimizationFeedback { get; private set; } = "";
     private string? _activeDiagSessionId;
+    /// Bumped on every start/cancel so callbacks from superseded probes are ignored.
+    private int _diagRunToken;
+
+    // Per-device in-memory report cache. Survives tab switches, window close/reopen and device re-selection.
+    private readonly Dictionary<string, LinkDiagReportModel> _diagReportsByDeviceId = new();
+    private readonly Dictionary<string, VideoStreamTelemetry> _diagTelemetryByDeviceId = new();
+    private readonly Dictionary<string, DateTime> _diagCheckedAtByDeviceId = new();
+
+    public IReadOnlyDictionary<string, LinkDiagReportModel> DiagReportsByDeviceId => _diagReportsByDeviceId;
+    public IReadOnlyDictionary<string, VideoStreamTelemetry> DiagTelemetryByDeviceId => _diagTelemetryByDeviceId;
+    public IReadOnlyDictionary<string, DateTime> DiagCheckedAtByDeviceId => _diagCheckedAtByDeviceId;
+
+    public LinkDiagReportModel? DiagReport =>
+        DiagSelectedDeviceId != null && _diagReportsByDeviceId.TryGetValue(DiagSelectedDeviceId, out var r) ? r : null;
+
+    public VideoStreamTelemetry? DiagLiveTelemetrySnapshot =>
+        DiagSelectedDeviceId != null && _diagTelemetryByDeviceId.TryGetValue(DiagSelectedDeviceId, out var t) ? t : null;
+
+    public DateTime? DiagLastCheckedAt =>
+        DiagSelectedDeviceId != null && _diagCheckedAtByDeviceId.TryGetValue(DiagSelectedDeviceId, out var at) ? at : null;
+
+    /// True only when the in-flight probe targets the device currently shown in the Link Check pane.
+    public bool DiagIsRunningForSelected =>
+        DiagIsRunning && DiagTestingDeviceId != null && DiagTestingDeviceId == DiagSelectedDeviceId;
 
     public void SyncHostDiagState()
     {
@@ -2393,49 +2419,96 @@ public sealed class AppState : ObservableBase, IDisposable
         return IsDeviceTrusted(device);
     }
 
+    /// Opens the Link Check tab focused on <paramref name="device"/>. Never starts a probe; any cached report is shown as-is.
     public void OpenLinkDiagnostics(ManagedRemoteDevice device)
     {
         SelectedTab = SidebarTab.LinkDiagnostics;
-        SelectDeviceForDiagnostics(device, autoStart: true);
+        SelectDeviceForDiagnostics(device, autoStart: false);
     }
 
-    public void SelectDeviceForDiagnostics(ManagedRemoteDevice device, bool autoStart = true)
-    {
-        CancelLinkDiagnostics(notifyUi: false);
-        DiagSelectedDeviceId = device.Id;
-        DiagReport = null;
-        DiagLiveTelemetrySnapshot = null;
-        DiagOptimizationFeedback = "";
-        DiagPasswordInput = device.SavedPassword;
+    public static bool IsDiagPasswordFailure(LinkDiagReportModel report) =>
+        !report.Ok &&
+        (report.Error.Contains("密码", StringComparison.OrdinalIgnoreCase) ||
+         report.Error.Contains("pin", StringComparison.OrdinalIgnoreCase) ||
+         report.Error.Contains("password", StringComparison.OrdinalIgnoreCase));
 
-        if (CanDiagnoseWithoutPasswordPrompt(device))
+    /// Focuses <paramref name="device"/> in the Link Check pane. Does not cancel an in-flight probe for another
+    /// device and does not wipe cached reports, so switching back to an already-tested device shows its last result.
+    /// Probes only start from an explicit Start / Retest click (<paramref name="autoStart"/> stays false on all selection paths).
+    public void SelectDeviceForDiagnostics(ManagedRemoteDevice device, bool autoStart = false)
+    {
+        bool changed = DiagSelectedDeviceId != device.Id;
+        DiagSelectedDeviceId = device.Id;
+        if (changed)
+        {
+            DiagOptimizationFeedback = "";
+            DiagPasswordInput = device.SavedPassword;
+        }
+
+        if (DiagIsRunning && DiagTestingDeviceId == device.Id)
         {
             DiagNeedsPasswordPrompt = false;
-            if (autoStart)
-            {
-                StartLinkDiagnostics();
-                return;
-            }
+            StateMutated?.Invoke();
+            return;
         }
-        else
+
+        bool isLive = GetSession(device.Id)?.IsConnected == true;
+        bool cachedPwFailure = _diagReportsByDeviceId.TryGetValue(device.Id, out var cached) && IsDiagPasswordFailure(cached);
+        DiagNeedsPasswordPrompt = !CanDiagnoseWithoutPasswordPrompt(device) || (cachedPwFailure && !isLive);
+
+        if (autoStart && !DiagNeedsPasswordPrompt)
         {
-            DiagNeedsPasswordPrompt = true;
+            StartLinkDiagnostics();
+            return;
         }
         StateMutated?.Invoke();
     }
 
+    private void PurgeDiagnosticsCache(string deviceId)
+    {
+        if (DiagTestingDeviceId == deviceId)
+            CancelLinkDiagnostics(notifyUi: false);
+        _diagReportsByDeviceId.Remove(deviceId);
+        _diagTelemetryByDeviceId.Remove(deviceId);
+        _diagCheckedAtByDeviceId.Remove(deviceId);
+        if (DiagSelectedDeviceId == deviceId)
+        {
+            DiagSelectedDeviceId = null;
+            DiagNeedsPasswordPrompt = false;
+            DiagPasswordInput = "";
+            DiagOptimizationFeedback = "";
+        }
+    }
+
+    /// Cancels the in-flight probe (explicit Cancel click, or superseded by a new Start). Cached reports are kept.
     public void CancelLinkDiagnostics(bool notifyUi = true)
     {
+        unchecked { _diagRunToken++; }
         DiagBridge.CancelDiagnosis();
         if (!string.IsNullOrEmpty(_activeDiagSessionId) && _sessions.TryGetValue(_activeDiagSessionId, out var sess))
             sess.Bridge.CancelDiagnosis();
 
         _activeDiagSessionId = null;
         DiagIsRunning = false;
+        DiagTestingDeviceId = null;
         DiagStageKey = "";
         DiagProgressValue = 0.0;
         if (notifyUi)
             StateMutated?.Invoke();
+    }
+
+    private void StoreDiagResult(LinkDiagReportModel report, VideoStreamTelemetry? telemetry, string deviceId)
+    {
+        _activeDiagSessionId = null;
+        DiagIsRunning = false;
+        DiagTestingDeviceId = null;
+        DiagProgressValue = 1.0;
+        _diagReportsByDeviceId[deviceId] = report;
+        if (telemetry != null)
+            _diagTelemetryByDeviceId[deviceId] = telemetry;
+        else
+            _diagTelemetryByDeviceId.Remove(deviceId);
+        _diagCheckedAtByDeviceId[deviceId] = DateTime.Now;
     }
 
     public void StartLinkDiagnostics(string? explicitPassword = null)
@@ -2444,17 +2517,18 @@ public sealed class AppState : ObservableBase, IDisposable
         if (device == null) return;
 
         CancelLinkDiagnostics(notifyUi: false);
-        DiagReport = null;
         DiagOptimizationFeedback = "";
+        int runToken = _diagRunToken;
 
         var sess = GetSession(device.Id);
         if (sess is { IsConnected: true })
         {
             DiagNeedsPasswordPrompt = false;
             DiagIsRunning = true;
+            DiagTestingDeviceId = device.Id;
             DiagStageKey = "stage:latency";
             DiagProgressValue = 0.35;
-            DiagLiveTelemetrySnapshot = sess.PrimaryVideoTelemetry;
+            var startSnap = sess.PrimaryVideoTelemetry;
             _activeDiagSessionId = sess.Id;
             string targetId = device.Id;
 
@@ -2463,10 +2537,8 @@ public sealed class AppState : ObservableBase, IDisposable
                 {
                     System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
                     {
-                        if (DiagSelectedDeviceId != targetId || !DiagIsRunning) return;
+                        if (_diagRunToken != runToken || !DiagIsRunning) return;
                         UpdateDiagStage(step);
-                        if (sess.PrimaryVideoTelemetry != null)
-                            DiagLiveTelemetrySnapshot = sess.PrimaryVideoTelemetry;
                         StateMutated?.Invoke();
                     });
                 },
@@ -2474,13 +2546,9 @@ public sealed class AppState : ObservableBase, IDisposable
                 {
                     System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
                     {
-                        if (DiagSelectedDeviceId != targetId) return;
-                        _activeDiagSessionId = null;
-                        DiagIsRunning = false;
-                        DiagProgressValue = 1.0;
-                        if (sess.PrimaryVideoTelemetry != null)
-                            DiagLiveTelemetrySnapshot = sess.PrimaryVideoTelemetry;
-                        DiagReport = report;
+                        // Store even if the user switched tabs/devices meanwhile; only a Cancel/new Start supersedes it.
+                        if (_diagRunToken != runToken) return;
+                        StoreDiagResult(report, sess.PrimaryVideoTelemetry ?? startSnap, targetId);
                         StateMutated?.Invoke();
                     });
                 }
@@ -2489,6 +2557,7 @@ public sealed class AppState : ObservableBase, IDisposable
             if (!started)
             {
                 DiagIsRunning = false;
+                DiagTestingDeviceId = null;
                 _activeDiagSessionId = null;
             }
             StateMutated?.Invoke();
@@ -2522,9 +2591,9 @@ public sealed class AppState : ObservableBase, IDisposable
 
         DiagNeedsPasswordPrompt = false;
         DiagIsRunning = true;
+        DiagTestingDeviceId = device.Id;
         DiagStageKey = "stage:handshake";
         DiagProgressValue = 0.15;
-        DiagLiveTelemetrySnapshot = null;
         DiagBridge.SetWanConfig(CurrentWanConfigModel());
 
         string cleanTarget = DeviceCodeFormatter.SanitizeForUse(device.Target);
@@ -2537,7 +2606,7 @@ public sealed class AppState : ObservableBase, IDisposable
             {
                 System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
                 {
-                    if (DiagSelectedDeviceId != devId || !DiagIsRunning) return;
+                    if (_diagRunToken != runToken || !DiagIsRunning) return;
                     UpdateDiagStage(step);
                     StateMutated?.Invoke();
                 });
@@ -2546,24 +2615,20 @@ public sealed class AppState : ObservableBase, IDisposable
             {
                 System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
                 {
-                    if (DiagSelectedDeviceId != devId) return;
-                    DiagIsRunning = false;
-                    DiagProgressValue = 1.0;
-                    DiagReport = report;
-                    if (!report.Ok &&
-                        (report.Error.Contains("密码", StringComparison.OrdinalIgnoreCase) ||
-                         report.Error.Contains("pin", StringComparison.OrdinalIgnoreCase) ||
-                         report.Error.Contains("password", StringComparison.OrdinalIgnoreCase)))
-                    {
+                    if (_diagRunToken != runToken) return;
+                    StoreDiagResult(report, null, devId);
+                    if (DiagSelectedDeviceId == devId && IsDiagPasswordFailure(report))
                         DiagNeedsPasswordPrompt = true;
-                    }
                     StateMutated?.Invoke();
                 });
             }
         );
 
         if (!okStart)
+        {
             DiagIsRunning = false;
+            DiagTestingDeviceId = null;
+        }
 
         StateMutated?.Invoke();
     }

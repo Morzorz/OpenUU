@@ -5,9 +5,9 @@ import SwiftUI
 enum SidebarTab: String, CaseIterable, Identifiable {
     case remoteHome = "remote"
     case deviceList = "devices"
-    case linkDiagnostics = "diagnostics"
     case securityQuality = "security"
     case networkLogs = "network"
+    case linkDiagnostics = "diagnostics"
 
     var id: String { rawValue }
 
@@ -221,14 +221,40 @@ final class AppState: ObservableObject {
     @Published var diagPasswordInput: String = ""
     @Published var diagRememberPassword: Bool = true
     @Published var diagNeedsPasswordPrompt: Bool = false
+    /// True while any probe is in flight (it may belong to a device other than the selected one).
     @Published var diagIsRunning: Bool = false
+    /// Device whose probe is currently in flight; stage/progress below belong to this device.
+    @Published var diagTestingDeviceID: String?
     @Published var diagStageKey: String = ""
     @Published var diagProgressValue: Double = 0.0
-    @Published var diagReport: LinkDiagReportModel?
-    @Published var diagLiveTelemetrySnapshot: VideoStreamTelemetry?
-    @Published var diagLastCheckedAt: Date?
+    /// Per-device in-memory report cache. Survives tab switches, window close/reopen and device re-selection.
+    @Published var diagReportsByDeviceID: [String: LinkDiagReportModel] = [:]
+    @Published var diagTelemetryByDeviceID: [String: VideoStreamTelemetry] = [:]
+    @Published var diagCheckedAtByDeviceID: [String: Date] = [:]
     @Published var diagOptimizationFeedback: String = ""
     private var activeDiagSessionID: String?
+    /// Bumped on every start/cancel so callbacks from superseded probes are ignored.
+    private var diagRunToken: Int = 0
+
+    var diagReport: LinkDiagReportModel? {
+        guard let id = diagSelectedDeviceID else { return nil }
+        return diagReportsByDeviceID[id]
+    }
+
+    var diagLiveTelemetrySnapshot: VideoStreamTelemetry? {
+        guard let id = diagSelectedDeviceID else { return nil }
+        return diagTelemetryByDeviceID[id]
+    }
+
+    var diagLastCheckedAt: Date? {
+        guard let id = diagSelectedDeviceID else { return nil }
+        return diagCheckedAtByDeviceID[id]
+    }
+
+    /// True only when the in-flight probe targets the device currently shown in the Link Check pane.
+    var diagIsRunningForSelected: Bool {
+        diagIsRunning && diagTestingDeviceID != nil && diagTestingDeviceID == diagSelectedDeviceID
+    }
 
     var hasEffectiveScreenRecordingPermission: Bool {
         hasScreenRecordingPermission || hasDirectCapturePermission
@@ -511,6 +537,11 @@ final class AppState: ObservableObject {
                 let zoomDelta = evt.font_zoom_delta ?? 0
                 let hasZoomOverride = evt.has_default_zoom_override ?? false
                 let defZoom = evt.default_zoom_steps ?? 2
+                let heightPolicy = evt.height_overflow_policy ?? 0
+                let deferRestore = evt.defer_restore_until_disconnect ?? false
+                let hasGraceOverride = evt.has_disconnect_grace_override ?? false
+                let graceSecs = evt.disconnect_grace_secs ?? 15
+                let forceRestoreAll = evt.force_restore_all ?? false
                 DispatchQueue.main.async {
                     Task { @MainActor in
                         await self.mobileViewportCoordinator.handleViewportRequest(
@@ -524,11 +555,17 @@ final class AppState: ObservableObject {
                             fontZoomDelta: zoomDelta,
                             hasDefaultZoomOverride: hasZoomOverride,
                             defaultZoomSteps: defZoom,
+                            heightOverflowPolicy: heightPolicy,
+                            deferRestoreUntilDisconnect: deferRestore,
+                            hasDisconnectGraceOverride: hasGraceOverride,
+                            disconnectGraceSecs: graceSecs,
+                            forceRestoreAll: forceRestoreAll,
                             keepDesktopVirtualDisplay: self.captureScheme == .virtualDisplay
                         )
+                        // In-place physical screen fitting never relocates open windows onto a virtual display.
                         self.inputInjector.setMobileViewportTarget(
-                            onlyMobileWindow: enabled && self.captureScheme != .virtualDisplay,
-                            targetWindowID: CGWindowID(targetWinID)
+                            onlyMobileWindow: false,
+                            targetWindowID: 0
                         )
                         await self.captureManager.syncNow()
                         if zoomDelta != 0 {
@@ -560,7 +597,7 @@ final class AppState: ObservableObject {
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         self.captureManager.isRelocationPaused = false
-                        if self.captureScheme == .virtualDisplay || self.virtualDisplayManager.isMobileViewportActive {
+                        if self.captureScheme == .virtualDisplay {
                             self.inputInjector.setVirtualDisplayID(self.virtualDisplayManager.displayID)
                         }
                         Task { @MainActor in
@@ -659,10 +696,6 @@ final class AppState: ObservableObject {
             if let firstNormal = items.first(where: { $0.kind == 0 }),
                self.mobileViewportCoordinator.activeSpec?.enabled == true,
                self.mobileViewportCoordinator.activeSpec?.targetWindowID == 0 {
-                self.inputInjector.setMobileViewportTarget(
-                    onlyMobileWindow: self.captureScheme != .virtualDisplay,
-                    targetWindowID: CGWindowID(firstNormal.window_id)
-                )
                 Task { @MainActor [weak self] in
                     await self?.mobileViewportCoordinator.fitNewlyAdoptedWindowIfNeeded(windowID: firstNormal.window_id)
                     await self?.captureManager.syncNow()
@@ -938,6 +971,7 @@ final class AppState: ObservableObject {
         if selectedSessionID == device.id {
             selectedSessionID = connectedSessions.first?.id
         }
+        purgeDiagnosticsCache(for: device.id)
         statusLog = L10n.f("log.deleted_device", device.alias)
     }
 
@@ -1441,7 +1475,7 @@ final class AppState: ObservableObject {
         hostBridge.sendWindowTopology([])
         if mobileViewportCoordinator.activeSpec?.enabled == true {
             mobileViewportCoordinator.scheduleDisconnectGraceRestore(
-                seconds: 15.0,
+                seconds: mobileViewportCoordinator.configuredDisconnectGraceSeconds,
                 keepDesktopVirtualDisplay: captureScheme == .virtualDisplay
             ) { [weak self] in
                 guard let self else { return }
@@ -1564,81 +1598,122 @@ final class AppState: ObservableObject {
         return isDeviceTrusted(device)
     }
 
+    /// Opens the Link Check tab focused on `device`. Never starts a probe; any cached report is shown as-is.
     func openLinkDiagnostics(for device: ManagedRemoteDevice) {
         selectedTab = .linkDiagnostics
-        selectDeviceForDiagnostics(device, autoStart: true)
+        selectDeviceForDiagnostics(device, autoStart: false)
     }
 
-    func selectDeviceForDiagnostics(_ device: ManagedRemoteDevice, autoStart: Bool = true) {
-        cancelLinkDiagnostics()
-        diagSelectedDeviceID = device.id
-        diagReport = nil
-        diagLiveTelemetrySnapshot = nil
-        diagOptimizationFeedback = ""
-        diagPasswordInput = device.savedPassword
+    static func isDiagPasswordFailure(_ report: LinkDiagReportModel) -> Bool {
+        guard !report.ok else { return false }
+        let err = report.error.lowercased()
+        return report.error.contains("密码") || err.contains("pin") || err.contains("password")
+    }
 
-        if canDiagnoseWithoutPasswordPrompt(device) {
+    /// Focuses `device` in the Link Check pane. Does not cancel an in-flight probe for another device and
+    /// does not wipe cached reports, so switching back to an already-tested device shows its last result.
+    /// Probes only start from an explicit Start / Retest click (`autoStart` stays `false` on all selection paths).
+    func selectDeviceForDiagnostics(_ device: ManagedRemoteDevice, autoStart: Bool = false) {
+        let changed = diagSelectedDeviceID != device.id
+        diagSelectedDeviceID = device.id
+        if changed {
+            diagOptimizationFeedback = ""
+            diagPasswordInput = device.savedPassword
+        }
+
+        if diagIsRunning && diagTestingDeviceID == device.id {
             diagNeedsPasswordPrompt = false
-            if autoStart {
-                startLinkDiagnostics()
-            }
-        } else {
-            diagNeedsPasswordPrompt = true
+            return
+        }
+        let isLive = sessions[device.id]?.phase.isConnected == true
+        let cachedPwFailure = diagReportsByDeviceID[device.id].map(Self.isDiagPasswordFailure) ?? false
+        diagNeedsPasswordPrompt = !canDiagnoseWithoutPasswordPrompt(device) || (cachedPwFailure && !isLive)
+        if autoStart && !diagNeedsPasswordPrompt {
+            startLinkDiagnostics()
         }
     }
 
+    func purgeDiagnosticsCache(for deviceID: String) {
+        if diagTestingDeviceID == deviceID {
+            cancelLinkDiagnostics()
+        }
+        diagReportsByDeviceID.removeValue(forKey: deviceID)
+        diagTelemetryByDeviceID.removeValue(forKey: deviceID)
+        diagCheckedAtByDeviceID.removeValue(forKey: deviceID)
+        if diagSelectedDeviceID == deviceID {
+            diagSelectedDeviceID = nil
+            diagNeedsPasswordPrompt = false
+            diagPasswordInput = ""
+            diagOptimizationFeedback = ""
+        }
+    }
+
+    /// Cancels the in-flight probe (explicit Cancel click, or superseded by a new Start). Cached reports are kept.
     func cancelLinkDiagnostics() {
+        diagRunToken &+= 1
         diagBridge.cancelDiagnosis()
         if let sid = activeDiagSessionID, let sess = sessions[sid] {
             sess.bridge.cancelDiagnosis()
         }
         activeDiagSessionID = nil
         diagIsRunning = false
+        diagTestingDeviceID = nil
         diagStageKey = ""
         diagProgressValue = 0.0
+    }
+
+    private func storeDiagResult(
+        _ report: LinkDiagReportModel,
+        telemetry: VideoStreamTelemetry?,
+        for deviceID: String
+    ) {
+        activeDiagSessionID = nil
+        diagIsRunning = false
+        diagTestingDeviceID = nil
+        diagProgressValue = 1.0
+        diagReportsByDeviceID[deviceID] = report
+        if let telemetry {
+            diagTelemetryByDeviceID[deviceID] = telemetry
+        } else {
+            diagTelemetryByDeviceID.removeValue(forKey: deviceID)
+        }
+        diagCheckedAtByDeviceID[deviceID] = Date()
     }
 
     func startLinkDiagnostics(explicitPassword: String? = nil) {
         guard let device = selectedDiagnosticDevice else { return }
         cancelLinkDiagnostics()
-        diagReport = nil
         diagOptimizationFeedback = ""
+        let runToken = diagRunToken
 
         // Case 1: Active connected session -> run non-disruptive live diagnosis directly over `sess.bridge`
         if let sess = sessions[device.id], sess.phase.isConnected {
             diagNeedsPasswordPrompt = false
             diagIsRunning = true
+            diagTestingDeviceID = device.id
             diagStageKey = "stage:latency"
             diagProgressValue = 0.35
-            diagLiveTelemetrySnapshot = sess.primaryVideoTelemetry
+            let startSnap = sess.primaryVideoTelemetry
             activeDiagSessionID = sess.id
             let targetID = device.id
             let started = sess.bridge.diagnoseActiveSession(
                 onProgress: { [weak self] step in
                     Task { @MainActor [weak self] in
-                        guard let self, self.diagSelectedDeviceID == targetID, self.diagIsRunning else { return }
+                        guard let self, self.diagRunToken == runToken, self.diagIsRunning else { return }
                         self.updateDiagStage(step)
-                        if let curSnap = sess.primaryVideoTelemetry {
-                            self.diagLiveTelemetrySnapshot = curSnap
-                        }
                     }
                 },
                 onResult: { [weak self] report in
                     Task { @MainActor [weak self] in
-                        guard let self, self.diagSelectedDeviceID == targetID else { return }
-                        self.activeDiagSessionID = nil
-                        self.diagIsRunning = false
-                        self.diagProgressValue = 1.0
-                        if let curSnap = sess.primaryVideoTelemetry {
-                            self.diagLiveTelemetrySnapshot = curSnap
-                        }
-                        self.diagReport = report
-                        self.diagLastCheckedAt = Date()
+                        // Store even if the user switched tabs/devices meanwhile; only a Cancel/new Start supersedes it.
+                        guard let self, self.diagRunToken == runToken else { return }
+                        self.storeDiagResult(report, telemetry: sess.primaryVideoTelemetry ?? startSnap, for: targetID)
                     }
                 }
             )
             if !started {
                 diagIsRunning = false
+                diagTestingDeviceID = nil
                 activeDiagSessionID = nil
             }
             return
@@ -1669,9 +1744,9 @@ final class AppState: ObservableObject {
 
         diagNeedsPasswordPrompt = false
         diagIsRunning = true
+        diagTestingDeviceID = device.id
         diagStageKey = "stage:handshake"
         diagProgressValue = 0.15
-        diagLiveTelemetrySnapshot = nil
         diagBridge.setWanConfig(currentWanConfigModel())
 
         let cleanTarget = DeviceCodeFormatter.sanitizeForUse(device.target)
@@ -1682,18 +1757,15 @@ final class AppState: ObservableObject {
             pin: effectivePin,
             onProgress: { [weak self] step in
                 Task { @MainActor [weak self] in
-                    guard let self, self.diagSelectedDeviceID == targetID, self.diagIsRunning else { return }
+                    guard let self, self.diagRunToken == runToken, self.diagIsRunning else { return }
                     self.updateDiagStage(step)
                 }
             },
             onResult: { [weak self] report in
                 Task { @MainActor [weak self] in
-                    guard let self, self.diagSelectedDeviceID == targetID else { return }
-                    self.diagIsRunning = false
-                    self.diagProgressValue = 1.0
-                    self.diagReport = report
-                    self.diagLastCheckedAt = Date()
-                    if !report.ok && (report.error.contains("密码") || report.error.lowercased().contains("pin") || report.error.lowercased().contains("password")) {
+                    guard let self, self.diagRunToken == runToken else { return }
+                    self.storeDiagResult(report, telemetry: nil, for: targetID)
+                    if self.diagSelectedDeviceID == targetID && Self.isDiagPasswordFailure(report) {
                         self.diagNeedsPasswordPrompt = true
                     }
                 }
@@ -1701,6 +1773,7 @@ final class AppState: ObservableObject {
         )
         if !started {
             diagIsRunning = false
+            diagTestingDeviceID = nil
         }
     }
 

@@ -108,7 +108,7 @@ class AppUpdater(
         private const val KEY_SKIPPED_VER = "skipped_ver"
 
         /** Non-empty prerelease identifier marks a Beta build and renders the BETA badge. Leave empty on stable builds. */
-        const val PRERELEASE_TAG = "exp.1"
+        const val PRERELEASE_TAG = "exp.2"
 
         val currentVersion: String
             get() = BuildConfig.VERSION_NAME.ifBlank { "0.9.0" }
@@ -218,7 +218,7 @@ class AppUpdater(
         _releaseInfo.value = null
         lastErrorMessage = null
         refreshLastCheckLabel()
-        checkForUpdates(manual = false, suppressDialog = true)
+        checkForUpdates(manual = false, suppressDialog = false, bypassCache = true)
     }
 
     fun setShowUpdateDialog(visible: Boolean) {
@@ -296,7 +296,7 @@ class AppUpdater(
         _statusSummary.value = L10n.t("upd.status.last_checked", fmt.format(Date(last * 1000L)))
     }
 
-    fun checkForUpdates(manual: Boolean, suppressDialog: Boolean = false) {
+    fun checkForUpdates(manual: Boolean, suppressDialog: Boolean = false, bypassCache: Boolean = manual) {
         if (_isChecking.value) return
         _isChecking.value = true
         lastErrorMessage = null
@@ -313,7 +313,11 @@ class AppUpdater(
                 val coordBase = coordUrlProvider().trim().trimEnd('/')
                 val endpoints = buildList {
                     if (coordBase.isNotEmpty()) {
-                        val suffix = if (activeChannel == UpdateChannel.BETA) "?channel=beta" else ""
+                        val params = buildList {
+                            if (activeChannel == UpdateChannel.BETA) add("channel=beta")
+                            if (bypassCache) add("refresh=1")
+                        }
+                        val suffix = if (params.isEmpty()) "" else "?${params.joinToString("&")}"
                         add("$coordBase/v1/latest-release$suffix" to false)
                     }
                     if (activeChannel == UpdateChannel.BETA) {

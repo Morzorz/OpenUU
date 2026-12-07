@@ -604,17 +604,59 @@ enum LinkDiagnosisEvaluator {
     }
 }
 
+// MARK: - Shared Link Check layout tokens
+
+private struct DiagEvaluationContext {
+    let report: LinkDiagReportModel
+    let liveSnap: VideoStreamTelemetry?
+    let evaluated: EvaluatedLinkDiagnosis
+}
+
+private enum DiagLayout {
+    static let railWidth: CGFloat = 214
+    static let cardRadius: CGFloat = 12
+    static let innerRadius: CGFloat = 9
+    static let sectionSpacing: CGFloat = 14
+}
+
+private extension View {
+    /// Card surface used by every Link Check section: native control background, optional subtle tint and a crisp hairline.
+    func linkDiagCard(tint: Color? = nil, strokeOpacity: Double = 0.26, padding: CGFloat = 14, fillHeight: Bool = false) -> some View {
+        self
+            .padding(padding)
+            .frame(maxWidth: .infinity, maxHeight: fillHeight ? .infinity : nil, alignment: .topLeading)
+            .background {
+                ZStack {
+                    RoundedRectangle(cornerRadius: DiagLayout.cardRadius, style: .continuous)
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                    if let tint {
+                        RoundedRectangle(cornerRadius: DiagLayout.cardRadius, style: .continuous)
+                            .fill(tint.opacity(0.055))
+                    }
+                }
+            }
+            .overlay(
+                RoundedRectangle(cornerRadius: DiagLayout.cardRadius, style: .continuous)
+                    .strokeBorder((tint ?? Color.primary).opacity(tint == nil ? 0.08 : strokeOpacity), lineWidth: 1)
+            )
+    }
+}
+
 struct LinkDiagnosticsView: View {
     @ObservedObject var state: AppState
     @ObservedObject var deviceBook: DeviceBookStore
     var onAddDevice: () -> Void
 
+    private enum CopyKind: Equatable {
+        case report
+        case routerAI
+        case proxyRules
+        case proxyAI
+    }
+
     @State private var showTechnicalDetails: Bool = false
     @State private var showGuidesOnHealthyLink: Bool = false
-    @State private var copiedReportToast: Bool = false
-    @State private var copiedRouterAIToast: Bool = false
-    @State private var copiedProxyRulesToast: Bool = false
-    @State private var copiedProxyAIToast: Bool = false
+    @State private var copiedKind: CopyKind?
 
     private var sortedDevices: [ManagedRemoteDevice] {
         state.sortedDiagnosticDevices
@@ -626,28 +668,68 @@ struct LinkDiagnosticsView: View {
                 emptyDeviceBookView
             } else {
                 HStack(spacing: 0) {
-                    deviceSelectionColumn
+                    deviceRail
                     Divider()
                     diagnosticDetailPane
                 }
             }
         }
-        .onAppear {
-            if state.diagSelectedDeviceID == nil || state.selectedDiagnosticDevice == nil {
-                if let first = sortedDevices.first {
-                    state.selectDeviceForDiagnostics(first, autoStart: false)
-                }
+        .onAppear(perform: ensureSelection)
+        .onChange(of: state.diagSelectedDeviceID) { _, _ in
+            ensureSelection()
+        }
+    }
+
+    /// Focus the first device when nothing (or a deleted device) is selected. Never starts a probe.
+    private func ensureSelection() {
+        guard state.selectedDiagnosticDevice == nil, let first = sortedDevices.first else { return }
+        state.selectDeviceForDiagnostics(first, autoStart: false)
+    }
+
+    private func copyToPasteboard(_ text: String, as kind: CopyKind) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        copiedKind = kind
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            if copiedKind == kind {
+                copiedKind = nil
             }
         }
+    }
+
+    private func evaluationContext(for dev: ManagedRemoteDevice) -> DiagEvaluationContext? {
+        guard let report = state.diagReportsByDeviceID[dev.id] else { return nil }
+        let cachedSnap = state.diagTelemetryByDeviceID[dev.id]
+        let liveSnap = (state.sessions[dev.id]?.phase.isConnected == true)
+            ? (state.sessions[dev.id]?.primaryVideoTelemetry ?? cachedSnap)
+            : cachedSnap
+        return DiagEvaluationContext(
+            report: report,
+            liveSnap: liveSnap,
+            evaluated: LinkDiagnosisEvaluator.evaluate(report: report, liveTelemetry: liveSnap)
+        )
+    }
+
+    private func cachedLevel(for dev: ManagedRemoteDevice) -> DiagHealthLevel? {
+        guard let report = state.diagReportsByDeviceID[dev.id] else { return nil }
+        return LinkDiagnosisEvaluator.evaluate(
+            report: report,
+            liveTelemetry: state.diagTelemetryByDeviceID[dev.id]
+        ).overallLevel
     }
 
     // MARK: - Empty Device Book State
 
     private var emptyDeviceBookView: some View {
         VStack(spacing: 14) {
-            Image(systemName: "waveform.path.ecg.rectangle")
-                .font(.system(size: 44, weight: .light))
-                .foregroundStyle(Color.accentColor)
+            ZStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.12))
+                    .frame(width: 72, height: 72)
+                Image(systemName: "waveform.path.ecg.rectangle")
+                    .font(.system(size: 32, weight: .regular))
+                    .foregroundStyle(Color.accentColor)
+            }
             Text(L10n.t("diag.empty_devices_title"))
                 .font(.system(size: 16, weight: .bold))
             Text(L10n.t("diag.empty_devices_desc"))
@@ -667,180 +749,279 @@ struct LinkDiagnosticsView: View {
         .padding(32)
     }
 
-    // MARK: - Left Device List Selector ("选择设备列表 就会进入体检")
+    // MARK: - Left Device Rail
 
-    private var deviceSelectionColumn: some View {
+    private var deviceRail: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
+            HStack(spacing: 8) {
                 Text(L10n.t("diag.select_device_header"))
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
-                Spacer()
+                    .lineLimit(1)
+                Spacer(minLength: 4)
                 Text("\(sortedDevices.count)")
                     .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1)
-                    .background(Color.secondary.opacity(0.14))
-                    .clipShape(Capsule())
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(Color.secondary.opacity(0.14)))
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .frame(height: 40)
 
             Divider()
 
             ScrollView {
-                LazyVStack(spacing: 6) {
+                LazyVStack(spacing: 4) {
                     ForEach(sortedDevices) { dev in
-                        let isSelected = (state.diagSelectedDeviceID == dev.id)
-                        let sess = state.sessions[dev.id]
-                        let isConnected = (sess?.phase.isConnected == true)
-                        let onlineState = deviceBook.presenceByID[dev.id] ?? .offline
-                        let hasAuth = state.canDiagnoseWithoutPasswordPrompt(dev)
-
-                        Button {
-                            state.selectDeviceForDiagnostics(dev, autoStart: true)
-                        } label: {
-                            HStack(spacing: 10) {
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(isConnected ? Color.green.opacity(0.16) : Color.primary.opacity(0.06))
-                                        .frame(width: 32, height: 32)
-                                    Image(systemName: "desktopcomputer")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(isConnected ? Color.green : (isSelected ? Color.accentColor : Color.secondary))
-                                }
-
-                                VStack(alignment: .leading, spacing: 2) {
-                                    HStack(spacing: 4) {
-                                        Text(dev.alias)
-                                            .font(.system(size: 13, weight: isSelected ? .bold : .medium))
-                                            .lineLimit(1)
-                                        if !hasAuth {
-                                            Image(systemName: "lock.fill")
-                                                .font(.system(size: 9.5))
-                                                .foregroundStyle(.orange)
-                                                .help(L10n.t("diag.need_pw_badge"))
-                                        }
-                                    }
-                                    HStack(spacing: 5) {
-                                        Circle()
-                                            .fill(isConnected ? Color.green : (onlineState.isOnline ? Color.green.opacity(0.8) : Color.gray.opacity(0.45)))
-                                            .frame(width: 6, height: 6)
-                                        Text(isConnected ? L10n.t("devices.connected") : onlineState.label)
-                                            .font(.system(size: 10.5))
-                                            .foregroundStyle(isConnected || onlineState.isOnline ? Color.green : Color.secondary)
-                                            .lineLimit(1)
-                                    }
-                                }
-                                Spacer(minLength: 2)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .contentShape(RoundedRectangle(cornerRadius: 9))
-                            .background(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .fill(isSelected ? Color.accentColor.opacity(0.15) : Color.clear)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .strokeBorder(isSelected ? Color.accentColor.opacity(0.4) : Color.clear, lineWidth: 1)
-                            )
-                        }
-                        .buttonStyle(.plain)
+                        deviceRailRow(dev)
                     }
                 }
-                .padding(10)
+                .padding(8)
             }
         }
-        .frame(width: 215)
+        .frame(width: DiagLayout.railWidth)
         .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
     }
 
-    // MARK: - Right Diagnostic Report & Action Pane
+    private func deviceRailRow(_ dev: ManagedRemoteDevice) -> some View {
+        let isSelected = (state.diagSelectedDeviceID == dev.id)
+        let isConnected = (state.sessions[dev.id]?.phase.isConnected == true)
+        let presence = deviceBook.presenceByID[dev.id] ?? .offline
+        let isReachable = isConnected || presence.isOnline
+        let needsPassword = !state.canDiagnoseWithoutPasswordPrompt(dev)
+        let isTesting = state.diagIsRunning && state.diagTestingDeviceID == dev.id
+        let level = cachedLevel(for: dev)
+
+        return Button {
+            state.selectDeviceForDiagnostics(dev, autoStart: false)
+        } label: {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(isSelected ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06))
+                    Image(systemName: "desktopcomputer")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(isSelected ? Color.accentColor : (isConnected ? Color.green : Color.secondary))
+                }
+                .frame(width: 32, height: 32)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 4) {
+                        Text(dev.alias)
+                            .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        if needsPassword {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.orange)
+                                .help(L10n.t("diag.need_pw_badge"))
+                        }
+                    }
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(isReachable ? Color.green : Color.gray.opacity(0.45))
+                            .frame(width: 6, height: 6)
+                        Text(isConnected ? L10n.t("devices.connected") : presence.label)
+                            .font(.system(size: 11))
+                            .foregroundStyle(isReachable ? Color.green : Color.secondary)
+                            .lineLimit(1)
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                Group {
+                    if isTesting {
+                        ProgressView()
+                            .controlSize(.mini)
+                    } else if let level {
+                        Circle()
+                            .fill(level.color)
+                            .frame(width: 8, height: 8)
+                            .overlay(Circle().strokeBorder(level.color.opacity(0.35), lineWidth: 3).frame(width: 14, height: 14))
+                            .help(level.badgeText)
+                    }
+                }
+                .frame(width: 16, height: 16)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .contentShape(RoundedRectangle(cornerRadius: DiagLayout.innerRadius, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: DiagLayout.innerRadius, style: .continuous)
+                    .fill(isSelected ? Color.accentColor.opacity(0.12) : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DiagLayout.innerRadius, style: .continuous)
+                    .strokeBorder(isSelected ? Color.accentColor.opacity(0.35) : Color.clear, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Right Report Pane
 
     private var diagnosticDetailPane: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: DiagLayout.sectionSpacing) {
                 if let dev = state.selectedDiagnosticDevice {
-                    selectedDeviceHeaderCard(dev)
+                    let runningHere = state.diagIsRunningForSelected
+                    let ctx = evaluationContext(for: dev)
 
-                    if state.diagNeedsPasswordPrompt {
+                    deviceActionHeader(dev, ctx: runningHere ? nil : ctx)
+
+                    if state.diagNeedsPasswordPrompt && !runningHere {
                         passwordRequiredCard(dev)
                     }
 
-                    if state.diagIsRunning {
+                    if runningHere {
                         runningProgressCard
-                    } else if let report = state.diagReport {
-                        let liveSnap = (state.sessions[dev.id]?.phase.isConnected == true)
-                            ? (state.sessions[dev.id]?.primaryVideoTelemetry ?? state.diagLiveTelemetrySnapshot)
-                            : state.diagLiveTelemetrySnapshot
-                        let evaluated = LinkDiagnosisEvaluator.evaluate(report: report, liveTelemetry: liveSnap)
-
-                        heroVerdictCard(dev: dev, report: report, liveSnap: liveSnap, evaluated: evaluated)
-
-                        if report.ok {
-                            quickTuningPrescriptionCard(dev: dev, evaluated: evaluated)
-
-                            VStack(spacing: 10) {
-                                ForEach(evaluated.items) { item in
-                                    diagnosticItemCard(item)
-                                }
-                            }
-                        }
-
-                        optimizationGuidesSection(report: report, evaluated: evaluated)
-
-                        if report.ok {
-                            technicalDetailsSection(report: report, liveSnap: liveSnap)
-                        }
+                    } else if let ctx {
+                        reportSections(dev: dev, ctx: ctx)
                     } else if !state.diagNeedsPasswordPrompt {
                         readyToStartCard
                     }
                 }
             }
             .padding(20)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func selectedDeviceHeaderCard(_ dev: ManagedRemoteDevice) -> some View {
-        let isConnected = (state.sessions[dev.id]?.phase.isConnected == true)
-        return HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                    .fill(isConnected ? Color.green.opacity(0.15) : Color.accentColor.opacity(0.12))
-                    .frame(width: 42, height: 42)
-                Image(systemName: isConnected ? "bolt.horizontal.circle.fill" : "stethoscope")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(isConnected ? Color.green : Color.accentColor)
-            }
+    @ViewBuilder
+    private func reportSections(dev: ManagedRemoteDevice, ctx: DiagEvaluationContext) -> some View {
+        verdictBanner(ctx)
 
-            VStack(alignment: .leading, spacing: 3) {
+        if ctx.report.ok {
+            qualityTuningBar(dev: dev, evaluated: ctx.evaluated)
+            dimensionGrid(ctx.evaluated.items)
+        }
+
+        optimizationGuidesSection(report: ctx.report, evaluated: ctx.evaluated)
+
+        if ctx.report.ok {
+            technicalDetailsSection(report: ctx.report, liveSnap: ctx.liveSnap)
+        }
+    }
+
+    // MARK: Device Action Header
+
+    private func deviceActionHeader(_ dev: ManagedRemoteDevice, ctx: DiagEvaluationContext?) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 12) {
+                headerIdentity(dev, level: ctx?.evaluated.overallLevel)
+                Spacer(minLength: 12)
+                headerActions(dev, ctx: ctx)
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                headerIdentity(dev, level: ctx?.evaluated.overallLevel)
+                HStack {
+                    Spacer(minLength: 0)
+                    headerActions(dev, ctx: ctx)
+                }
+            }
+        }
+        .linkDiagCard(padding: 14)
+    }
+
+    private func headerIdentity(_ dev: ManagedRemoteDevice, level: DiagHealthLevel?) -> some View {
+        let isConnected = (state.sessions[dev.id]?.phase.isConnected == true)
+        let tileColor: Color = isConnected ? .green : .accentColor
+        return HStack(alignment: .center, spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(tileColor.opacity(0.14))
+                Image(systemName: isConnected ? "bolt.horizontal.circle.fill" : "stethoscope")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(tileColor)
+            }
+            .frame(width: 40, height: 40)
+
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Text(dev.alias)
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: 15, weight: .bold))
+                        .lineLimit(1)
                     Text(dev.formattedTarget)
-                        .font(.system(size: 11.5, design: .monospaced))
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
                         .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                        .fixedSize()
                     if isConnected {
                         Text(L10n.t("diag.live_session_tag"))
                             .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(.green)
+                            .lineLimit(1)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
-                            .background(Color.green.opacity(0.18))
-                            .foregroundStyle(.green)
-                            .clipShape(Capsule())
+                            .background(Capsule().fill(Color.green.opacity(0.15)))
+                            .fixedSize()
                     }
                 }
-                Text(isConnected ? L10n.t("diag.mode_live_desc") : L10n.t("diag.mode_probe_desc"))
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    if let level {
+                        Circle()
+                            .fill(level.color)
+                            .frame(width: 6, height: 6)
+                    }
+                    Text(headerSubtitle(dev, isConnected: isConnected))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func headerSubtitle(_ dev: ManagedRemoteDevice, isConnected: Bool) -> String {
+        if state.diagIsRunningForSelected {
+            return stageDescription(state.diagStageKey)
+        }
+        if let checkedAt = state.diagCheckedAtByDeviceID[dev.id] {
+            return L10n.f("diag.last_checked", Self.checkedAtText(checkedAt))
+        }
+        return isConnected ? L10n.t("diag.mode_live_desc") : L10n.t("diag.mode_probe_desc")
+    }
+
+    private static func checkedAtText(_ date: Date) -> String {
+        if Calendar.current.isDateInToday(date) {
+            return date.formatted(date: .omitted, time: .shortened)
+        }
+        return date.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    private func headerActions(_ dev: ManagedRemoteDevice, ctx: DiagEvaluationContext?) -> some View {
+        let hasTypedPassword = !state.diagPasswordInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return HStack(spacing: 8) {
+            if let ctx {
+                Button {
+                    let text = LinkDiagnosisEvaluator.buildCopyableReport(
+                        device: dev,
+                        report: ctx.report,
+                        liveTelemetry: ctx.liveSnap,
+                        evaluated: ctx.evaluated
+                    )
+                    copyToPasteboard(text, as: .report)
+                } label: {
+                    Label(
+                        copiedKind == .report ? L10n.t("diag.copied_btn") : L10n.t("diag.copy_report_btn"),
+                        systemImage: copiedKind == .report ? "checkmark" : "doc.on.doc"
+                    )
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
             }
 
-            Spacer()
-
-            if state.diagIsRunning {
+            if state.diagIsRunningForSelected {
                 Button {
                     state.cancelLinkDiagnostics()
                 } label: {
@@ -848,40 +1029,45 @@ struct LinkDiagnosticsView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.regular)
-            } else if !state.diagNeedsPasswordPrompt || !state.diagPasswordInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            } else if !state.diagNeedsPasswordPrompt || hasTypedPassword {
                 Button {
                     state.startLinkDiagnostics()
                 } label: {
                     Label(
-                        state.diagReport == nil ? L10n.t("diag.start_btn") : L10n.t("diag.retest_btn"),
-                        systemImage: "arrow.clockwise.circle.fill"
+                        ctx == nil ? L10n.t("diag.start_btn") : L10n.t("diag.retest_btn"),
+                        systemImage: ctx == nil ? "play.fill" : "arrow.clockwise"
                     )
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.regular)
             }
         }
-        .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-        )
+        .fixedSize()
     }
 
+    // MARK: Password / Ready / Running
+
     private func passwordRequiredCard(_ dev: ManagedRemoteDevice) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "lock.shield.fill")
-                    .foregroundStyle(.orange)
-                    .font(.system(size: 16))
-                Text(L10n.t("diag.pw_required_title"))
-                    .font(.system(size: 13.5, weight: .bold))
+        let typed = state.diagPasswordInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.orange.opacity(0.14))
+                    Image(systemName: "lock.shield.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.orange)
+                }
+                .frame(width: 28, height: 28)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L10n.t("diag.pw_required_title"))
+                        .font(.system(size: 13.5, weight: .bold))
+                    Text(L10n.t("diag.pw_required_desc"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            Text(L10n.t("diag.pw_required_desc"))
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
 
             HStack(spacing: 10) {
                 SecureField(L10n.t("diag.pw_placeholder"), text: $state.diagPasswordInput)
@@ -892,36 +1078,35 @@ struct LinkDiagnosticsView: View {
                             state.startLinkDiagnostics(explicitPassword: state.diagPasswordInput)
                         }
                     }
-
                 Toggle(L10n.t("diag.pw_remember"), isOn: $state.diagRememberPassword)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 12))
-
-                Spacer()
-
+                    .lineLimit(1)
+                Spacer(minLength: 8)
                 Button {
                     state.startLinkDiagnostics(explicitPassword: state.diagPasswordInput)
                 } label: {
                     Label(L10n.t("diag.start_btn"), systemImage: "play.fill")
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(state.diagPasswordInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .controlSize(.regular)
+                .disabled(typed.isEmpty)
             }
+            .padding(.leading, 38)
         }
-        .padding(14)
-        .background(Color.orange.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.orange.opacity(0.32), lineWidth: 1)
-        )
+        .linkDiagCard(tint: .orange, strokeOpacity: 0.3, padding: 14)
     }
 
     private var readyToStartCard: some View {
         VStack(spacing: 12) {
-            Image(systemName: "stethoscope.circle")
-                .font(.system(size: 38, weight: .light))
-                .foregroundStyle(Color.accentColor)
+            ZStack {
+                Circle()
+                    .fill(Color.accentColor.opacity(0.12))
+                    .frame(width: 56, height: 56)
+                Image(systemName: "stethoscope")
+                    .font(.system(size: 24, weight: .regular))
+                    .foregroundStyle(Color.accentColor)
+            }
             Text(L10n.t("diag.ready_title"))
                 .font(.system(size: 14.5, weight: .bold))
             Text(L10n.t("diag.ready_desc"))
@@ -929,27 +1114,29 @@ struct LinkDiagnosticsView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 440)
+                .fixedSize(horizontal: false, vertical: true)
             Button {
                 state.startLinkDiagnostics()
             } label: {
                 Label(L10n.t("diag.start_btn"), systemImage: "play.fill")
             }
             .buttonStyle(.borderedProminent)
+            .controlSize(.regular)
         }
         .frame(maxWidth: .infinity)
-        .padding(28)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.vertical, 14)
+        .linkDiagCard(padding: 16)
     }
 
     private var runningProgressCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 ProgressView()
                     .controlSize(.small)
                 Text(stageDescription(state.diagStageKey))
                     .font(.system(size: 13.5, weight: .semibold))
-                Spacer()
+                    .lineLimit(1)
+                Spacer(minLength: 8)
                 Text("\(Int(state.diagProgressValue * 100))%")
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
                     .foregroundStyle(.secondary)
@@ -959,10 +1146,9 @@ struct LinkDiagnosticsView: View {
             Text(L10n.t("diag.running_hint"))
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(16)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .linkDiagCard(tint: .accentColor, strokeOpacity: 0.22, padding: 16)
     }
 
     private func stageDescription(_ key: String) -> String {
@@ -976,192 +1162,260 @@ struct LinkDiagnosticsView: View {
         }
     }
 
-    private func heroVerdictCard(
-        dev: ManagedRemoteDevice,
-        report: LinkDiagReportModel,
-        liveSnap: VideoStreamTelemetry?,
-        evaluated: EvaluatedLinkDiagnosis
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
-                Image(systemName: evaluated.overallLevel.icon)
-                    .font(.system(size: 22))
-                    .foregroundStyle(evaluated.overallLevel.color)
-                Text(evaluated.overallLevel.badgeText)
-                    .font(.system(size: 11.5, weight: .bold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 2.5)
-                    .background(evaluated.overallLevel.color.opacity(0.16))
-                    .foregroundStyle(evaluated.overallLevel.color)
-                    .clipShape(Capsule())
-                Text(evaluated.heroTitle)
-                    .font(.system(size: 15.5, weight: .bold))
-                Spacer()
+    // MARK: Verdict Banner + KPI Strip
 
-                Button {
-                    let text = LinkDiagnosisEvaluator.buildCopyableReport(
-                        device: dev,
-                        report: report,
-                        liveTelemetry: liveSnap,
-                        evaluated: evaluated
-                    )
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
-                    copiedReportToast = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-                        copiedReportToast = false
-                    }
-                } label: {
-                    Label(
-                        copiedReportToast ? L10n.t("diag.copied_btn") : L10n.t("diag.copy_report_btn"),
-                        systemImage: copiedReportToast ? "checkmark" : "doc.on.doc"
-                    )
+    private func verdictBanner(_ ctx: DiagEvaluationContext) -> some View {
+        let level = ctx.evaluated.overallLevel
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(level.color.opacity(0.14))
+                    Image(systemName: level.icon)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(level.color)
                 }
-                .controlSize(.small)
-                .buttonStyle(.bordered)
+                .frame(width: 36, height: 36)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(alignment: .center, spacing: 8) {
+                        statusPill(level)
+                        Text(ctx.evaluated.heroTitle)
+                            .font(.system(size: 15, weight: .bold))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Text(ctx.evaluated.heroSummary)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.primary.opacity(0.82))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+                Spacer(minLength: 0)
             }
 
-            Text(evaluated.heroSummary)
-                .font(.system(size: 13))
-                .foregroundStyle(.primary.opacity(0.9))
-                .fixedSize(horizontal: false, vertical: true)
-
-            if report.ok {
-                HStack(spacing: 18) {
-                    metricPill(label: L10n.t("diag.pill_channel"), value: channelShortLabel(report))
-                    metricPill(label: L10n.t("diag.pill_rtt"), value: "\(report.rtt_avg_ms) ms")
-                    metricPill(label: L10n.t("diag.pill_jitter"), value: "\(report.jitter_ms) ms")
-                    if report.downlink_mbps > 0 {
-                        metricPill(label: L10n.t("diag.pill_bw"), value: String(format: "%.1f Mbps", report.downlink_mbps))
-                    }
-                    metricPill(label: L10n.t("diag.pill_loss"), value: String(format: "%.1f%%", report.loss_percent))
-                }
-                .padding(.top, 4)
+            if ctx.report.ok {
+                kpiStrip(ctx.report)
             }
         }
-        .padding(16)
-        .background(evaluated.overallLevel.color.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(evaluated.overallLevel.color.opacity(0.32), lineWidth: 1)
-        )
+        .linkDiagCard(tint: level.color, strokeOpacity: 0.26, padding: 16)
     }
 
-    private func quickTuningPrescriptionCard(
-        dev: ManagedRemoteDevice,
-        evaluated: EvaluatedLinkDiagnosis
-    ) -> some View {
-        let activeMode = state.sessions[dev.id]?.qualityMode ?? .auto
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label(L10n.t("diag.tune_title"), systemImage: "slider.horizontal.3")
-                    .font(.system(size: 13, weight: .bold))
-                Spacer()
-                if !state.diagOptimizationFeedback.isEmpty {
-                    Text(state.diagOptimizationFeedback)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(.green)
-                }
-            }
+    private func statusPill(_ level: DiagHealthLevel) -> some View {
+        Text(level.badgeText)
+            .font(.system(size: 10.5, weight: .bold))
+            .foregroundStyle(level.color)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 2.5)
+            .background(Capsule().fill(level.color.opacity(0.15)))
+            .fixedSize()
+    }
 
-            HStack(spacing: 10) {
-                if evaluated.recommendHighClarityPreset {
-                    Button {
-                        state.applyDiagQualityOptimization(mode: .high, preferHEVC: true)
-                    } label: {
-                        Label(L10n.t("diag.btn_lock_high"), systemImage: "sparkles")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                } else {
-                    Button {
-                        state.applyDiagQualityOptimization(mode: .high, preferHEVC: true)
-                    } label: {
-                        Label(L10n.t("diag.btn_lock_high"), systemImage: "sparkles")
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(activeMode == .high ? .accentColor : nil)
-                    .controlSize(.small)
-                }
+    private func kpiStrip(_ report: LinkDiagReportModel) -> some View {
+        var metrics: [(label: String, value: String)] = [
+            (L10n.t("diag.pill_channel"), channelShortLabel(report)),
+            (L10n.t("diag.pill_rtt"), "\(report.rtt_avg_ms) ms"),
+            (L10n.t("diag.pill_jitter"), "\(report.jitter_ms) ms")
+        ]
+        if report.downlink_mbps > 0 {
+            metrics.append((L10n.t("diag.pill_bw"), String(format: "%.1f Mbps", report.downlink_mbps)))
+        }
+        metrics.append((L10n.t("diag.pill_loss"), String(format: "%.1f%%", report.loss_percent)))
 
-                if evaluated.recommendSmoothPreset {
-                    Button {
-                        state.applyDiagQualityOptimization(mode: .smooth, preferHEVC: true)
-                    } label: {
-                        Label(L10n.t("diag.btn_smooth_anti_lag"), systemImage: "hare.fill")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                } else {
-                    Button {
-                        state.applyDiagQualityOptimization(mode: .smooth, preferHEVC: true)
-                    } label: {
-                        Label(L10n.t("diag.btn_smooth_anti_lag"), systemImage: "hare.fill")
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(activeMode == .smooth ? .accentColor : nil)
-                    .controlSize(.small)
+        return HStack(spacing: 0) {
+            ForEach(Array(metrics.enumerated()), id: \.offset) { idx, metric in
+                if idx > 0 {
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.08))
+                        .frame(width: 1, height: 28)
                 }
-
-                Button {
-                    state.applyDiagQualityOptimization(mode: .auto, preferHEVC: true)
-                } label: {
-                    Text(L10n.t("diag.btn_auto_balanced"))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(metric.label)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Text(metric.value)
+                        .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-
-                Spacer()
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(13)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: DiagLayout.innerRadius, style: .continuous)
+                .fill(Color(nsColor: .windowBackgroundColor).opacity(0.75))
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+            RoundedRectangle(cornerRadius: DiagLayout.innerRadius, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
         )
     }
 
-    private func diagnosticItemCard(_ item: DiagCheckItem) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(item.level.color.opacity(0.14))
-                    .frame(width: 32, height: 32)
-                Image(systemName: item.icon)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(item.level.color)
-            }
-            .padding(.top, 2)
+    // MARK: Quality Tuning Bar
 
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 7) {
-                    Text(item.categoryTitle)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
+    private func qualityTuningBar(dev: ManagedRemoteDevice, evaluated: EvaluatedLinkDiagnosis) -> some View {
+        let activeMode = state.sessions[dev.id]?.qualityMode ?? .auto
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 14) {
+                tuningLabel
+                Spacer(minLength: 8)
+                presetButtons(evaluated: evaluated, activeMode: activeMode, stretch: false)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                tuningLabel
+                presetButtons(evaluated: evaluated, activeMode: activeMode, stretch: true)
+            }
+        }
+        .linkDiagCard(padding: 12)
+    }
+
+    private var tuningLabel: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label(L10n.t("diag.tune_title"), systemImage: "slider.horizontal.3")
+                .font(.system(size: 12.5, weight: .semibold))
+                .lineLimit(1)
+            if !state.diagOptimizationFeedback.isEmpty {
+                Text(state.diagOptimizationFeedback)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.green)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func presetButtons(evaluated: EvaluatedLinkDiagnosis, activeMode: StreamQualityMode, stretch: Bool) -> some View {
+        HStack(spacing: 8) {
+            presetButton(
+                title: L10n.t("diag.btn_lock_high"),
+                icon: "sparkles",
+                recommended: evaluated.recommendHighClarityPreset,
+                active: activeMode == .high,
+                stretch: stretch
+            ) {
+                state.applyDiagQualityOptimization(mode: .high, preferHEVC: true)
+            }
+            presetButton(
+                title: L10n.t("diag.btn_smooth_anti_lag"),
+                icon: "hare.fill",
+                recommended: evaluated.recommendSmoothPreset,
+                active: activeMode == .smooth,
+                stretch: stretch
+            ) {
+                state.applyDiagQualityOptimization(mode: .smooth, preferHEVC: true)
+            }
+            presetButton(
+                title: L10n.t("diag.btn_auto_balanced"),
+                icon: "wand.and.stars",
+                recommended: false,
+                active: activeMode == .auto,
+                stretch: stretch
+            ) {
+                state.applyDiagQualityOptimization(mode: .auto, preferHEVC: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func presetButton(
+        title: String,
+        icon: String,
+        recommended: Bool,
+        active: Bool,
+        stretch: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        let label = Label(title, systemImage: icon)
+            .lineLimit(1)
+            .frame(minWidth: stretch ? 0 : 92, maxWidth: stretch ? .infinity : nil)
+        if recommended {
+            Button(action: action) { label }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
+        } else {
+            Button(action: action) { label }
+                .buttonStyle(.bordered)
+                .tint(active ? .accentColor : nil)
+                .controlSize(.regular)
+        }
+    }
+
+    // MARK: 2×2 Diagnostic Dimension Grid
+
+    private func dimensionGrid(_ items: [DiagCheckItem]) -> some View {
+        VStack(spacing: 12) {
+            ForEach(Array(stride(from: 0, to: items.count, by: 2)), id: \.self) { start in
+                HStack(alignment: .top, spacing: 12) {
+                    dimensionCard(items[start])
+                    if start + 1 < items.count {
+                        dimensionCard(items[start + 1])
+                    } else {
+                        Color.clear.frame(maxWidth: .infinity)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func dimensionCard(_ item: DiagCheckItem) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(item.level.color.opacity(0.13))
+                    Image(systemName: item.icon)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(item.level.color)
+                }
+                .frame(width: 28, height: 28)
+
+                Text(item.categoryTitle)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color.primary.opacity(0.06)))
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: 4) {
                     Circle()
                         .fill(item.level.color)
                         .frame(width: 6, height: 6)
-                    Text(item.headline)
-                        .font(.system(size: 13.5, weight: .bold))
+                    Text(item.level.badgeText)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(item.level.color)
+                        .lineLimit(1)
                 }
-                Text(item.plainExplanation)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                .fixedSize()
             }
-            Spacer()
+
+            Text(item.headline)
+                .font(.system(size: 13, weight: .bold))
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text(item.plainExplanation)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 0)
         }
-        .padding(13)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(item.level == .good ? Color.primary.opacity(0.06) : item.level.color.opacity(0.28), lineWidth: 1)
+        .linkDiagCard(
+            tint: item.level == .good ? nil : item.level.color,
+            strokeOpacity: 0.28,
+            padding: 14,
+            fillHeight: true
         )
     }
+
+    // MARK: Router P2P Guide & Proxy Direct-Routing
 
     @ViewBuilder
     private func optimizationGuidesSection(
@@ -1172,7 +1426,7 @@ struct LinkDiagnosticsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Label(L10n.t("diag.guide_section_title"), systemImage: "bolt.shield.fill")
                     .font(.system(size: 13.5, weight: .bold))
-                    .padding(.top, 2)
+                    .padding(.top, 4)
                 routerDirectGuideCard(report: report, evaluated: evaluated)
                 proxyDirectGuideCard(report: report, evaluated: evaluated)
             }
@@ -1182,15 +1436,72 @@ struct LinkDiagnosticsView: View {
                     routerDirectGuideCard(report: report, evaluated: evaluated)
                     proxyDirectGuideCard(report: report, evaluated: evaluated)
                 }
-                .padding(.top, 8)
+                .padding(.top, 10)
             } label: {
                 Label(L10n.t("diag.guide_toggle_hint"), systemImage: "network.badge.shield.half.filled")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
             }
-            .padding(12)
-            .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: DiagLayout.cardRadius, style: .continuous)
+                    .fill(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+            )
+        }
+    }
+
+    private func guideTitle(icon: String, tint: Color, title: String) -> some View {
+        HStack(spacing: 10) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(tint.opacity(0.13))
+                Image(systemName: icon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(tint)
+            }
+            .frame(width: 28, height: 28)
+            Text(title)
+                .font(.system(size: 13.5, weight: .bold))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func guideHeader<Actions: View>(
+        icon: String,
+        tint: Color,
+        title: String,
+        @ViewBuilder actions: () -> Actions
+    ) -> some View {
+        let acts = actions()
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 10) {
+                guideTitle(icon: icon, tint: tint, title: title)
+                Spacer(minLength: 8)
+                HStack(spacing: 8) { acts }
+                    .fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                guideTitle(icon: icon, tint: tint, title: title)
+                HStack(spacing: 8) { acts }
+                    .padding(.leading, 38)
+            }
+        }
+    }
+
+    private func guideFooter(_ text: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Divider()
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: "lightbulb.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(tint)
+                    .padding(.top, 1.5)
+                Text(text)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -1198,60 +1509,50 @@ struct LinkDiagnosticsView: View {
         report: LinkDiagReportModel,
         evaluated: EvaluatedLinkDiagnosis
     ) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .center, spacing: 8) {
-                Image(systemName: "wifi.router.fill")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                Text(L10n.t("diag.router_card_title"))
-                    .font(.system(size: 13.5, weight: .bold))
-                Spacer()
+        let localWarn = !report.local_has_ipv6 || report.local_nat_type == "symmetric"
+        let remoteWarn = !report.remote_has_ipv6 || report.remote_nat_type == "symmetric"
+        return VStack(alignment: .leading, spacing: 12) {
+            guideHeader(icon: "wifi.router.fill", tint: .accentColor, title: L10n.t("diag.router_card_title")) {
                 Button {
-                    let prompt = LinkDiagnosisEvaluator.buildRouterAIPrompt(report: report, evaluated: evaluated)
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(prompt, forType: .string)
-                    copiedRouterAIToast = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-                        copiedRouterAIToast = false
-                    }
+                    copyToPasteboard(
+                        LinkDiagnosisEvaluator.buildRouterAIPrompt(report: report, evaluated: evaluated),
+                        as: .routerAI
+                    )
                 } label: {
                     Label(
-                        copiedRouterAIToast ? L10n.t("diag.copied_btn") : L10n.t("diag.btn_copy_router_ai"),
-                        systemImage: copiedRouterAIToast ? "checkmark" : "sparkles.rectangle.stack"
+                        copiedKind == .routerAI ? L10n.t("diag.copied_btn") : L10n.t("diag.btn_copy_router_ai"),
+                        systemImage: copiedKind == .routerAI ? "checkmark" : "sparkles.rectangle.stack"
                     )
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
             }
 
-            HStack(spacing: 8) {
-                envTagBadge(evaluated.localEnvBadge, highlight: !report.local_has_ipv6 || report.local_nat_type == "symmetric")
-                envTagBadge(evaluated.remoteEnvBadge, highlight: !report.remote_has_ipv6 || report.remote_nat_type == "symmetric")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    envTagBadge(evaluated.localEnvBadge, highlight: localWarn)
+                    envTagBadge(evaluated.remoteEnvBadge, highlight: remoteWarn)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    envTagBadge(evaluated.localEnvBadge, highlight: localWarn)
+                    envTagBadge(evaluated.remoteEnvBadge, highlight: remoteWarn)
+                }
             }
 
             Text(L10n.t("diag.router_card_sub"))
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
-            VStack(alignment: .leading, spacing: 5) {
-                guideBulletText(L10n.t("diag.router_tip_1"))
-                guideBulletText(L10n.t("diag.router_tip_2"))
-                guideBulletText(L10n.t("diag.router_tip_3"))
-                guideBulletText(L10n.t("diag.router_tip_4"))
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(["diag.router_tip_1", "diag.router_tip_2", "diag.router_tip_3", "diag.router_tip_4"], id: \.self) { key in
+                    numberedTip(L10n.t(key))
+                }
             }
 
-            Text("💡 " + L10n.t("diag.router_ai_hint"))
-                .font(.system(size: 11.5))
-                .foregroundStyle(Color.accentColor)
-                .padding(.top, 2)
+            guideFooter(L10n.t("diag.router_ai_hint"), tint: .accentColor)
         }
-        .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder(Color.accentColor.opacity(0.24), lineWidth: 1)
-        )
+        .linkDiagCard(tint: .accentColor, strokeOpacity: 0.2, padding: 16)
     }
 
     private func proxyDirectGuideCard(
@@ -1259,30 +1560,20 @@ struct LinkDiagnosticsView: View {
         evaluated: EvaluatedLinkDiagnosis
     ) -> some View {
         let proxyActive = !evaluated.activeProxyBadge.isEmpty
+        let tint: Color = proxyActive ? .orange : .accentColor
         let rulesSnippet = LinkDiagnosisEvaluator.buildProxyDirectRulesSnippet(
             coordURL: state.wanCoordURL,
             relayURL: state.wanRelayURL,
             enablePublicFallback: state.wanEnablePublicFallback
         )
-        return VStack(alignment: .leading, spacing: 9) {
-            HStack(alignment: .center, spacing: 8) {
-                Image(systemName: "arrow.triangle.branch")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(proxyActive ? Color.orange : Color.accentColor)
-                Text(L10n.t("diag.proxy_card_title"))
-                    .font(.system(size: 13.5, weight: .bold))
-                Spacer()
+        return VStack(alignment: .leading, spacing: 12) {
+            guideHeader(icon: "arrow.triangle.branch", tint: tint, title: L10n.t("diag.proxy_card_title")) {
                 Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(rulesSnippet, forType: .string)
-                    copiedProxyRulesToast = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-                        copiedProxyRulesToast = false
-                    }
+                    copyToPasteboard(rulesSnippet, as: .proxyRules)
                 } label: {
                     Label(
-                        copiedProxyRulesToast ? L10n.t("diag.copied_btn") : L10n.t("diag.btn_copy_proxy_rules"),
-                        systemImage: copiedProxyRulesToast ? "checkmark" : "doc.on.clipboard"
+                        copiedKind == .proxyRules ? L10n.t("diag.copied_btn") : L10n.t("diag.btn_copy_proxy_rules"),
+                        systemImage: copiedKind == .proxyRules ? "checkmark" : "doc.on.clipboard"
                     )
                 }
                 .buttonStyle(.bordered)
@@ -1296,16 +1587,11 @@ struct LinkDiagnosticsView: View {
                         relayURL: state.wanRelayURL,
                         enablePublicFallback: state.wanEnablePublicFallback
                     )
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(prompt, forType: .string)
-                    copiedProxyAIToast = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-                        copiedProxyAIToast = false
-                    }
+                    copyToPasteboard(prompt, as: .proxyAI)
                 } label: {
                     Label(
-                        copiedProxyAIToast ? L10n.t("diag.copied_btn") : L10n.t("diag.btn_copy_proxy_ai"),
-                        systemImage: copiedProxyAIToast ? "checkmark" : "sparkles.rectangle.stack"
+                        copiedKind == .proxyAI ? L10n.t("diag.copied_btn") : L10n.t("diag.btn_copy_proxy_ai"),
+                        systemImage: copiedKind == .proxyAI ? "checkmark" : "sparkles.rectangle.stack"
                     )
                 }
                 .buttonStyle(.borderedProminent)
@@ -1323,112 +1609,132 @@ struct LinkDiagnosticsView: View {
 
             Text(rulesSnippet)
                 .font(.system(size: 11, design: .monospaced))
+                .lineSpacing(2)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(9)
-                .background(Color(nsColor: .windowBackgroundColor).opacity(0.85))
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(10)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color(nsColor: .textBackgroundColor).opacity(0.85))
+                )
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
                 )
 
-            Text("💡 " + L10n.t("diag.proxy_ai_hint"))
-                .font(.system(size: 11.5))
-                .foregroundStyle(proxyActive ? Color.orange : Color.accentColor)
+            guideFooter(L10n.t("diag.proxy_ai_hint"), tint: tint)
         }
-        .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .strokeBorder((proxyActive ? Color.orange : Color.primary).opacity(proxyActive ? 0.36 : 0.1), lineWidth: 1)
-        )
+        .linkDiagCard(tint: proxyActive ? .orange : nil, strokeOpacity: 0.34, padding: 16)
     }
 
     private func envTagBadge(_ text: String, highlight: Bool) -> some View {
-        Text(text)
-            .font(.system(size: 11, weight: .semibold))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background((highlight ? Color.orange : Color.green).opacity(0.14))
-            .foregroundStyle(highlight ? Color.orange : Color.green)
-            .clipShape(Capsule())
+        let color: Color = highlight ? .orange : .green
+        return HStack(spacing: 5) {
+            Image(systemName: highlight ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .font(.system(size: 9.5, weight: .semibold))
+            Text(text)
+                .font(.system(size: 11, weight: .semibold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(Capsule().fill(color.opacity(0.12)))
+        .overlay(Capsule().strokeBorder(color.opacity(0.25), lineWidth: 1))
+        .fixedSize()
     }
 
-    private func guideBulletText(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 12))
-            .foregroundStyle(.primary.opacity(0.9))
-            .fixedSize(horizontal: false, vertical: true)
+    /// Renders a localized "1. ..." tip as a number badge with a hanging indent so wrapped lines stay aligned.
+    private func numberedTip(_ text: String) -> some View {
+        let parts = Self.splitNumberPrefix(text)
+        return HStack(alignment: .top, spacing: 9) {
+            ZStack {
+                Circle()
+                    .fill(Color.accentColor.opacity(0.13))
+                Text(parts.number ?? "•")
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.accentColor)
+            }
+            .frame(width: 18, height: 18)
+            Text(parts.body)
+                .font(.system(size: 12))
+                .foregroundStyle(.primary.opacity(0.88))
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 1)
+        }
     }
+
+    private static func splitNumberPrefix(_ text: String) -> (number: String?, body: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        var digits = ""
+        var idx = trimmed.startIndex
+        while idx < trimmed.endIndex, trimmed[idx].isASCII, trimmed[idx].isNumber {
+            digits.append(trimmed[idx])
+            idx = trimmed.index(after: idx)
+        }
+        guard !digits.isEmpty, idx < trimmed.endIndex, [".", "、", ")", "．"].contains(trimmed[idx]) else {
+            return (nil, text)
+        }
+        let body = trimmed[trimmed.index(after: idx)...].trimmingCharacters(in: .whitespaces)
+        return (digits, body)
+    }
+
+    // MARK: Collapsible Technical Metrics
 
     private func technicalDetailsSection(
         report: LinkDiagReportModel,
         liveSnap: VideoStreamTelemetry?
     ) -> some View {
-        DisclosureGroup(isExpanded: $showTechnicalDetails) {
-            VStack(alignment: .leading, spacing: 6) {
-                techRow(L10n.t("diag.tech_protocol"), "\(report.transport_protocol) (\(report.remote_addr))")
-                techRow(
-                    L10n.t("diag.tech_rtt_detail"),
-                    "min \(report.rtt_min_ms) ms / avg \(report.rtt_avg_ms) ms / max \(report.rtt_max_ms) ms (jitter \(report.jitter_ms) ms)"
+        var rows: [(key: String, value: String)] = [
+            (L10n.t("diag.tech_protocol"), "\(report.transport_protocol) (\(report.remote_addr))"),
+            (
+                L10n.t("diag.tech_rtt_detail"),
+                "min \(report.rtt_min_ms) ms / avg \(report.rtt_avg_ms) ms / max \(report.rtt_max_ms) ms (jitter \(report.jitter_ms) ms)"
+            ),
+            (L10n.t("diag.tech_bw_loss"), String(format: "%.1f Mbps · Loss %.1f%%", report.downlink_mbps, report.loss_percent)),
+            (
+                L10n.t("diag.tech_local_env"),
+                "IPv6: \(report.local_has_ipv6 ? "Yes" : "No") · NAT: \(report.local_nat_type) · Remote IPv6: \(report.remote_has_ipv6 ? "Yes" : "No") (\(report.remote_nat_type)) · TUN: \(report.local_tun_detected ? report.local_tun_interface : "None") · Proxy: \(report.local_proxy_detected ? report.local_proxy_detail : "None")"
+            )
+        ]
+        if let snap = liveSnap {
+            rows.append((
+                L10n.t("diag.tech_live_video"),
+                String(
+                    format: "%@ %dx%d (%.2fx) · %d FPS · %.2f Mbps · Decode %.2f ms · MaxGap %d ms",
+                    snap.codecName, snap.encodedWidth, snap.encodedHeight, snap.scaleRatio,
+                    snap.fps, snap.bitrateMbps, snap.avgDecodeMs, snap.maxGapMs
                 )
-                techRow(
-                    L10n.t("diag.tech_bw_loss"),
-                    String(format: "%.1f Mbps · Loss %.1f%%", report.downlink_mbps, report.loss_percent)
-                )
-                techRow(
-                    L10n.t("diag.tech_local_env"),
-                    "IPv6: \(report.local_has_ipv6 ? "Yes" : "No") · NAT: \(report.local_nat_type) · Remote IPv6: \(report.remote_has_ipv6 ? "Yes" : "No") (\(report.remote_nat_type)) · TUN: \(report.local_tun_detected ? report.local_tun_interface : "None") · Proxy: \(report.local_proxy_detected ? report.local_proxy_detail : "None")"
-                )
-                if let snap = liveSnap {
-                    techRow(
-                        L10n.t("diag.tech_live_video"),
-                        String(
-                            format: "%@ %dx%d (%.2fx) · %d FPS · %.2f Mbps · Decode %.2f ms · MaxGap %d ms",
-                            snap.codecName, snap.encodedWidth, snap.encodedHeight, snap.scaleRatio,
-                            snap.fps, snap.bitrateMbps, snap.avgDecodeMs, snap.maxGapMs
-                        )
-                    )
+            ))
+        }
+
+        return DisclosureGroup(isExpanded: $showTechnicalDetails) {
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { idx, row in
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Text(row.key)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 132, alignment: .leading)
+                        Text(row.value)
+                            .font(.system(size: 11, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(idx % 2 == 0 ? Color.primary.opacity(0.035) : Color.clear)
                 }
             }
-            .padding(.top, 8)
+            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(.top, 10)
         } label: {
-            Text(L10n.t("diag.tech_toggle"))
+            Label(L10n.t("diag.tech_toggle"), systemImage: "list.bullet.rectangle")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary)
         }
-        .padding(12)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-    }
-
-    private func techRow(_ key: String, _ val: String) -> some View {
-        HStack {
-            Text(key)
-                .font(.system(size: 11.5))
-                .foregroundStyle(.secondary)
-                .frame(width: 150, alignment: .leading)
-            Text(val)
-                .font(.system(size: 11.5, design: .monospaced))
-                .textSelection(.enabled)
-            Spacer()
-        }
-    }
-
-    private func metricPill(label: String, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(label)
-                .font(.system(size: 10))
-                .foregroundStyle(.secondary)
-            Text(value)
-                .font(.system(size: 12, weight: .bold, design: .monospaced))
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.75))
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .linkDiagCard(padding: 12)
     }
 
     private func channelShortLabel(_ r: LinkDiagReportModel) -> String {

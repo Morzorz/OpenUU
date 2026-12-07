@@ -175,6 +175,48 @@ object RemoteAppActionCode {
     const val FORCE_QUIT_APP = 4
 }
 
+enum class RemoteWindowLayoutMode(
+    val prefValue: String,
+    private val labelKey: String,
+    private val shortLabelKey: String
+) {
+    PRESERVE("preserve", "layout.preserve", "layout.preserve_short"),
+    SNUG_ADAPTIVE("snug", "layout.adaptive", "layout.adaptive_short");
+
+    val label: String get() = L10n.t(labelKey)
+    val shortLabel: String get() = L10n.t(shortLabelKey)
+
+    companion object {
+        fun fromPref(raw: String?): RemoteWindowLayoutMode =
+            entries.firstOrNull { it.prefValue == raw } ?: PRESERVE
+    }
+}
+
+enum class MobileHeightOverflowPolicy(val code: Int, private val labelKey: String) {
+    PROPORTIONAL_FIT(0, "snug.height_proportional"),
+    PRESERVE_WIDTH(1, "snug.height_preserve_width");
+
+    val label: String get() = L10n.t(labelKey)
+
+    companion object {
+        fun fromCode(code: Int): MobileHeightOverflowPolicy =
+            entries.firstOrNull { it.code == code } ?: PROPORTIONAL_FIT
+    }
+}
+
+enum class MobileDisconnectGracePreset(val seconds: Int, private val labelKey: String) {
+    IMMEDIATE(0, "snug.grace_0"),
+    SEC_15(15, "snug.grace_15"),
+    SEC_60(60, "snug.grace_60");
+
+    val label: String get() = L10n.t(labelKey)
+
+    companion object {
+        fun fromSeconds(sec: Int): MobileDisconnectGracePreset =
+            entries.firstOrNull { it.seconds == sec } ?: SEC_15
+    }
+}
+
 enum class TouchMode(
     val prefValue: String,
     private val labelKey: String,

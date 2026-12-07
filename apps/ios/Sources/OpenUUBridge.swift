@@ -662,7 +662,12 @@ final class OpenUUBridge: @unchecked Sendable {
         targetWindowID: UInt32 = 0,
         fontZoomDelta: Int32 = 0,
         hasDefaultZoomOverride: Bool = false,
-        defaultZoomSteps: Int32 = 2
+        defaultZoomSteps: Int32 = 2,
+        heightOverflowPolicy: UInt32 = 0,
+        deferRestoreUntilDisconnect: Bool = false,
+        hasDisconnectGraceOverride: Bool = false,
+        disconnectGraceSecs: UInt32 = 15,
+        forceRestoreAll: Bool = false
     ) {
         deviceKind.withCString { kindPtr in
             _ = openuu_send_mobile_viewport(
@@ -676,7 +681,12 @@ final class OpenUUBridge: @unchecked Sendable {
                 targetWindowID,
                 fontZoomDelta,
                 hasDefaultZoomOverride,
-                defaultZoomSteps
+                defaultZoomSteps,
+                heightOverflowPolicy,
+                deferRestoreUntilDisconnect,
+                hasDisconnectGraceOverride,
+                disconnectGraceSecs,
+                forceRestoreAll
             )
         }
     }
