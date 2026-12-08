@@ -4,73 +4,7 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
-## [v0.9.5-exp.3] - 2026-12-08 (Beta)
-
-### English
-
-#### 🔄 Platform-Aware Update Prompts (macOS, Android, iOS)
-- **Skip Irrelevant Platform Updates (`AppUpdater.swift`, `AppUpdater.kt`, `MobileAppUpdater.swift`)**:
-  - Aligned macOS, Android, and iOS update detection with Windows so `hasUpdate` only triggers when the target release actually includes an installer/package for the current platform—preventing false update popups on single-platform Beta releases.
-
-#### 🛠️ Fix Windows Network & Logs Custom WAN Config Reset (#11)
-- **Unsaved Form Dirty Guard (`MainWindow.xaml`, `MainWindow.xaml.cs`)**:
-  - Added a `_wanFormDirty` flag across all 5 WAN configuration controls (`WanCoordBox`, `WanRelayBox`, `WanTokenBox`, `WanFallbackCheck`, `WanInsecureCheck`) so background UI refreshes (`SyncAllFromState()`) no longer overwrite unsaved edits when switching focus or clicking Save.
-  - Captured all 5 control values atomically before writing to state and persisting on Save.
-
-#### ✨ Included from `v0.9.5-exp.2` / `v0.9.5-exp.1`
-- Removed the redundant standalone direct-port box from macOS & Windows Home Quick Connect (`host:port` remains supported).
-- Dual-architecture macOS releases (`arm64` + `x86_64`, #8) and Windows `ProxyWindow` drag/resize & cross-monitor DPI fix (#3).
-
-### 简体中文
-
-#### 🔄 跨端更新提示按平台安装包精准触发（macOS / Android / iOS）
-- **无本平台安装包时不弹窗（`AppUpdater.swift`、`AppUpdater.kt`、`MobileAppUpdater.swift`）**：
-  - 将 macOS、Android、iOS 三端更新检测逻辑与 Windows 对齐，仅当目标 Release 包含当前平台对应的安装包时才判定为有更新，避免单端 Beta 发布时误向无关平台弹窗。
-
-#### 🛠️ 修复 Windows「网络与日志」自建 Coord / Relay / Token 自动回弹无法保存（#11）
-- **网络配置表单脏状态保护（`MainWindow.xaml`、`MainWindow.xaml.cs`）**：
-  - 为 5 个网络配置控件（Coord / Relay / Token 输入框及两个开关）引入 `_wanFormDirty` 脏标记，用户编辑期间后台 `SyncAllFromState()` 不再覆写未保存内容，防止切换输入框或点击保存时内容回弹为官方默认值。
-  - 点击「保存网络配置」时先一次性读取全部 5 个控件值，再统一写入状态并持久化。
-
-#### ✨ 承接 `v0.9.5-exp.2` / `v0.9.5-exp.1` 更新
-- 移除 macOS 与 Windows 首页快速连接冗余端口输入框（直连仍支持 `域名:端口` / `IP:端口`）。
-- macOS 双架构打包（`arm64` + `x86_64`，#8）及 Windows `ProxyWindow` 拖拽缩放与跨屏 DPI 变形修复（#3）。
-
----
-
-## [v0.9.5-exp.2] - 2026-12-08 (Beta)
-
-### English
-
-#### ✨ Streamlined Home Quick Connect UI (macOS & Windows)
-- **Removed Redundant Direct Port Box (`WorkspaceMainView.swift`, `OpenUUApp.swift`, `MainWindow.xaml`, `MainWindow.xaml.cs`, `AppState.cs`)**:
-  - Removed the legacy standalone port input box from the macOS and Windows Home Quick Connect card so the password field spans the full width, matching iOS and Android.
-  - Direct connections default to UDP `39481`, while custom port-forwarded IP/DDNS targets continue to work seamlessly via `host:port` (or saved Device Book entries).
-
-#### 🍎 macOS Dual-Architecture Release Packaging (#8)
-- **Apple Silicon (`arm64`) + Intel (`x86_64`) DMGs**:
-  - Updated macOS build and release packaging to produce both `OpenUU-v0.9.5-exp.2-macOS-arm64.dmg` and `OpenUU-v0.9.5-exp.2-macOS-x86_64.dmg`.
-
-#### 🪟 Fix Windows Remote Window Deformation on Drag/Resize End & Cross-Monitor DPI Switch (#3)
-- Included from `v0.9.5-exp.1`: Win32 `WM_ENTERSIZEMOVE` / `WM_EXITSIZEMOVE` / `WM_DPICHANGED` lifecycle guard and per-monitor DPI-aware work area bounds on `ProxyWindow`.
-
-### 简体中文
-
-#### ✨ 精简首页快速连接界面（macOS & Windows）
-- **移除首页冗余端口输入框（`WorkspaceMainView.swift`、`OpenUUApp.swift`、`MainWindow.xaml`、`MainWindow.xaml.cs`、`AppState.cs`）**：
-  - 移除 macOS 和 Windows 首页「快速连接」卡片中的历史遗留独立端口输入框，密码框拉满整行，与 iOS / Android 保持一致。
-  - 直连默认使用 UDP `39481`，需要连接自定义外网映射端口时可直接在地址框输入 `域名:端口` / `IP:端口`，或通过设备列表保存与编辑端口。
-
-#### 🍎 macOS 双架构同步打包（#8）
-- **Apple Silicon (`arm64`) + Intel (`x86_64`) 双安装包**：
-  - 同步构建并发布 `OpenUU-v0.9.5-exp.2-macOS-arm64.dmg` 与 `OpenUU-v0.9.5-exp.2-macOS-x86_64.dmg`。
-
-#### 🪟 修复 Windows 远程窗口拖拽/缩放松手变形与跨显示器 DPI 切换异常（#3）
-- 承接 `v0.9.5-exp.1` 修复：在 `ProxyWindow` 中接入 Win32 `WM_ENTERSIZEMOVE` / `WM_EXITSIZEMOVE` / `WM_DPICHANGED` 生命周期保护及多显示器独立 DPI 工作区边界计算。
-
----
-
-## [v0.9.5-exp.1] - 2026-12-08 (Beta)
+## [v0.9.5] - 2026-12-08
 
 ### English
 
@@ -81,6 +15,21 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 - **Per-Monitor DPI-Aware Work Area Bounds (`ProxyWindow.xaml.cs`)**:
   - Updated `ScheduleAspectSettleFallback` to clamp against the active monitor's DIP work area (`Screen.FromHandle(_hwnd).WorkingArea` scaled by per-window DPI) instead of the primary monitor's `SystemParameters.WorkArea`, preventing multi-monitor size clamping distortion.
 
+#### 🛠️ Fix Windows Network & Logs Custom WAN Config Reset (#11)
+- **Unsaved Form Dirty Guard (`MainWindow.xaml`, `MainWindow.xaml.cs`)**:
+  - Added a `_wanFormDirty` flag across all 5 WAN configuration controls (`WanCoordBox`, `WanRelayBox`, `WanTokenBox`, `WanFallbackCheck`, `WanInsecureCheck`) so background UI refreshes (`SyncAllFromState()`) no longer overwrite unsaved edits when switching focus or clicking Save.
+  - Captured all 5 control values atomically before writing to state and persisting on Save.
+
+#### 🔄 Platform-Aware Update Prompts (macOS, Android, iOS)
+- **Skip Irrelevant Platform Updates (`AppUpdater.swift`, `AppUpdater.kt`, `MobileAppUpdater.swift`)**:
+  - Aligned macOS, Android, and iOS update detection with Windows so `hasUpdate` only triggers when the target release actually includes an installer/package for the current platform—preventing false update popups on single-platform releases.
+
+#### ✨ Streamlined Home Quick Connect UI & macOS Dual-Arch Packaging (#8)
+- **Removed Redundant Direct Port Box (`WorkspaceMainView.swift`, `OpenUUApp.swift`, `MainWindow.xaml`, `MainWindow.xaml.cs`, `AppState.cs`)**:
+  - Removed the legacy standalone port input box from the macOS and Windows Home Quick Connect card so the password field spans the full width, matching iOS and Android (`host:port` direct connect remains supported).
+- **Apple Silicon (`arm64`) + Intel (`x86_64`) DMGs**:
+  - Built and published both `OpenUU-v0.9.5-macOS-arm64.dmg` and `OpenUU-v0.9.5-macOS-x86_64.dmg`.
+
 ### 简体中文
 
 #### 🪟 修复 Windows 远程窗口拖拽/缩放松手变形与跨显示器 DPI 切换异常（#3）
@@ -89,6 +38,21 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
   - 在跨屏幕触发 `WM_DPICHANGED` 或处于最大化/最小化非普通窗口状态时，自动忽略瞬态 `SizeChanged` 事件并取消待执行的比例校准任务，避免向远端误发错误尺寸。
 - **多显示器独立 DPI 工作区边界计算（`ProxyWindow.xaml.cs`）**：
   - 将比例校准中的工作区上限从主屏幕 `SystemParameters.WorkArea` 升级为当前窗口所在显示器的逻辑 DIP 工作区（`Screen.FromHandle(_hwnd).WorkingArea` 结合窗口实时 DPI 换算），解决副屏不同分辨率/缩放比下被主屏尺寸错误截断变形的问题。
+
+#### 🛠️ 修复 Windows「网络与日志」自建 Coord / Relay / Token 自动回弹无法保存（#11）
+- **网络配置表单脏状态保护（`MainWindow.xaml`、`MainWindow.xaml.cs`）**：
+  - 为 5 个网络配置控件（Coord / Relay / Token 输入框及两个开关）引入 `_wanFormDirty` 脏标记，用户编辑期间后台 `SyncAllFromState()` 不再覆写未保存内容，防止切换输入框或点击保存时内容回弹为官方默认值。
+  - 点击「保存网络配置」时先一次性读取全部 5 个控件值，再统一写入状态并持久化。
+
+#### 🔄 跨端更新提示按平台安装包精准触发（macOS / Android / iOS）
+- **无本平台安装包时不弹窗（`AppUpdater.swift`、`AppUpdater.kt`、`MobileAppUpdater.swift`）**：
+  - 将 macOS、Android、iOS 三端更新检测逻辑与 Windows 对齐，仅当目标 Release 包含当前平台对应的安装包时才判定为有更新，避免单端发布时误向无关平台弹窗。
+
+#### ✨ 精简首页快速连接界面 & macOS 双架构同步打包（#8）
+- **移除首页冗余端口输入框（`WorkspaceMainView.swift`、`OpenUUApp.swift`、`MainWindow.xaml`、`MainWindow.xaml.cs`、`AppState.cs`）**：
+  - 移除 macOS 与 Windows 首页「快速连接」卡片中的历史遗留独立端口输入框，密码框拉满整行，与 iOS / Android 保持一致（直连仍支持 `域名:端口` / `IP:端口`）。
+- **Apple Silicon (`arm64`) + Intel (`x86_64`) 双安装包**：
+  - 同步构建并发布 `OpenUU-v0.9.5-macOS-arm64.dmg` 与 `OpenUU-v0.9.5-macOS-x86_64.dmg`。
 
 ---
 
