@@ -1806,7 +1806,8 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         deltaX: Float,
         deltaY: Float,
         scrollPhase: Int = 0,
-        momentumPhase: Int = 0
+        momentumPhase: Int = 0,
+        isContinuous: Boolean = true
     ) {
         if (runtimeHandle == 0L || popoverWindowId == 0) return
         OpenUUNativeBridge.nativeSendScrollEventPhased(
@@ -1816,7 +1817,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
             ly,
             deltaX,
             deltaY,
-            true,
+            isContinuous,
             _stickyModifiers.value,
             scrollPhase,
             momentumPhase
@@ -1926,7 +1927,8 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
         deltaX: Float,
         deltaY: Float,
         scrollPhase: Int = 0,
-        momentumPhase: Int = 0
+        momentumPhase: Int = 0,
+        isContinuous: Boolean = true
     ) {
         if (runtimeHandle == 0L) return
         val (parentW, parentH) = currentLogicalSize()
@@ -1949,7 +1951,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
                 rawPy - hitPopover.relY,
                 deltaX,
                 deltaY,
-                true,
+                isContinuous,
                 mods,
                 scrollPhase,
                 momentumPhase
@@ -1957,7 +1959,7 @@ class OpenUUViewModel(application: Application) : AndroidViewModel(application),
             return
         }
 
-        sendScrollLogical(px, py, deltaX, deltaY, true, mods, scrollPhase, momentumPhase)
+        sendScrollLogical(px, py, deltaX, deltaY, isContinuous, mods, scrollPhase, momentumPhase)
     }
 
     fun sendScrollLogical(

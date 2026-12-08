@@ -4,6 +4,34 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.9.3-exp.1] - 2026-12-08 (Beta)
+
+### English
+
+#### 🖱️ Android Physical Mouse Wheel & Hover Support (#7)
+- **Physical Mouse Wheel Scrolling (`RemoteWorkspaceView.kt`, `MouseWheelScrollAccumulator.kt`, `OpenUUViewModel.kt`)**:
+  - Added a dedicated `PointerEventType.Scroll` handler on the Android remote workspace overlay so USB/Bluetooth mouse wheels scroll remote macOS/Windows content instead of being dropped by the touch-first gesture detector.
+  - Converts Compose scroll deltas into discrete line units (`isContinuous = false`) with correct vertical and horizontal axis sign mapping, fractional accumulation for high-resolution wheels, 12 ms burst coalescing/clamping, and existing floating popover hit-testing (anchored at the pointer in Direct/Snug Touch modes or at the remote cursor in Trackpad mode).
+  - Brakes active Snug touch momentum cleanly when a wheel event arrives.
+- **Physical Mouse Hover Movement (`RemoteWorkspaceView.kt`)**:
+  - Forwarded unpressed `PointerType.Mouse` `PointerEventType.Move` events (throttled to ~60 Hz) as remote `MOUSE_MOVE` events, and synced cursor position + viewport auto-pan in Trackpad mode.
+- **Unit Tests**:
+  - Added `MouseWheelScrollAccumulatorTest` covering vertical/horizontal sign conventions, fractional wheel accumulation, burst coalescing/clamping, direction reversal, and stale timeout reset.
+
+### 简体中文
+
+#### 🖱️ 安卓端物理鼠标滚轮与悬停移动支持（#7）
+- **物理鼠标滚轮滚动（`RemoteWorkspaceView.kt`、`MouseWheelScrollAccumulator.kt`、`OpenUUViewModel.kt`）**：
+  - 在安卓远程画面手势层新增独立的 `PointerEventType.Scroll` 监听，修复外接 USB/蓝牙鼠标滚轮事件此前被触控手势层丢弃的问题。
+  - 将 Compose 滚轮增量按正确方向映射为非连续行单位（`isContinuous = false`），同时支持纵向与横向滚动、高分辨率小数滚轮累加、12 ms 合并限幅，并复用现有浮窗（Popover）命中逻辑（直点/Snug 模式以指针位置为锚点，触控板模式以远端光标为锚点）。
+  - 滚轮触发时自动刹停当前可能正在进行的 Snug 触摸惯性滚动。
+- **物理鼠标悬停移动（`RemoteWorkspaceView.kt`）**：
+  - 支持将未按下状态下的 `PointerType.Mouse` 悬停移动（约 60 Hz 节流）转发为远端 `MOUSE_MOVE`，并在触控板模式下同步更新远端光标位置与自动平移。
+- **单元测试**：
+  - 新增 `MouseWheelScrollAccumulatorTest`，覆盖纵/横向符号约定、高分辨率小数累加、快速滚动合并限幅、方向反转与超时重置。
+
+---
+
 ## [v0.9.1] - 2026-12-08
 
 ### English

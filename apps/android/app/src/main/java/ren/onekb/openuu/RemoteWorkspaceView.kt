@@ -149,8 +149,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
@@ -3218,7 +3220,8 @@ private fun RemoteVideoCanvas(
             dx: Float,
             dy: Float,
             scrollPhase: Int = 0,
-            momentumPhase: Int = 0
+            momentumPhase: Int = 0,
+            isContinuous: Boolean = true
         ) {
             val hit = currentPlacedPopovers.asReversed().firstOrNull { p ->
                 n.x >= p.normLeft && n.x <= p.normRight && n.y >= p.normTop && n.y <= p.normBottom
@@ -3226,10 +3229,19 @@ private fun RemoteVideoCanvas(
             if (hit != null) {
                 val lx = ((n.x - hit.normLeft) / (hit.normRight - hit.normLeft).coerceAtLeast(0.0001f)) * hit.item.width
                 val ly = ((n.y - hit.normTop) / (hit.normBottom - hit.normTop).coerceAtLeast(0.0001f)) * hit.item.height
-                viewModel.sendPopoverScrollDirect(hit.item.windowId, lx, ly, dx, dy, scrollPhase, momentumPhase)
+                viewModel.sendPopoverScrollDirect(
+                    hit.item.windowId,
+                    lx,
+                    ly,
+                    dx,
+                    dy,
+                    scrollPhase,
+                    momentumPhase,
+                    isContinuous
+                )
                 return
             }
-            viewModel.sendScrollNormalized(n.x, n.y, dx, dy, scrollPhase, momentumPhase)
+            viewModel.sendScrollNormalized(n.x, n.y, dx, dy, scrollPhase, momentumPhase, isContinuous)
         }
 
         val gestureScope = rememberCoroutineScope()
@@ -3412,10 +3424,96 @@ private fun RemoteVideoCanvas(
             }
         }
 
-        // Unified Multi-Touch Gesture Overlay
+        // Unified Multi-Touch Gesture Overlay + Physical Mouse Wheel & Hover Input
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .pointerInput(touchMode, activeWindowId) {
+                    coroutineScope {
+                        val wheelAccumulator = MouseWheelScrollAccumulator()
+                        var wheelFlushJob: Job? = null
+                        var latestWheelAnchor = Offset(0.5f, 0.5f)
+                        var lastHoverMoveMs = 0L
+
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                when (event.type) {
+                                    PointerEventType.Scroll -> {
+                                        val firstChange = event.changes.firstOrNull() ?: continue
+                                        stopMomentum(emitEnd = true)
+
+                                        var rawDx = 0f
+                                        var rawDy = 0f
+                                        for (change in event.changes) {
+                                            rawDx += change.scrollDelta.x
+                                            rawDy += change.scrollDelta.y
+                                            change.consume()
+                                        }
+                                        if (rawDx == 0f && rawDy == 0f) continue
+
+                                        latestWheelAnchor = if (touchMode == TouchMode.TRACKPAD) {
+                                            viewModel.cursorPos.value
+                                        } else {
+                                            screenToNormalized(firstChange.position)
+                                        }
+
+                                        val nowMs = System.currentTimeMillis()
+                                        wheelAccumulator.add(rawDx, rawDy, nowMs)
+                                        val ready = wheelAccumulator.drainReady(nowMs, force = false)
+                                        if (ready != null) {
+                                            wheelFlushJob?.cancel()
+                                            wheelFlushJob = null
+                                            dispatchScrollEvent(
+                                                latestWheelAnchor,
+                                                ready.deltaX,
+                                                ready.deltaY,
+                                                scrollPhase = 0,
+                                                momentumPhase = 0,
+                                                isContinuous = false
+                                            )
+                                        } else if (wheelAccumulator.hasWholeLinePending() && wheelFlushJob?.isActive != true) {
+                                            val waitMs = wheelAccumulator.remainingFlushDelayMs(nowMs)
+                                            wheelFlushJob = launch {
+                                                if (waitMs > 0L) delay(waitMs)
+                                                val flushNow = System.currentTimeMillis()
+                                                val pending = wheelAccumulator.drainReady(flushNow, force = true)
+                                                if (pending != null) {
+                                                    dispatchScrollEvent(
+                                                        latestWheelAnchor,
+                                                        pending.deltaX,
+                                                        pending.deltaY,
+                                                        scrollPhase = 0,
+                                                        momentumPhase = 0,
+                                                        isContinuous = false
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    PointerEventType.Move -> {
+                                        if (event.changes.any { it.pressed }) continue
+                                        val mouseChange = event.changes.firstOrNull { it.type == PointerType.Mouse }
+                                            ?: continue
+                                        val nowMs = System.currentTimeMillis()
+                                        if (nowMs - lastHoverMoveMs < 16L) continue
+                                        lastHoverMoveMs = nowMs
+
+                                        val n = screenToNormalized(mouseChange.position)
+                                        if (touchMode == TouchMode.TRACKPAD) {
+                                            viewModel.updateCursorPos(n)
+                                            autoPanForTrackpadCursor(n)
+                                        }
+                                        dispatchMouseEvent(n, MOUSE_MOVE, BUTTON_LEFT, 0)
+                                    }
+
+                                    else -> Unit
+                                }
+                            }
+                        }
+                    }
+                }
                 .pointerInput(touchMode, activeWindowId) {
                     detectRemoteWorkspaceGestures(
                         touchMode = touchMode,
