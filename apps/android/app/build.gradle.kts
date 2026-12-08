@@ -19,8 +19,8 @@ android {
         applicationId = "ren.onekb.openuu"
         minSdk = 26
         targetSdk = 35
-        versionCode = 900
-        versionName = "0.9.0"
+        versionCode = 903
+        versionName = "0.9.3"
 
         ndk {
             abiFilters += openuuAbis
@@ -94,4 +94,5 @@ dependencies {
     implementation("org.rustls:rustls-platform-verifier:0.2.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+    testImplementation("junit:junit:4.13.2")
 }

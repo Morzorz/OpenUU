@@ -25,7 +25,9 @@
    - **GitHub Release body & `CHANGELOG.md`**: Include a clear `### English` section and a clear `### 简体中文` section covering the same changes accurately.
    - Keep `CHANGELOG.md` and the published GitHub Release notes in sync.
 
-## Website Deployment (`deploy/cloudflare-worker`)
+## Website & Release Mirror Deployment (`deploy/cloudflare-worker`)
 
-- When modifying static files in `deploy/cloudflare-worker/public/` (`styles.css`, `app.js`, `i18n.js`, or `i18n/*.json`), bump the `?v=...` cache-busting query string in both `deploy/cloudflare-worker/public/index.html` and `I18N_ASSET_VER` in `deploy/cloudflare-worker/public/i18n.js`.
+- **Do NOT delete `openuu.1kb.ren` DNS records or switch back to `custom_domain = true`**: `openuu.1kb.ren` routes traffic (website, `/health`, coordination service) to the Hong Kong origin server behind Cloudflare proxy. `deploy/cloudflare-worker/wrangler.toml` must keep path-only Workers Routes (`/v1/latest-release*`, `/v1/download/*`, `/v1/r2/*` on `zone_name = "1kb.ren"`) so the Hong Kong server remains untouched.
+- **Sync every new GitHub Release to Cloudflare R2**: After publishing a release (`vX.Y.Z`), run `./scripts/sync-release-r2.sh vX.Y.Z` to upload all release artifacts (including Windows installers) to the `openuu-releases` R2 bucket so `/v1/latest-release` serves all three mirrors (`r2`, `cf_proxy`, `github`).
+- When modifying static files in `deploy/cloudflare-worker/public/` (`styles.css`, `app.js`, `i18n.js`, or `i18n/*.json`), bump the `?v=...` cache-busting query string in both `deploy/cloudflare-worker/public/index.html` and `I18N_ASSET_VER` in `deploy/cloudflare-worker/public/i18n.js`, and sync `deploy/cloudflare-worker/public/` to the Hong Kong server so `https://openuu.1kb.ren/` serves the updated frontend.
 - Always run `./node_modules/.bin/wrangler deploy --dry-run` before `./node_modules/.bin/wrangler deploy`.

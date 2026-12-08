@@ -66,8 +66,8 @@ function jsonResponse(body, status = 200) {
     headers: {
       "content-type": "application/json; charset=utf-8",
       "access-control-allow-origin": "*",
-      "access-control-allow-methods": "GET, POST, OPTIONS",
-      "access-control-allow-headers": "content-type, x-openuu-pin-proof",
+      "access-control-allow-methods": "GET, HEAD, POST, OPTIONS",
+      "access-control-allow-headers": "content-type, x-openuu-pin-proof, range",
     },
   });
 }
@@ -668,7 +668,189 @@ function compareSemver(aRaw, bRaw) {
   return 0;
 }
 
-async function handleLatestRelease(reqUrl) {
+const SAFE_TAG_RE = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const SAFE_ASSET_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/;
+
+function parseReleaseAssetPath(subpath) {
+  const parts = subpath.split("/").filter(Boolean);
+  if (parts.length !== 2) return null;
+  let tag, name;
+  try {
+    tag = decodeURIComponent(parts[0]);
+    name = decodeURIComponent(parts[1]);
+  } catch {
+    return null;
+  }
+  if (!SAFE_TAG_RE.test(tag) || !SAFE_ASSET_RE.test(name) || name.includes("..")) {
+    return null;
+  }
+  return { tag, name };
+}
+
+function guessAssetContentType(name) {
+  const lower = name.toLowerCase();
+  if (lower.endsWith(".dmg")) return "application/x-apple-diskimage";
+  if (lower.endsWith(".exe")) return "application/vnd.microsoft.portable-executable";
+  if (lower.endsWith(".msi")) return "application/x-msi";
+  if (lower.endsWith(".zip")) return "application/zip";
+  if (lower.endsWith(".apk")) return "application/vnd.android.package-archive";
+  if (lower.endsWith(".txt")) return "text/plain; charset=utf-8";
+  return "application/octet-stream";
+}
+
+function applyDownloadHeaders(headers, name, mirrorId) {
+  if (!headers.has("content-type")) {
+    headers.set("content-type", guessAssetContentType(name));
+  }
+  headers.set("content-disposition", `attachment; filename="${name}"`);
+  headers.set("cache-control", "public, max-age=31536000, immutable");
+  headers.set("accept-ranges", "bytes");
+  headers.set("access-control-allow-origin", "*");
+  headers.set("access-control-allow-methods", "GET, HEAD, OPTIONS");
+  headers.set("access-control-allow-headers", "range, if-none-match, if-modified-since");
+  headers.set(
+    "access-control-expose-headers",
+    "content-length, content-range, accept-ranges, etag, x-openuu-mirror"
+  );
+  headers.set("x-openuu-mirror", mirrorId);
+}
+
+async function handleDownloadProxy(request, subpath) {
+  const parsed = parseReleaseAssetPath(subpath);
+  if (!parsed) {
+    return jsonResponse({ error: "invalid_release_asset_path" }, 400);
+  }
+  const { tag, name } = parsed;
+  const ghUrl = `https://github.com/onekb/OpenUU/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
+
+  const reqHeaders = new Headers({
+    "User-Agent": "OpenUU-Coord-Worker/0.9.3",
+  });
+  for (const h of ["range", "if-none-match", "if-modified-since"]) {
+    const val = request.headers.get(h);
+    if (val) reqHeaders.set(h, val);
+  }
+
+  let upstream;
+  try {
+    upstream = await fetch(ghUrl, {
+      method: request.method === "HEAD" ? "HEAD" : "GET",
+      headers: reqHeaders,
+      redirect: "follow",
+      cf: {
+        cacheEverything: true,
+        cacheTtlByStatus: {
+          "200-299": 2592000,
+          "404": 60,
+        },
+      },
+    });
+  } catch (e) {
+    return jsonResponse({ error: `proxy_fetch_failed: ${String(e?.message || e)}` }, 502);
+  }
+
+  if (upstream.status === 404) {
+    return jsonResponse({ error: "asset_not_found" }, 404);
+  }
+  if (!upstream.ok && upstream.status !== 206 && upstream.status !== 304) {
+    return jsonResponse({ error: `github_upstream_${upstream.status}` }, 502);
+  }
+
+  const outHeaders = new Headers();
+  for (const h of [
+    "content-type",
+    "content-length",
+    "content-range",
+    "accept-ranges",
+    "etag",
+    "last-modified",
+  ]) {
+    const val = upstream.headers.get(h);
+    if (val) outHeaders.set(h, val);
+  }
+  applyDownloadHeaders(outHeaders, name, "cf_proxy");
+
+  return new Response(request.method === "HEAD" ? null : upstream.body, {
+    status: upstream.status,
+    headers: outHeaders,
+  });
+}
+
+async function handleR2Download(request, subpath, env, ctx) {
+  if (!env.RELEASES_R2) {
+    return jsonResponse({ error: "r2_not_configured" }, 503);
+  }
+  const parsed = parseReleaseAssetPath(subpath);
+  if (!parsed) {
+    return jsonResponse({ error: "invalid_release_asset_path" }, 400);
+  }
+  const { tag, name } = parsed;
+  const key = `${tag}/${name}`;
+
+  if (request.method === "HEAD") {
+    const head = await env.RELEASES_R2.head(key);
+    if (!head) {
+      return jsonResponse({ error: "asset_not_found_in_r2" }, 404);
+    }
+    const headers = new Headers();
+    head.writeHttpMetadata(headers);
+    headers.set("content-length", String(head.size));
+    if (head.httpEtag) headers.set("etag", head.httpEtag);
+    applyDownloadHeaders(headers, name, "r2");
+    return new Response(null, { status: 200, headers });
+  }
+
+  const hasRange = request.headers.has("range");
+  const cache = caches.default;
+  const cacheKey = new Request(request.url, { method: "GET" });
+
+  if (!hasRange) {
+    const cached = await cache.match(cacheKey);
+    if (cached) return cached;
+  }
+
+  const obj = await env.RELEASES_R2.get(
+    key,
+    hasRange ? { range: request.headers } : undefined
+  );
+  if (!obj) {
+    return jsonResponse({ error: "asset_not_found_in_r2" }, 404);
+  }
+
+  const headers = new Headers();
+  obj.writeHttpMetadata(headers);
+  if (obj.httpEtag) headers.set("etag", obj.httpEtag);
+
+  let status = 200;
+  if (hasRange && obj.range) {
+    let offset = 0;
+    let length = obj.size;
+    if (typeof obj.range.suffix === "number") {
+      length = Math.min(obj.size, obj.range.suffix);
+      offset = obj.size - length;
+    } else {
+      offset = obj.range.offset ?? 0;
+      length = obj.range.length ?? Math.max(0, obj.size - offset);
+    }
+    const end = Math.max(offset, offset + length - 1);
+    headers.set("content-range", `bytes ${offset}-${end}/${obj.size}`);
+    headers.set("content-length", String(length));
+    status = 206;
+  } else {
+    headers.set("content-length", String(obj.size));
+  }
+
+  applyDownloadHeaders(headers, name, "r2");
+  const resp = new Response(obj.body, { status, headers });
+
+  if (!hasRange && status === 200 && obj.size <= 128 * 1024 * 1024 && ctx?.waitUntil) {
+    ctx.waitUntil(cache.put(cacheKey, resp.clone()));
+  }
+
+  return resp;
+}
+
+async function handleLatestRelease(reqUrl, env) {
   try {
     const forceRefresh = reqUrl?.searchParams?.get("refresh") === "1";
     const rawChannel = (reqUrl?.searchParams?.get("channel") || "stable").trim().toLowerCase();
@@ -681,7 +863,7 @@ async function handleLatestRelease(reqUrl) {
     const upstream = await fetch(ghUrl, {
       headers: {
         Accept: "application/vnd.github+json",
-        "User-Agent": "OpenUU-Coord-Worker/0.9.0",
+        "User-Agent": "OpenUU-Coord-Worker/0.9.3",
       },
       cf: {
         cacheEverything: !forceRefresh,
@@ -706,18 +888,68 @@ async function handleLatestRelease(reqUrl) {
     } else {
       rel = payload;
     }
-    const assets = Array.isArray(rel.assets)
-      ? rel.assets.map((a) => ({
-          name: String(a.name || ""),
+
+    const tagName = String(rel.tag_name || "").trim();
+    const origin = reqUrl?.origin || "https://openuu.1kb.ren";
+    const r2PublicBase = String(env?.R2_PUBLIC_BASE_URL || "").replace(/\/+$/, "");
+    const rawAssets = Array.isArray(rel.assets) ? rel.assets : [];
+
+    const assets = await Promise.all(
+      rawAssets.map(async (a) => {
+        const name = String(a.name || "");
+        const githubUrl = String(a.browser_download_url || "");
+        const mirrors = [];
+
+        if (tagName && name && SAFE_TAG_RE.test(tagName) && SAFE_ASSET_RE.test(name)) {
+          const encTag = encodeURIComponent(tagName);
+          const encName = encodeURIComponent(name);
+          let hasR2 = false;
+          if (env?.RELEASES_R2) {
+            try {
+              hasR2 = Boolean(await env.RELEASES_R2.head(`${tagName}/${name}`));
+            } catch {
+              hasR2 = false;
+            }
+          }
+          if (hasR2) {
+            mirrors.push({
+              id: "r2",
+              label: "Cloudflare R2",
+              url: r2PublicBase
+                ? `${r2PublicBase}/${encTag}/${encName}`
+                : `${origin}/v1/r2/${encTag}/${encName}`,
+            });
+          }
+          mirrors.push({
+            id: "cf_proxy",
+            label: "Cloudflare CDN",
+            url: `${origin}/v1/download/${encTag}/${encName}`,
+          });
+        }
+
+        if (githubUrl) {
+          mirrors.push({
+            id: "github",
+            label: "GitHub",
+            url: githubUrl,
+          });
+        }
+
+        return {
+          name,
           size: Number(a.size || 0),
-          browser_download_url: String(a.browser_download_url || ""),
+          browser_download_url: mirrors[0]?.url || githubUrl,
+          github_download_url: githubUrl,
+          download_urls: mirrors,
           digest: a.digest ? String(a.digest) : null,
-        }))
-      : [];
+        };
+      })
+    );
+
     return new Response(
       JSON.stringify({
         channel,
-        tag_name: String(rel.tag_name || ""),
+        tag_name: tagName,
         name: String(rel.name || ""),
         body: String(rel.body || ""),
         html_url: String(rel.html_url || "https://github.com/onekb/OpenUU/releases/latest"),
@@ -741,7 +973,7 @@ async function handleLatestRelease(reqUrl) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     if (request.method === "OPTIONS") {
       return jsonResponse({}, 204);
     }
@@ -754,7 +986,15 @@ export default {
     }
 
     if (request.method === "GET" && path === "/v1/latest-release") {
-      return handleLatestRelease(url);
+      return handleLatestRelease(url, env);
+    }
+
+    if ((request.method === "GET" || request.method === "HEAD") && path.startsWith("/v1/download/")) {
+      return handleDownloadProxy(request, path.slice("/v1/download/".length));
+    }
+
+    if ((request.method === "GET" || request.method === "HEAD") && path.startsWith("/v1/r2/")) {
+      return handleR2Download(request, path.slice("/v1/r2/".length), env, ctx);
     }
 
     if (request.method === "POST" && path === "/v1/register") {

@@ -34,7 +34,7 @@
   <meta property="og:image" content="https://openuu.1kb.ren/assets/single-window-mode.webp" />
   <meta name="twitter:card" content="summary_large_image" />
 
-  <link rel="stylesheet" href="/styles.css?v=20261207-1" />
+  <link rel="stylesheet" href="/styles.css?v=20261207-3" />
 </head>
 <body>
   <!-- ========================================================================
@@ -138,7 +138,7 @@
           <a
             id="hero-dl-btn"
             data-dl-role="macos"
-            href="https://github.com/onekb/OpenUU/releases/download/v0.9.0/OpenUU-v0.9.0-macOS-arm64.dmg"
+            href="https://github.com/onekb/OpenUU/releases/download/v0.9.3/OpenUU-v0.9.3-macOS-arm64.dmg"
             class="btn btn-lg btn-primary"
           >
             <span id="hero-dl-label">免费下载 Mac 版</span>
@@ -158,7 +158,7 @@
           <i aria-hidden="true">·</i>
           <span data-i18n="hero.r3">支持 10 种语言</span>
           <i aria-hidden="true">·</i>
-          <span class="ver-tag"><span data-i18n="hero.ver_prefix">当前版本 </span><b data-ver>v0.9.0</b></span>
+          <span class="ver-tag"><span data-i18n="hero.ver_prefix">当前版本 </span><b data-ver>v0.9.3</b></span>
         </div>
 
         <!-- Static preview for small screens (no animation, no timers) -->
@@ -1004,7 +1004,36 @@
       <div class="container">
         <div class="sec-head">
           <h2 data-i18n="dl.h2">免费下载 OpenUU</h2>
-          <p><span data-i18n="dl.sub_prefix">系统已自动为你标出适合当前设备的安装包（最新版本 </span><span data-ver>v0.9.0</span><span data-i18n="dl.sub_suffix">，全部原生客户端均内置 10 种语言）。</span></p>
+          <p><span data-i18n="dl.sub_prefix">系统已自动为你标出适合当前设备的安装包（最新版本 </span><span data-ver>v0.9.3</span><span data-i18n="dl.sub_suffix">，全部原生客户端均内置 10 种语言）。</span></p>
+        </div>
+
+        <!-- Download mirror speed test: R2 / CF CDN / GitHub raced in the browser -->
+        <div class="mirror-bar" id="mirror-bar" data-state="probing" hidden>
+          <div class="mirror-status" aria-live="polite">
+            <span class="mirror-pulse" aria-hidden="true"></span>
+            <span class="mirror-status-text" id="mirror-status-text">正在测速，为你挑选最快的下载线路…</span>
+          </div>
+          <div class="mirror-seg" id="mirror-seg" role="radiogroup" data-i18n-aria="dl.mirror.label" aria-label="下载线路">
+            <span class="mirror-thumb" aria-hidden="true"></span>
+            <button type="button" class="mirror-opt" role="radio" aria-checked="false" data-mirror="r2">
+              <span class="mirror-name">Cloudflare R2</span>
+              <span class="mirror-meta"><span class="mirror-bars" aria-hidden="true"><i></i><i></i><i></i></span><span class="mirror-ms"></span></span>
+            </button>
+            <button type="button" class="mirror-opt" role="radio" aria-checked="false" data-mirror="cf_proxy">
+              <span class="mirror-name">Cloudflare CDN</span>
+              <span class="mirror-meta"><span class="mirror-bars" aria-hidden="true"><i></i><i></i><i></i></span><span class="mirror-ms"></span></span>
+            </button>
+            <button type="button" class="mirror-opt" role="radio" aria-checked="false" data-mirror="github">
+              <span class="mirror-name">GitHub</span>
+              <span class="mirror-meta"><span class="mirror-bars" aria-hidden="true"><i></i><i></i><i></i></span><span class="mirror-ms"></span></span>
+            </button>
+          </div>
+          <button type="button" class="mirror-retest" id="mirror-retest" data-i18n-title="dl.mirror.retest_title" title="重新测试所有线路">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/>
+            </svg>
+            <span data-i18n="dl.mirror.retest">重新测速</span>
+          </button>
         </div>
 
         <div class="dl-grid">
@@ -1021,7 +1050,7 @@
             </div>
             <a
               data-dl-link="macos"
-              href="https://github.com/onekb/OpenUU/releases/download/v0.9.0/OpenUU-v0.9.0-macOS-arm64.dmg"
+              href="https://github.com/onekb/OpenUU/releases/download/v0.9.3/OpenUU-v0.9.3-macOS-arm64.dmg"
               class="btn btn-primary"
               data-i18n="dl.mac_btn"
             >
@@ -1044,7 +1073,7 @@
             <div class="dl-actions-col">
               <a
                 data-dl-link="windows"
-                href="https://github.com/onekb/OpenUU/releases/download/v0.9.0/OpenUU-v0.9.0-Windows-x64-Setup.exe"
+                href="https://github.com/onekb/OpenUU/releases/download/v0.9.3/OpenUU-v0.9.3-Windows-x64-Setup.exe"
                 class="btn btn-secondary"
                 data-i18n="dl.win_btn"
               >
@@ -1052,7 +1081,7 @@
               </a>
               <a
                 data-dl-link="windows-zip"
-                href="https://github.com/onekb/OpenUU/releases/download/v0.9.0/OpenUU-v0.9.0-Windows-x64.zip"
+                href="https://github.com/onekb/OpenUU/releases/download/v0.9.3/OpenUU-v0.9.3-Windows-x64.zip"
                 class="dl-alt-link"
                 data-i18n="dl.win_zip"
               >
@@ -1074,7 +1103,7 @@
             </div>
             <a
               data-dl-link="android"
-              href="https://github.com/onekb/OpenUU/releases/download/v0.9.0/OpenUU-v0.9.0-Android-arm64.apk"
+              href="https://github.com/onekb/OpenUU/releases/download/v0.9.3/OpenUU-v0.9.3-Android-arm64.apk"
               class="btn btn-secondary"
               data-i18n="dl.and_btn"
             >
@@ -1095,7 +1124,7 @@
             </div>
             <a
               data-dl-link="ios"
-              href="https://github.com/onekb/OpenUU/releases/download/v0.9.0/OpenUU-v0.9.0-iOS-unsigned.ipa"
+              href="https://github.com/onekb/OpenUU/releases/download/v0.9.3/OpenUU-v0.9.3-iOS-unsigned.ipa"
               class="btn btn-secondary"
               data-i18n="dl.ios_btn"
             >
@@ -1124,7 +1153,7 @@
             <a data-dl-link="web" href="/web/" class="btn btn-secondary" data-i18n="dl.web_btn">在浏览器中打开 →</a>
             <a
               data-dl-link="web-zip"
-              href="https://github.com/onekb/OpenUU/releases/download/v0.9.0/OpenUU-v0.9.0-Web-Client.zip"
+              href="https://github.com/onekb/OpenUU/releases/download/v0.9.3/OpenUU-v0.9.3-Web-Client.zip"
               class="dl-alt-link"
               data-i18n="dl.web_zip"
             >
@@ -1297,7 +1326,7 @@
     </div>
   </footer>
 
-  <script src="/i18n.js?v=20261207-1" defer></script>
-  <script src="/app.js?v=20261207-1" defer></script>
+  <script src="/i18n.js?v=20261207-3" defer></script>
+  <script src="/app.js?v=20261207-3" defer></script>
 </body>
 </html>

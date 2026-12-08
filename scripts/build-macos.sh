@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo "0.9.0")"
-APP_BUILD="900"
+APP_VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo "0.9.3")"
+APP_BUILD="903"
 
 # arm64 stays the default; set OPENUU_MAC_ARCH=x86_64 to cross-compile an Intel build.
 OPENUU_MAC_ARCH="${OPENUU_MAC_ARCH:-arm64}"

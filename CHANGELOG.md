@@ -4,6 +4,88 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.9.3-exp.3] - 2026-12-08 (Beta)
+
+### English
+
+#### 🏷️ Full Beta Version Suffix & Automatic Prerelease Update Detection
+- **Unified Prerelease Tag Sync (`scripts/bump-version.sh`, `AppUpdater.swift`, `AppUpdater.cs`, `AppUpdater.kt`, `MobileAppUpdater.swift`)**:
+  - Updated `bump-version.sh` to accept full SemVer prerelease strings (e.g. `0.9.3-exp.3`) and automatically sync `prereleaseTag` across macOS, Windows, Android, iOS, and Web.
+  - Beta builds now display the full version suffix (e.g. `v0.9.3-exp.3`) with the `BETA` badge and properly detect subsequent Beta (`exp.N`) and Stable updates.
+
+#### 🪟 Detachable Remote Window Floating Toolbar Above Window (macOS & Windows, #13, #17)
+- **Double-Chevron Dock/Detach Toggle (`ProxyWindowController.swift`, `ProxyWindow.xaml`, `ProxyWindow.xaml.cs`)**:
+  - Added a double-chevron button (`chevron.up.2` / `chevron.down.2` on macOS, crisp vector double-chevron on Windows) to the remote window hover titlebar capsule.
+  - Clicking **Move Above (`⌃⌃`)** disables in-window top-edge hover popups—so moving the pointer to remote macOS menu bars (#17) or browser tab bars (#13) is never obstructed—and attaches an independent translucent titlebar pill **outside above the proxy window** (`addChildWindow` non-activating `NSPanel` on macOS; owned transparent tool window on Windows).
+  - Dragging the detached pill drags the parent proxy window smoothly; if the window is maximized, fullscreen, or flush against the top of the screen, the pill automatically docks below the window (or centered at the bottom edge) so the top area stays clear.
+  - Clicking **Dock Inside (`⌄⌄`)** restores the in-window auto-hide hover capsule, and the preference is persisted across sessions (`UserDefaults` / Windows Registry).
+
+#### 🖱️ Android Physical Mouse Wheel & Hover Support (#7)
+- **Physical Mouse Wheel Scrolling (`RemoteWorkspaceView.kt`, `MouseWheelScrollAccumulator.kt`, `OpenUUViewModel.kt`)**:
+  - Added a dedicated `PointerEventType.Scroll` handler on the Android remote workspace overlay so USB/Bluetooth mouse wheels scroll remote macOS/Windows content instead of being dropped by the touch-first gesture detector.
+  - Converts Compose scroll deltas into discrete line units (`isContinuous = false`) with correct vertical and horizontal axis sign mapping, fractional accumulation for high-resolution wheels, 12 ms burst coalescing/clamping, and existing floating popover hit-testing (anchored at the pointer in Direct/Snug Touch modes or at the remote cursor in Trackpad mode).
+  - Brakes active Snug touch momentum cleanly when a wheel event arrives.
+- **Physical Mouse Hover Movement (`RemoteWorkspaceView.kt`)**:
+  - Forwarded unpressed `PointerType.Mouse` `PointerEventType.Move` events (throttled to ~60 Hz) as remote `MOUSE_MOVE` events, and synced cursor position + viewport auto-pan in Trackpad mode.
+- **Unit Tests**:
+  - Added `MouseWheelScrollAccumulatorTest` covering vertical/horizontal sign conventions, fractional wheel accumulation, burst coalescing/clamping, direction reversal, and stale timeout reset.
+
+### 简体中文
+
+#### 🏷️ 测试版完整版本号后缀显示与 Beta 自动检测更新修复
+- **统一同步 Prerelease 后缀（`scripts/bump-version.sh`、`AppUpdater.swift`、`AppUpdater.cs`、`AppUpdater.kt`、`MobileAppUpdater.swift`）**：
+  - 升级 `bump-version.sh` 支持传入完整预发布版本号（如 `0.9.3-exp.3`），自动同步 macOS、Windows、Android、iOS 四端 `prereleaseTag` 及 Web 端版本标识。
+  - 测试版现正确显示完整后缀（如 `v0.9.3-exp.3`）与 `BETA` 标签，并能正常检测到后续 Beta（`exp.N`）及正式版更新。
+
+#### 🪟 远程窗口悬浮工具栏支持移至窗口上方外部（macOS & Windows，#13、#17）
+- **双层箭头外置/放回切换（`ProxyWindowController.swift`、`ProxyWindow.xaml`、`ProxyWindow.xaml.cs`）**：
+  - 在远程窗口悬浮胶囊栏上新增双层箭头按钮（macOS 采用 SF Symbols `chevron.up.2` / `chevron.down.2`，Windows 采用高清矢量双层箭头）。
+  - 点击向上双层箭头后，关闭窗口内顶部悬停弹出——鼠标移到远程 Mac 菜单栏（#17）或浏览器顶部标签栏（#13）时彻底不再遮挡——并在代理窗口**正上方外侧**附着独立半透明胶囊子窗口（macOS 使用 `addChildWindow` 非激活 `NSPanel`，Windows 使用 `Owner` 透明工具子窗）。
+  - 拖动外置胶囊同样可流畅拖动代理窗口；当窗口最大化、全屏或紧贴屏幕顶端放不下时，外置胶囊自动落到窗口正下方或屏幕底边居中，始终避开顶部交互区。
+  - 点击向下双层箭头可随时放回窗口内悬停模式，并自动记忆用户偏好（`UserDefaults` / Windows 注册表）。
+
+#### 🖱️ 安卓端物理鼠标滚轮与悬停移动支持（#7）
+- **物理鼠标滚轮滚动（`RemoteWorkspaceView.kt`、`MouseWheelScrollAccumulator.kt`、`OpenUUViewModel.kt`）**：
+  - 在安卓远程画面手势层新增独立的 `PointerEventType.Scroll` 监听，修复外接 USB/蓝牙鼠标滚轮事件此前被触控手势层丢弃的问题。
+  - 将 Compose 滚轮增量按正确方向映射为非连续行单位（`isContinuous = false`），同时支持纵向与横向滚动、高分辨率小数滚轮累加、12 ms 合并限幅，并复用现有浮窗（Popover）命中逻辑（直点/Snug 模式以指针位置为锚点，触控板模式以远端光标为锚点）。
+  - 滚轮触发时自动刹停当前可能正在进行的 Snug 触摸惯性滚动。
+- **物理鼠标悬停移动（`RemoteWorkspaceView.kt`）**：
+  - 支持将未按下状态下的 `PointerType.Mouse` 悬停移动（约 60 Hz 节流）转发为远端 `MOUSE_MOVE`，并在触控板模式下同步更新远端光标位置与自动平移。
+- **单元测试**：
+  - 新增 `MouseWheelScrollAccumulatorTest`，覆盖纵/横向符号约定、高分辨率小数累加、快速滚动合并限幅、方向反转与超时重置。
+
+---
+
+## [v0.9.1] - 2026-12-08
+
+### English
+
+#### ⚡ Multi-Mirror Download Acceleration (Cloudflare R2 + Cloudflare CDN + GitHub) & Live Speed-Test UI
+- **Dual Cloudflare Acceleration Backends (`deploy/cloudflare-worker/src/index.js`, `scripts/sync-release-r2.sh`)**:
+  - Added **Cloudflare R2** release distribution (`GET/HEAD /v1/r2/<tag>/<filename>`) backed by the `openuu-releases` bucket and **Cloudflare CDN Reverse Proxy + Edge Cache** (`GET/HEAD /v1/download/<tag>/<filename>`), both supporting `Range` requests, CORS, and immutable edge caching.
+  - Updated `/v1/latest-release` to return all available mirrors in `download_urls` (`Cloudflare R2`, `Cloudflare CDN`, `GitHub`) while defaulting `browser_download_url` to R2 (or CF CDN if unsynced) so legacy clients immediately benefit from accelerated downloads.
+  - Configured path-only Workers Routes (`/v1/latest-release*`, `/v1/download/*`, `/v1/r2/*`) so the Hong Kong origin server continues serving the website, `/health`, and coordination services untouched.
+- **Client-Side 3-Mirror Speed Test, Automatic Fallback & Animated UI (macOS, Windows, Android, iOS & Rust Core)**:
+  - All four native updaters (`AppUpdater.swift`, `AppUpdater.cs`, `AppUpdater.kt`, `MobileAppUpdater.swift`) and `openuu-core` now race **Cloudflare R2**, **Cloudflare CDN**, and **GitHub** concurrently with lightweight `Range` probes, pick the fastest mirror automatically, and seamlessly fall back to remaining mirrors if a download or SHA-256 verification fails.
+  - Added live mirror speed-test status panels with native animations (testing pulse → fastest mirror highlight with latency/throughput badge → amber fallback notice) across macOS (SwiftUI), Windows (WPF), Android (Compose), and iOS (SwiftUI, background race with manual re-test), localized in all 10 languages.
+- **Official Website Download Mirror Selector (`deploy/cloudflare-worker/public/`)**:
+  - Added an interactive 3-mirror speed-test bar above the download cards showing live probe ripples, animated latency count-up, signal bars, automatic fastest-mirror selection, keyboard/click manual mirror switching, and a re-test button across all 10 languages (respecting `prefers-reduced-motion`).
+
+### 简体中文
+
+#### ⚡ 多镜像下载加速（Cloudflare R2 + Cloudflare CDN + GitHub）与可视化测速动效
+- **Cloudflare 双通道加速后端（`deploy/cloudflare-worker/src/index.js`、`scripts/sync-release-r2.sh`）**：
+  - 新增 **Cloudflare R2** 专属发布桶分发（`GET/HEAD /v1/r2/<tag>/<filename>`）与 **Cloudflare CDN 反代边缘缓存**（`GET/HEAD /v1/download/<tag>/<filename>`），均原生支持 `Range` 断点续传、CORS 与长效不可变缓存。
+  - `/v1/latest-release` 接口现在为每个安装包返回 `download_urls` 三路源（`Cloudflare R2`、`Cloudflare CDN`、`GitHub`），并将 `browser_download_url` 默认指向 R2（未同步时自动降级为 CF CDN），旧版客户端无需升级即可直接享受加速。
+  - Worker 采用仅接管 `/v1/latest-release*`、`/v1/download/*`、`/v1/r2/*` 的路径路由，完全不影响香港服务器上的官网、`/health` 与寻址服务。
+- **客户端三路并发测速、自动故障回退与测速动效（macOS、Windows、Android、iOS & Rust 核心）**：
+  - 四端更新器（`AppUpdater.swift`、`AppUpdater.cs`、`AppUpdater.kt`、`MobileAppUpdater.swift`）与 `openuu-core` 更新下载时并发探测 **Cloudflare R2 / Cloudflare CDN / GitHub**，谁最先完成探针即选中谁开始下载；若下载中途出错或 SHA-256 校验不通过，自动依次回退到其余镜像。
+  - 四端更新弹窗新增实时测速面板与原生动效（测速脉冲 → 绿色「最快」徽章与延迟/速率展示 → 备用源切换提示），覆盖全部 10 种语言（iOS 支持后台异步测速与手动重测）。
+- **官网下载区三路测速与线路切换条（`deploy/cloudflare-worker/public/`）**：
+  - 下载卡片上方新增可视化测速条，支持脉冲扫动、延迟数字滚动计数、信号格指示、自动选中最快线路、点击/方向键手动切换节点与重新测速，覆盖全部 10 种语言并遵循 `prefers-reduced-motion`。
+
+---
+
 ## [v0.9.0] - 2026-12-07
 
 ### English
