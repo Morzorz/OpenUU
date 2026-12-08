@@ -1,7 +1,7 @@
 // OpenUU Experimental Web Client Service Worker
 // Caches static UI assets & the lazy-loaded WASM core for instant reopen + desktop PWA installability.
 
-const CACHE_NAME = "openuu-web-v0.9.3";
+const CACHE_NAME = "openuu-web-v0.9.5-exp.1";
 const PRECACHE_URLS = [
   "./",
   "./index.html",

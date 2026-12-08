@@ -724,7 +724,7 @@ async function handleDownloadProxy(request, subpath) {
   const ghUrl = `https://github.com/onekb/OpenUU/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`;
 
   const reqHeaders = new Headers({
-    "User-Agent": "OpenUU-Coord-Worker/0.9.3",
+    "User-Agent": "OpenUU-Coord-Worker/0.9.5",
   });
   for (const h of ["range", "if-none-match", "if-modified-since"]) {
     const val = request.headers.get(h);
@@ -863,7 +863,7 @@ async function handleLatestRelease(reqUrl, env) {
     const upstream = await fetch(ghUrl, {
       headers: {
         Accept: "application/vnd.github+json",
-        "User-Agent": "OpenUU-Coord-Worker/0.9.3",
+        "User-Agent": "OpenUU-Coord-Worker/0.9.5",
       },
       cf: {
         cacheEverything: !forceRefresh,

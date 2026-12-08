@@ -4,6 +4,28 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.9.5-exp.1] - 2026-12-08 (Beta)
+
+### English
+
+#### 🪟 Fix Windows Remote Window Deformation on Drag/Resize End & Cross-Monitor DPI Switch (#3)
+- **Win32 `WM_ENTERSIZEMOVE` / `WM_EXITSIZEMOVE` / `WM_DPICHANGED` Lifecycle Guard (`ProxyWindow.xaml.cs`)**:
+  - Hooked `WndProc` on `ProxyWindow` to track interactive move/resize modal loops (`_isInSizeMoveLoop`) and defer `ScheduleAspectSettleFallback` until `WM_EXITSIZEMOVE`, sending the final logical window size first so remote windows no longer snap mid-drag or deform upon releasing the mouse or completing a pure window move.
+  - Ignored transient `SizeChanged` events and cancelled pending aspect-ratio settle tasks during `WM_DPICHANGED` (cross-monitor DPI changes) and maximized/minimized window state transitions.
+- **Per-Monitor DPI-Aware Work Area Bounds (`ProxyWindow.xaml.cs`)**:
+  - Updated `ScheduleAspectSettleFallback` to clamp against the active monitor's DIP work area (`Screen.FromHandle(_hwnd).WorkingArea` scaled by per-window DPI) instead of the primary monitor's `SystemParameters.WorkArea`, preventing multi-monitor size clamping distortion.
+
+### 简体中文
+
+#### 🪟 修复 Windows 远程窗口拖拽/缩放松手变形与跨显示器 DPI 切换异常（#3）
+- **Win32 `WM_ENTERSIZEMOVE` / `WM_EXITSIZEMOVE` / `WM_DPICHANGED` 生命周期保护（`ProxyWindow.xaml.cs`）**：
+  - 在 `ProxyWindow` 中接入 `WndProc` 监听窗口交互式移动/缩放循环（`_isInSizeMoveLoop`），在拖拽缩放边框期间暂缓比例回弹校准（`ScheduleAspectSettleFallback`），待松手触发 `WM_EXITSIZEMOVE` 时先同步最终逻辑尺寸再执行兜底比例收敛，彻底消除拖拽中途回弹、纯移动触发变形及缩放松手瞬间的画面拉伸变形。
+  - 在跨屏幕触发 `WM_DPICHANGED` 或处于最大化/最小化非普通窗口状态时，自动忽略瞬态 `SizeChanged` 事件并取消待执行的比例校准任务，避免向远端误发错误尺寸。
+- **多显示器独立 DPI 工作区边界计算（`ProxyWindow.xaml.cs`）**：
+  - 将比例校准中的工作区上限从主屏幕 `SystemParameters.WorkArea` 升级为当前窗口所在显示器的逻辑 DIP 工作区（`Screen.FromHandle(_hwnd).WorkingArea` 结合窗口实时 DPI 换算），解决副屏不同分辨率/缩放比下被主屏尺寸错误截断变形的问题。
+
+---
+
 ## [v0.9.3] - 2026-12-08
 
 ### English

@@ -352,66 +352,6 @@ public partial class ProxyWindow : Window
         }
 
         ApplyExStylesForPopover();
-
-        _hwndSource = HwndSource.FromHwnd(_hwnd);
-        _hwndSource?.AddHook(WndProc);
-    }
-
-    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
-    {
-        if (IsFloatingPopover)
-            return IntPtr.Zero;
-
-        switch (msg)
-        {
-            case WM_ENTERSIZEMOVE:
-                _isInSizeMoveLoop = true;
-                _sizeMoveDidResize = false;
-                _settleAspectCts?.Cancel();
-                break;
-
-            case WM_EXITSIZEMOVE:
-                _isInSizeMoveLoop = false;
-                if (_sizeMoveDidResize && _hasAutoSized && _currentWindowId != 0 && WindowState == WindowState.Normal)
-                {
-                    _sizeMoveDidResize = false;
-                    _lastUserResizeMs = Environment.TickCount64;
-                    if (_currentWindowId != MultiWindowCaptureManager.FullDesktopWindowId)
-                    {
-                        _lastResizeSentMs = _lastUserResizeMs;
-                        _bridge.SendResizeWindow(_currentWindowId, (float)ActualWidth, (float)ActualHeight);
-                    }
-                    ScheduleAspectSettleFallback();
-                }
-                else
-                {
-                    _sizeMoveDidResize = false;
-                }
-                break;
-
-            case WM_DPICHANGED:
-                _lastDpiChangedMs = Environment.TickCount64;
-                _settleAspectCts?.Cancel();
-                break;
-        }
-        return IntPtr.Zero;
-    }
-
-    private Rect GetCurrentMonitorWorkAreaDip()
-    {
-        if (_hwnd != IntPtr.Zero)
-        {
-            try
-            {
-                var wa = System.Windows.Forms.Screen.FromHandle(_hwnd).WorkingArea;
-                double dpi = Math.Max(0.5, Win32Interop.GetDpiScale(_hwnd));
-                return new Rect(wa.Left / dpi, wa.Top / dpi, wa.Width / dpi, wa.Height / dpi);
-            }
-            catch
-            {
-            }
-        }
-        return SystemParameters.WorkArea;
     }
 
     private void ApplyExStylesForPopover()
