@@ -291,6 +291,8 @@ internal static class L10nStrings_ja
         ["proxy.close_stream"] = "✕ 閉じる",
         ["proxy.exit_desktop"] = "✕ リモート終了",
         ["proxy.close_stream_tip"] = "手元の表示ウィンドウのみ閉じます（ホスト側のアプリは終了しません）",
+        ["proxy.dock_bar_above_tip"] = "フローティングツールバーをウィンドウ上部の外側へ移動（リモートメニュー/タブ欄を隠しません）",
+        ["proxy.dock_bar_inside_tip"] = "ツールバーをウィンドウ内のホバー表示に戻す",
         ["proxy.waiting_stream"] = "映像ストリーム待機中...",
         ["proxy.drop_default"] = "ファイルをドロップしてリモートウィンドウへ送信",
         ["proxy.drop_multi"] = "{0} 個のファイルをドロップして {1} へ送信",
