@@ -283,8 +283,6 @@ public partial class MainWindow : Window
             QuickPasswordBox.Visibility = _state.IsQuickPasswordRevealed ? Visibility.Visible : Visibility.Collapsed;
             QuickPasswordSecureBox.Visibility = _state.IsQuickPasswordRevealed ? Visibility.Collapsed : Visibility.Visible;
             ToggleQuickPwEyeBtn.Content = _state.IsQuickPasswordRevealed ? "🙈" : "👁";
-            if (!QuickPortBox.IsKeyboardFocused && QuickPortBox.Text != _state.QuickConnectPort)
-                QuickPortBox.Text = _state.QuickConnectPort;
             QuickBookPickerBtn.Visibility = _state.DeviceBook.Devices.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
 
             bool anyConnecting = _state.QuickStatusSession?.IsConnecting == true || _state.ConnectedSessions.Any(s => s.IsConnecting);
@@ -1625,8 +1623,13 @@ public partial class MainWindow : Window
             var captured = dev;
             mi.Click += (_, _) =>
             {
-                _state.QuickConnectTarget = DeviceCodeFormatter.FormatInput(captured.Target);
-                _state.QuickConnectPort = captured.Port.ToString();
+                bool isDirectCustomPort = captured.Port != 39481
+                    && !captured.Target.Contains(':')
+                    && !DeviceCodeFormatter.IsDeviceCodeLike(captured.Target)
+                    && !captured.Target.StartsWith("openuu://", StringComparison.OrdinalIgnoreCase);
+                _state.QuickConnectTarget = isDirectCustomPort
+                    ? $"{captured.Target}:{captured.Port}"
+                    : DeviceCodeFormatter.FormatInput(captured.Target);
                 _state.QuickConnectPassword = captured.SavedPassword;
                 SyncAllFromState();
             };
@@ -1671,11 +1674,6 @@ public partial class MainWindow : Window
     private void ToggleQuickPwEyeBtn_Click(object sender, RoutedEventArgs e)
         => _state.IsQuickPasswordRevealed = !_state.IsQuickPasswordRevealed;
 
-    private void QuickPortBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (!_syncingUi) _state.QuickConnectPort = QuickPortBox.Text;
-    }
-
     private void QuickInput_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
     {
         if (e.Key == Key.Return || e.Key == Key.Enter)
@@ -1689,7 +1687,6 @@ public partial class MainWindow : Window
     {
         _state.QuickConnectTarget = QuickTargetBox.Text;
         _state.QuickConnectPassword = _state.IsQuickPasswordRevealed ? QuickPasswordBox.Text : QuickPasswordSecureBox.Password;
-        _state.QuickConnectPort = QuickPortBox.Text;
         _state.ConnectFromQuickInput(autoOpenDesktop: false);
     }
 
@@ -1697,7 +1694,6 @@ public partial class MainWindow : Window
     {
         _state.QuickConnectTarget = QuickTargetBox.Text;
         _state.QuickConnectPassword = _state.IsQuickPasswordRevealed ? QuickPasswordBox.Text : QuickPasswordSecureBox.Password;
-        _state.QuickConnectPort = QuickPortBox.Text;
         _state.ConnectFromQuickInput(autoOpenDesktop: true);
     }
 

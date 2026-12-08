@@ -895,8 +895,8 @@ final class AppState: ObservableObject {
             statusLog = L10n.t("log.enter_target")
             return
         }
-        let port = UInt16(quickConnectPort) ?? 39481
         let matched = deviceBook.findMatchingDevice(forTarget: rawTarget)
+        let port = matched?.port ?? 39481
         let typedPW = quickConnectPassword.trimmingCharacters(in: .whitespacesAndNewlines)
         let password = !typedPW.isEmpty ? typedPW : (matched?.savedPassword ?? "")
 
@@ -922,7 +922,6 @@ final class AppState: ObservableObject {
     func connectDiscoveredPeer(_ peer: DiscoveredPeer, autoOpenDesktop: Bool = false) {
         let target = peer.preferredIP
         quickConnectTarget = target
-        quickConnectPort = "\(peer.port)"
         let matched = deviceBook.devices.first {
             $0.remoteDeviceID == peer.device_id || $0.target == target
         }
