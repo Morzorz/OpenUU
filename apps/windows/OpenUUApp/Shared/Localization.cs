@@ -884,6 +884,8 @@ public static class L10n
         ["proxy.close_stream"] = ("✕ 关投屏", "✕ 關投屏", "✕ Hide"),
         ["proxy.exit_desktop"] = ("✕ 退出远程", "✕ 結束遠端", "✕ Exit Remote"),
         ["proxy.close_stream_tip"] = ("仅关闭本机投屏窗口（不关闭被控端软件）", "僅關閉本機投屏視窗（不關閉被控端軟體）", "Close local mirror window only (keeps remote app running)"),
+        ["proxy.dock_bar_above_tip"] = ("将悬浮工具栏移到窗口上方外部（不遮挡远端菜单栏/标签栏）", "將懸浮工具列移到視窗上方外部（不遮擋遠端選單列/分頁列）", "Move floating toolbar outside above the window (unblocks remote menu/tab bar)"),
+        ["proxy.dock_bar_inside_tip"] = ("将工具栏放回窗口内悬停显示", "將工具列放回視窗內懸停顯示", "Dock toolbar back inside the window (auto-hide on hover)"),
         ["proxy.waiting_stream"] = ("等待视频流...", "等待視訊串流...", "Waiting for video stream..."),
         ["proxy.drop_default"] = ("松手发送文件到远端窗口", "放開傳送檔案到遠端視窗", "Drop files to send to remote window"),
         ["proxy.drop_multi"] = ("松手发送 {0} 个文件到{1}", "放開傳送 {0} 個檔案到{1}", "Drop {0} files to send to {1}"),

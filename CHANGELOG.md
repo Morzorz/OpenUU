@@ -4,9 +4,16 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
-## [v0.9.3-exp.1] - 2026-12-08 (Beta)
+## [v0.9.3-exp.2] - 2026-12-08 (Beta)
 
 ### English
+
+#### 🪟 Detachable Remote Window Floating Toolbar Above Window (macOS & Windows, #13, #17)
+- **Double-Chevron Dock/Detach Toggle (`ProxyWindowController.swift`, `ProxyWindow.xaml`, `ProxyWindow.xaml.cs`)**:
+  - Added a double-chevron button (`chevron.up.2` / `chevron.down.2` on macOS, crisp vector double-chevron on Windows) to the remote window hover titlebar capsule.
+  - Clicking **Move Above (`⌃⌃`)** disables in-window top-edge hover popups—so moving the pointer to remote macOS menu bars (#17) or browser tab bars (#13) is never obstructed—and attaches an independent translucent titlebar pill **outside above the proxy window** (`addChildWindow` non-activating `NSPanel` on macOS; owned transparent tool window on Windows).
+  - Dragging the detached pill drags the parent proxy window smoothly; if the window is maximized, fullscreen, or flush against the top of the screen, the pill automatically docks below the window (or centered at the bottom edge) so the top area stays clear.
+  - Clicking **Dock Inside (`⌄⌄`)** restores the in-window auto-hide hover capsule, and the preference is persisted across sessions (`UserDefaults` / Windows Registry).
 
 #### 🖱️ Android Physical Mouse Wheel & Hover Support (#7)
 - **Physical Mouse Wheel Scrolling (`RemoteWorkspaceView.kt`, `MouseWheelScrollAccumulator.kt`, `OpenUUViewModel.kt`)**:
@@ -19,6 +26,13 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
   - Added `MouseWheelScrollAccumulatorTest` covering vertical/horizontal sign conventions, fractional wheel accumulation, burst coalescing/clamping, direction reversal, and stale timeout reset.
 
 ### 简体中文
+
+#### 🪟 远程窗口悬浮工具栏支持移至窗口上方外部（macOS & Windows，#13、#17）
+- **双层箭头外置/放回切换（`ProxyWindowController.swift`、`ProxyWindow.xaml`、`ProxyWindow.xaml.cs`）**：
+  - 在远程窗口悬浮胶囊栏上新增双层箭头按钮（macOS 采用 SF Symbols `chevron.up.2` / `chevron.down.2`，Windows 采用高清矢量双层箭头）。
+  - 点击向上双层箭头后，关闭窗口内顶部悬停弹出——鼠标移到远程 Mac 菜单栏（#17）或浏览器顶部标签栏（#13）时彻底不再遮挡——并在代理窗口**正上方外侧**附着独立半透明胶囊子窗口（macOS 使用 `addChildWindow` 非激活 `NSPanel`，Windows 使用 `Owner` 透明工具子窗）。
+  - 拖动外置胶囊同样可流畅拖动代理窗口；当窗口最大化、全屏或紧贴屏幕顶端放不下时，外置胶囊自动落到窗口正下方或屏幕底边居中，始终避开顶部交互区。
+  - 点击向下双层箭头可随时放回窗口内悬停模式，并自动记忆用户偏好（`UserDefaults` / Windows 注册表）。
 
 #### 🖱️ 安卓端物理鼠标滚轮与悬停移动支持（#7）
 - **物理鼠标滚轮滚动（`RemoteWorkspaceView.kt`、`MouseWheelScrollAccumulator.kt`、`OpenUUViewModel.kt`）**：

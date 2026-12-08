@@ -65,14 +65,14 @@
             </StackPanel>
         </StackPanel>
 
-        <!-- Translucent Top-Edge Hover Titlebar Capsule (drag to move, close remote or local stream) -->
+        <!-- Translucent Top-Edge Hover Titlebar Capsule (drag to move, dock above window, close remote or local stream) -->
         <Border x:Name="HoverTitlebarPill"
                 VerticalAlignment="Top"
                 HorizontalAlignment="Center"
                 Margin="0,7,0,0"
                 Height="30"
-                MinWidth="310"
-                MaxWidth="460"
+                MinWidth="336"
+                MaxWidth="480"
                 CornerRadius="15"
                 Background="#D818181B"
                 BorderBrush="#38FFFFFF"
@@ -83,6 +83,7 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
@@ -108,8 +109,26 @@
                            TextTrimming="CharacterEllipsis"
                            IsHitTestVisible="False" />
 
-                <Button x:Name="MuteAudioBtn"
+                <Button x:Name="DockToggleBtn"
                         Grid.Column="2"
+                        Click="DockToggleBtn_Click"
+                        ToolTip="{DynamicResource L_proxy_dock_bar_above_tip}"
+                        Padding="6,3"
+                        Margin="0,0,4,0"
+                        Style="{StaticResource DarkCapsuleButtonStyle}">
+                    <Path Data="M 1,6.5 L 5,2.5 L 9,6.5 M 1,10.5 L 5,6.5 L 9,10.5"
+                          Stroke="#CBD5E1"
+                          StrokeThickness="1.6"
+                          StrokeStartLineCap="Round"
+                          StrokeEndLineCap="Round"
+                          StrokeLineJoin="Round"
+                          Width="10"
+                          Height="11"
+                          Stretch="Uniform" />
+                </Button>
+
+                <Button x:Name="MuteAudioBtn"
+                        Grid.Column="3"
                         Content="🔊"
                         Click="MuteAudioBtn_Click"
                         ToolTip="{DynamicResource L_proxy_audio_on_tip}"
@@ -120,7 +139,7 @@
                         Style="{StaticResource DarkCapsuleButtonStyle}" />
 
                 <Button x:Name="CloseStreamBtn"
-                        Grid.Column="3"
+                        Grid.Column="4"
                         Content="{DynamicResource L_proxy_close_stream}"
                         Click="CloseStreamBtn_Click"
                         ToolTip="{DynamicResource L_proxy_close_stream_tip}"

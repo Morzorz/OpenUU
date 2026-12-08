@@ -53,6 +53,12 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
         get { interactiveView.onTelemetrySnapshot }
         set { interactiveView.onTelemetrySnapshot = newValue }
     }
+    private static let detachedBarPrefKey = "openuu.proxyTitlebarDetached"
+    private var isTitlebarDetached = false
+    private var detachedBarPanel: NSPanel?
+    private var detachedBarView: HoverTitlebarView?
+    private var currentTitle: String = ""
+    private var currentAudioMuted = false
     private var isClosingProgrammatically = false
     private var isLiveResizing = false
     private var isApplyingProgrammaticFrame = false
@@ -99,27 +105,152 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
         window.standardWindowButton(.zoomButton)?.isHidden = true
         window.contentView = interactiveView
         window.initialFirstResponder = interactiveView
+        self.currentTitle = title
+        self.isTitlebarDetached = !isFloatingPopover && UserDefaults.standard.bool(forKey: Self.detachedBarPrefKey)
         super.init(window: window)
         window.delegate = self
         window.makeFirstResponder(interactiveView)
         interactiveView.updateTitle(title)
+        interactiveView.isHoverBarSuppressed = isTitlebarDetached
+        interactiveView.onToggleDockBar = { [weak self] in
+            self?.setTitlebarDetached(true)
+        }
     }
 
     func updateWindowTitle(_ title: String) {
+        currentTitle = title
         window?.title = title
         interactiveView.updateTitle(title)
+        detachedBarView?.setTitle(title)
     }
 
     func refreshLocalizedStrings() {
         interactiveView.refreshLocalizedStrings()
+        detachedBarView?.refreshLocalizedStrings()
+    }
+
+    private func setTitlebarDetached(_ detached: Bool, persist: Bool = true) {
+        guard !isFloatingPopover else { return }
+        isTitlebarDetached = detached
+        if persist {
+            UserDefaults.standard.set(detached, forKey: Self.detachedBarPrefKey)
+        }
+        interactiveView.isHoverBarSuppressed = detached
+        if detached {
+            ensureDetachedBarAttached()
+            repositionDetachedBar()
+        } else {
+            teardownDetachedBar()
+        }
+    }
+
+    private func ensureDetachedBarAttached() {
+        guard isTitlebarDetached, !isFloatingPopover, let parent = window, parent.isVisible else { return }
+        if detachedBarPanel == nil {
+            let barView = HoverTitlebarView()
+            barView.setDetached(true)
+            barView.setTitle(currentTitle)
+            barView.setAudioMuted(currentAudioMuted)
+            barView.setFullDesktopMode(currentWindowID == MultiWindowCaptureManager.fullDesktopWindowID)
+            barView.dragTargetWindow = parent
+            barView.onCloseClicked = { [weak self] in
+                self?.window?.close()
+            }
+            barView.onCloseRemoteClicked = { [weak self] in
+                guard let self, self.currentWindowID != 0,
+                      self.currentWindowID != MultiWindowCaptureManager.fullDesktopWindowID else { return }
+                self.bridge.sendKey(windowID: self.currentWindowID, keyCode: 13 /* W */, isDown: true, isRepeat: false, modifiers: 8 | 256)
+                self.bridge.sendKey(windowID: self.currentWindowID, keyCode: 13 /* W */, isDown: false, isRepeat: false, modifiers: 8 | 256)
+            }
+            barView.onMuteClicked = { [weak self] in
+                self?.onToggleAudioMute?()
+            }
+            barView.onToggleDockClicked = { [weak self] in
+                self?.setTitlebarDetached(false)
+            }
+
+            let panel = NSPanel(
+                contentRect: NSRect(x: 0, y: 0, width: 380, height: 28),
+                styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered,
+                defer: false
+            )
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = true
+            panel.hidesOnDeactivate = false
+            panel.becomesKeyOnlyIfNeeded = true
+            panel.isReleasedWhenClosed = false
+            panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            panel.contentView = barView
+            detachedBarView = barView
+            detachedBarPanel = panel
+        }
+        if let panel = detachedBarPanel {
+            detachedBarView?.dragTargetWindow = parent
+            if panel.parent !== parent {
+                parent.addChildWindow(panel, ordered: .above)
+            }
+            repositionDetachedBar()
+            panel.orderFront(nil)
+        }
+    }
+
+    private func teardownDetachedBar() {
+        if let panel = detachedBarPanel {
+            if let parent = panel.parent {
+                parent.removeChildWindow(panel)
+            }
+            panel.orderOut(nil)
+            panel.close()
+        }
+        detachedBarPanel = nil
+        detachedBarView = nil
+    }
+
+    private func repositionDetachedBar() {
+        guard isTitlebarDetached, !isFloatingPopover,
+              let parent = window, let panel = detachedBarPanel else { return }
+        let barWidth = min(max(336, parent.frame.width * 0.58), 460)
+        let barHeight: CGFloat = 28
+        let gap: CGFloat = 6
+
+        let screen = parent.screen ?? NSScreen.main
+        let visible = screen?.visibleFrame
+        let isFullScreen = parent.styleMask.contains(.fullScreen)
+
+        var x = parent.frame.midX - barWidth / 2
+        var y = parent.frame.maxY + gap
+
+        if let visible {
+            x = min(max(x, visible.minX + 6), max(visible.minX + 6, visible.maxX - barWidth - 6))
+            if isFullScreen || (y + barHeight > visible.maxY - 2) {
+                let belowY = parent.frame.minY - barHeight - gap
+                if !isFullScreen && belowY >= visible.minY + 2 {
+                    y = belowY
+                } else {
+                    y = visible.minY + 8
+                }
+            }
+        }
+
+        let targetFrame = NSRect(x: round(x), y: round(y), width: round(barWidth), height: barHeight)
+        if abs(panel.frame.minX - targetFrame.minX) > 0.5 ||
+           abs(panel.frame.minY - targetFrame.minY) > 0.5 ||
+           abs(panel.frame.width - targetFrame.width) > 0.5 ||
+           abs(panel.frame.height - targetFrame.height) > 0.5 {
+            panel.setFrame(targetFrame, display: true)
+        }
     }
 
     func closeProgrammatically() {
         isClosingProgrammatically = true
+        teardownDetachedBar()
         window?.close()
     }
 
     func windowWillClose(_ notification: Notification) {
+        teardownDetachedBar()
         if !isClosingProgrammatically, currentWindowID != 0 {
             onWindowClosedByUser?(currentWindowID)
         }
@@ -127,7 +258,34 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
 
     func windowDidMove(_ notification: Notification) {
         if !isFloatingPopover {
+            repositionDetachedBar()
             onWindowMovedByUser?()
+        }
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) {
+        if !isFloatingPopover {
+            repositionDetachedBar()
+        }
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) {
+        detachedBarPanel?.orderOut(nil)
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) {
+        ensureDetachedBarAttached()
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        if !isFloatingPopover {
+            repositionDetachedBar()
+        }
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        if !isFloatingPopover {
+            repositionDetachedBar()
         }
     }
 
@@ -139,6 +297,9 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowDidResize(_ notification: Notification) {
+        if !isFloatingPopover {
+            repositionDetachedBar()
+        }
         guard !isFloatingPopover, isLiveResizing, !isApplyingProgrammaticFrame,
               let win = window, currentWindowID != 0,
               currentWindowID != MultiWindowCaptureManager.fullDesktopWindowID else {
@@ -208,6 +369,7 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
         }
         win.hidesOnDeactivate = isFloating
         if isFloating {
+            teardownDetachedBar()
             // Secondary hover preview popovers (e.g. WeChat sticker hover preview above the emoji picker)
             // sit at `.popUpMenu` level (above `.floating`) and ignore local mouse events so hovering inside
             // the emoji picker underneath is never interrupted.
@@ -285,6 +447,7 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
     func syncRemoteFrameSize(windowID: UInt32, width: UInt16, height: UInt16) {
         currentWindowID = windowID
         interactiveView.remoteWindowID = windowID
+        detachedBarView?.setFullDesktopMode(windowID == MultiWindowCaptureManager.fullDesktopWindowID)
         lastReceivedPixelSize = (width, height)
         let logicalW = max(50, CGFloat(width) / 2.0)
         let logicalH = max(50, CGFloat(height) / 2.0)
@@ -361,6 +524,10 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
                     win.makeFirstResponder(interactiveView)
                 }
             }
+            if !isFloatingPopover && win.isVisible {
+                ensureDetachedBarAttached()
+                repositionDetachedBar()
+            }
         }
     }
 
@@ -378,7 +545,9 @@ final class ProxyWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func setAudioMuted(_ muted: Bool) {
+        currentAudioMuted = muted
         interactiveView.setAudioMuted(muted)
+        detachedBarView?.setAudioMuted(muted)
     }
 
     func deliverDragOutItems(_ items: [DragOutItemDescriptor]) -> Bool {
@@ -393,6 +562,14 @@ final class ProxyInteractiveView: NSView, @preconcurrency NSTextInputClient, NSD
     private let onDebugLog: ((String) -> Void)?
     var onBeforePasteShortcut: (() -> Void)?
     var onToggleAudioMute: (() -> Void)?
+    var onToggleDockBar: (() -> Void)?
+    var isHoverBarSuppressed: Bool = false {
+        didSet {
+            if isHoverBarSuppressed {
+                setHoverBarVisible(false)
+            }
+        }
+    }
     var remoteWindowID: UInt32 = 0 {
         didSet {
             hoverBar.setFullDesktopMode(remoteWindowID == MultiWindowCaptureManager.fullDesktopWindowID)
@@ -479,6 +656,9 @@ final class ProxyInteractiveView: NSView, @preconcurrency NSTextInputClient, NSD
         }
         hoverBar.onMuteClicked = { [weak self] in
             self?.onToggleAudioMute?()
+        }
+        hoverBar.onToggleDockClicked = { [weak self] in
+            self?.onToggleDockBar?()
         }
         addSubview(hoverBar)
     }
@@ -618,7 +798,7 @@ final class ProxyInteractiveView: NSView, @preconcurrency NSTextInputClient, NSD
         renderer.displayLayer.frame = bounds
         CATransaction.commit()
 
-        let barWidth = min(max(310, bounds.width * 0.58), 440)
+        let barWidth = min(max(336, bounds.width * 0.58), 460)
         let barHeight: CGFloat = 28
         hoverBar.frame = NSRect(
             x: (bounds.width - barWidth) / 2,
@@ -718,7 +898,7 @@ final class ProxyInteractiveView: NSView, @preconcurrency NSTextInputClient, NSD
 
     override func mouseMoved(with event: NSEvent) {
         let local = convert(event.locationInWindow, from: nil)
-        let nearTop = !isFloatingPopover && (bounds.height - local.y) <= 34
+        let nearTop = !isFloatingPopover && !isHoverBarSuppressed && (bounds.height - local.y) <= 34
         setHoverBarVisible(nearTop)
         let now = CFAbsoluteTimeGetCurrent()
         guard now - lastHoverSentAt >= 0.032 else { return }
@@ -1075,11 +1255,14 @@ final class ProxyInteractiveView: NSView, @preconcurrency NSTextInputClient, NSD
 private final class HoverTitlebarView: NSVisualEffectView {
     private let titleLabel = NSTextField(labelWithString: "")
     private let closeRemoteButton = NSButton()
+    private let dockToggleButton = NSButton()
     private let muteButton = NSButton()
     private let closeButton = NSButton()
+    weak var dragTargetWindow: NSWindow?
     var onCloseClicked: (() -> Void)?
     var onCloseRemoteClicked: (() -> Void)?
     var onMuteClicked: (() -> Void)?
+    var onToggleDockClicked: (() -> Void)?
 
     init() {
         super.init(frame: .zero)
@@ -1108,6 +1291,16 @@ private final class HoverTitlebarView: NSVisualEffectView {
         closeRemoteButton.action = #selector(handleCloseRemote)
         addSubview(closeRemoteButton)
 
+        dockToggleButton.bezelStyle = .inline
+        dockToggleButton.isBordered = false
+        dockToggleButton.title = ""
+        dockToggleButton.imagePosition = .imageOnly
+        dockToggleButton.contentTintColor = .secondaryLabelColor
+        dockToggleButton.refusesFirstResponder = true
+        dockToggleButton.target = self
+        dockToggleButton.action = #selector(handleToggleDock)
+        addSubview(dockToggleButton)
+
         muteButton.bezelStyle = .inline
         muteButton.isBordered = false
         muteButton.title = ""
@@ -1133,12 +1326,14 @@ private final class HoverTitlebarView: NSVisualEffectView {
 
     private var currentMuted = false
     private var currentIsDesktop = false
+    private var currentDetached = false
 
     func refreshLocalizedStrings() {
         closeRemoteButton.title = L10n.t("proxy.close_remote")
         closeRemoteButton.image = NSImage(systemSymbolName: "rectangle.badge.xmark", accessibilityDescription: L10n.t("proxy.close_remote_a11y"))
         closeRemoteButton.toolTip = L10n.t("proxy.close_remote_tip")
         closeButton.image = NSImage(systemSymbolName: "xmark.circle.fill", accessibilityDescription: L10n.t("proxy.close_stream_a11y"))
+        setDetached(currentDetached)
         setAudioMuted(currentMuted)
         setFullDesktopMode(currentIsDesktop)
     }
@@ -1149,6 +1344,17 @@ private final class HoverTitlebarView: NSVisualEffectView {
 
     func setTitle(_ title: String) {
         titleLabel.stringValue = title
+    }
+
+    func setDetached(_ detached: Bool) {
+        currentDetached = detached
+        blendingMode = detached ? .behindWindow : .withinWindow
+        let symName = detached ? "chevron.down.2" : "chevron.up.2"
+        let a11y = detached ? L10n.t("proxy.dock_bar_inside_a11y") : L10n.t("proxy.dock_bar_above_a11y")
+        let cfg = NSImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
+        dockToggleButton.image = NSImage(systemSymbolName: symName, accessibilityDescription: a11y)?.withSymbolConfiguration(cfg)
+        dockToggleButton.contentTintColor = detached ? .controlAccentColor : .secondaryLabelColor
+        dockToggleButton.toolTip = detached ? L10n.t("proxy.dock_bar_inside_tip") : L10n.t("proxy.dock_bar_above_tip")
     }
 
     func setAudioMuted(_ muted: Bool) {
@@ -1175,6 +1381,7 @@ private final class HoverTitlebarView: NSVisualEffectView {
     override func layout() {
         super.layout()
         let leftBtnW: CGFloat = closeRemoteButton.isHidden ? 0 : max(74, ceil(closeRemoteButton.fittingSize.width) + 6)
+        let dockBtnW: CGFloat = 24
         let muteBtnW: CGFloat = 24
         let rightBtnW: CGFloat = max(64, ceil(closeButton.fittingSize.width) + 6)
         let btnH: CGFloat = 20
@@ -1183,13 +1390,35 @@ private final class HoverTitlebarView: NSVisualEffectView {
         }
         closeButton.frame = NSRect(x: bounds.width - rightBtnW - 8, y: (bounds.height - btnH) / 2, width: rightBtnW, height: btnH)
         muteButton.frame = NSRect(x: closeButton.frame.minX - muteBtnW - 4, y: (bounds.height - btnH) / 2, width: muteBtnW, height: btnH)
+        dockToggleButton.frame = NSRect(x: muteButton.frame.minX - dockBtnW - 2, y: (bounds.height - btnH) / 2, width: dockBtnW, height: btnH)
         let titleStartX = closeRemoteButton.isHidden ? 12 : (leftBtnW + 14)
-        let titleEndX = muteButton.frame.minX - 6
+        let titleEndX = dockToggleButton.frame.minX - 6
         titleLabel.frame = NSRect(x: titleStartX, y: (bounds.height - 15) / 2, width: max(40, titleEndX - titleStartX), height: 15)
     }
 
     override func mouseDown(with event: NSEvent) {
-        window?.performDrag(with: event)
+        guard let targetWin = dragTargetWindow, targetWin !== self.window else {
+            window?.performDrag(with: event)
+            return
+        }
+        let startMouse = NSEvent.mouseLocation
+        let startOrigin = targetWin.frame.origin
+        self.window?.trackEvents(matching: [.leftMouseDragged, .leftMouseUp], timeout: 60.0, mode: .eventTracking) { trackEvent, stop in
+            guard let trackEvent else {
+                stop.pointee = true
+                return
+            }
+            if trackEvent.type == .leftMouseUp {
+                stop.pointee = true
+                return
+            }
+            let cur = NSEvent.mouseLocation
+            let newOrigin = NSPoint(
+                x: startOrigin.x + (cur.x - startMouse.x),
+                y: startOrigin.y + (cur.y - startMouse.y)
+            )
+            targetWin.setFrameOrigin(newOrigin)
+        }
     }
 
     @objc private func handleClose() {
@@ -1202,6 +1431,10 @@ private final class HoverTitlebarView: NSVisualEffectView {
 
     @objc private func handleMute() {
         onMuteClicked?()
+    }
+
+    @objc private func handleToggleDock() {
+        onToggleDockClicked?()
     }
 }
 
