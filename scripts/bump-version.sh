@@ -20,29 +20,33 @@ fi
 
 # Strip optional leading 'v'
 NEW_VER="${NEW_VER#v}"
-if ! [[ "$NEW_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "ERROR: Version '$NEW_VER' must be X.Y.Z (e.g. 0.7.0)" >&2
+if ! [[ "$NEW_VER" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-([0-9A-Za-z.-]+))?$ ]]; then
+  echo "ERROR: Version '$NEW_VER' must be X.Y.Z or X.Y.Z-prerelease (e.g. 0.9.3 or 0.9.3-exp.1)" >&2
   exit 1
 fi
 
-IFS='.' read -r V_MAJOR V_MINOR V_PATCH <<< "$NEW_VER"
+CORE_VER="${BASH_REMATCH[1]}"
+PRE_TAG="${BASH_REMATCH[3]:-}"
+FULL_VER="${NEW_VER}"
+
+IFS='.' read -r V_MAJOR V_MINOR V_PATCH <<< "$CORE_VER"
 if [ "$V_PATCH" -gt 0 ] && [ $(( V_PATCH % 2 )) -eq 0 ]; then
   NEXT_ODD=$(( V_PATCH + 1 ))
-  echo "ERROR: Patch version '$NEW_VER' must be 0 (initial MINOR/MAJOR release) or an odd number (e.g. ${V_MAJOR}.${V_MINOR}.${NEXT_ODD}). Non-zero even patch versions are disallowed by OpenUU release policy (see AGENTS.md)." >&2
+  echo "ERROR: Patch version '$CORE_VER' must be 0 (initial MINOR/MAJOR release) or an odd number (e.g. ${V_MAJOR}.${V_MINOR}.${NEXT_ODD}). Non-zero even patch versions are disallowed by OpenUU release policy (see AGENTS.md)." >&2
   exit 1
 fi
 DEFAULT_BUILD=$(( V_MAJOR * 10000 + V_MINOR * 100 + V_PATCH ))
 BUILD_NUM="${2:-$DEFAULT_BUILD}"
 
-echo "==> Syncing OpenUU version -> v${NEW_VER} (build ${BUILD_NUM})"
-printf '%s\n' "$NEW_VER" > "$VERSION_FILE"
+echo "==> Syncing OpenUU version -> v${FULL_VER} (core ${CORE_VER}, prerelease '${PRE_TAG}', build ${BUILD_NUM})"
+printf '%s\n' "$CORE_VER" > "$VERSION_FILE"
 
 PY_BIN="python3"
 if ! command -v "$PY_BIN" >/dev/null 2>&1 || ! "$PY_BIN" -c "import sys" >/dev/null 2>&1; then
   PY_BIN="python"
 fi
 
-"$PY_BIN" - "$ROOT_DIR" "$NEW_VER" "$BUILD_NUM" << 'PY'
+"$PY_BIN" - "$ROOT_DIR" "$CORE_VER" "$BUILD_NUM" "$PRE_TAG" "$FULL_VER" << 'PY'
 import pathlib
 import re
 import sys
@@ -50,6 +54,8 @@ import sys
 root = pathlib.Path(sys.argv[1])
 ver = sys.argv[2]
 build = sys.argv[3]
+pre_tag = sys.argv[4]
+full_ver = sys.argv[5]
 
 def replace_in(rel_path: str, replacements: list[tuple[str, str]]) -> None:
     p = root / rel_path
@@ -77,6 +83,7 @@ replace_in("scripts/build-macos.sh", [
 ])
 replace_in("apps/macos/Sources/OpenUUApp/Shared/AppUpdater.swift", [
     (r'(static\s+let\s+fallback\s*=\s*")[0-9]+\.[0-9]+\.[0-9]+(")', rf'\g<1>{ver}\2'),
+    (r'(static\s+let\s+prereleaseTag\s*=\s*")[^"]*(")', rf'\g<1>{pre_tag}\2'),
 ])
 
 # 3. Windows csproj, manifest, XAML, AppUpdater, Inno Setup, and scripts
@@ -88,6 +95,7 @@ replace_in("apps/windows/OpenUUApp/app.manifest", [
 ])
 replace_in("apps/windows/OpenUUApp/Shared/AppUpdater.cs", [
     (r'(public\s+const\s+string\s+Fallback\s*=\s*")[0-9]+\.[0-9]+\.[0-9]+(")', rf'\g<1>{ver}\2'),
+    (r'(public\s+const\s+string\s+PrereleaseTag\s*=\s*")[^"]*(")', rf'\g<1>{pre_tag}\2'),
 ])
 replace_in("apps/windows/OpenUUApp/Views/MainWindow.xaml", [
     (r'(x:Name="SidebarVersionText"\s+Text=")v[0-9]+\.[0-9]+\.[0-9]+(")', rf'\g<1>v{ver}\2'),
@@ -111,6 +119,7 @@ replace_in("apps/android/app/build.gradle.kts", [
 ])
 replace_in("apps/android/app/src/main/java/ren/onekb/openuu/AppUpdater.kt", [
     (r'(BuildConfig\.VERSION_NAME\.ifBlank\s*\{\s*")[0-9]+\.[0-9]+\.[0-9]+("\s*\})', rf'\g<1>{ver}\2'),
+    (r'(const\s+val\s+PRERELEASE_TAG\s*=\s*")[^"]*(")', rf'\g<1>{pre_tag}\2'),
 ])
 
 # 5. iOS Info.plist, MobileAppUpdater & generate_xcodeproj.py
@@ -120,6 +129,7 @@ replace_in("apps/ios/Info.plist", [
 ])
 replace_in("apps/ios/Sources/MobileAppUpdater.swift", [
     (r'(static\s+let\s+fallback\s*=\s*")[0-9]+\.[0-9]+\.[0-9]+(")', rf'\g<1>{ver}\2'),
+    (r'(static\s+let\s+prereleaseTag\s*=\s*")[^"]*(")', rf'\g<1>{pre_tag}\2'),
 ])
 replace_in("apps/ios/generate_xcodeproj.py", [
     (r'(CURRENT_PROJECT_VERSION\s*=\s*)[0-9]+(;)', rf'\g<1>{build}\2'),
@@ -147,14 +157,14 @@ for web_rel in [
     "deploy/cloudflare-worker/public/web/transport.js",
 ]:
     replace_in(web_rel, [
-        (r'(<span class="ver-num">)v[0-9]+\.[0-9]+\.[0-9]+(</span>)', rf'\g<1>v{ver}\2'),
-        (r'(\?v=)[0-9]+\.[0-9]+\.[0-9]+', rf'\g<1>{ver}'),
+        (r'(<span class="ver-num">)v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(</span>)', rf'\g<1>v{full_ver}\2'),
+        (r'(\?v=)[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?', rf'\g<1>{full_ver}'),
     ])
 replace_in("deploy/cloudflare-worker/public/web/i18n.js", [
-    (r'(expBadge:\s*")v[0-9]+\.[0-9]+\.[0-9]+(")', rf'\g<1>v{ver}\2'),
+    (r'(expBadge:\s*")v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(")', rf'\g<1>v{full_ver}\2'),
 ])
 replace_in("deploy/cloudflare-worker/public/web/sw.js", [
-    (r'(CACHE_NAME\s*=\s*"openuu-web-)v[0-9]+\.[0-9]+\.[0-9]+(")', rf'\g<1>v{ver}\2'),
+    (r'(CACHE_NAME\s*=\s*"openuu-web-)v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(")', rf'\g<1>v{full_ver}\2'),
 ])
 PY
 
@@ -163,4 +173,4 @@ if [ -f "$ROOT_DIR/apps/ios/generate_xcodeproj.py" ]; then
   echo "    regenerated apps/ios/OpenUUMobile.xcodeproj"
 fi
 
-echo "==> Version sync complete: v${NEW_VER} (build ${BUILD_NUM})"
+echo "==> Version sync complete: v${FULL_VER} (build ${BUILD_NUM})"

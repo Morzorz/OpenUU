@@ -4,9 +4,14 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
-## [v0.9.3-exp.2] - 2026-12-08 (Beta)
+## [v0.9.3-exp.3] - 2026-12-08 (Beta)
 
 ### English
+
+#### 🏷️ Full Beta Version Suffix & Automatic Prerelease Update Detection
+- **Unified Prerelease Tag Sync (`scripts/bump-version.sh`, `AppUpdater.swift`, `AppUpdater.cs`, `AppUpdater.kt`, `MobileAppUpdater.swift`)**:
+  - Updated `bump-version.sh` to accept full SemVer prerelease strings (e.g. `0.9.3-exp.3`) and automatically sync `prereleaseTag` across macOS, Windows, Android, iOS, and Web.
+  - Beta builds now display the full version suffix (e.g. `v0.9.3-exp.3`) with the `BETA` badge and properly detect subsequent Beta (`exp.N`) and Stable updates.
 
 #### 🪟 Detachable Remote Window Floating Toolbar Above Window (macOS & Windows, #13, #17)
 - **Double-Chevron Dock/Detach Toggle (`ProxyWindowController.swift`, `ProxyWindow.xaml`, `ProxyWindow.xaml.cs`)**:
@@ -26,6 +31,11 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
   - Added `MouseWheelScrollAccumulatorTest` covering vertical/horizontal sign conventions, fractional wheel accumulation, burst coalescing/clamping, direction reversal, and stale timeout reset.
 
 ### 简体中文
+
+#### 🏷️ 测试版完整版本号后缀显示与 Beta 自动检测更新修复
+- **统一同步 Prerelease 后缀（`scripts/bump-version.sh`、`AppUpdater.swift`、`AppUpdater.cs`、`AppUpdater.kt`、`MobileAppUpdater.swift`）**：
+  - 升级 `bump-version.sh` 支持传入完整预发布版本号（如 `0.9.3-exp.3`），自动同步 macOS、Windows、Android、iOS 四端 `prereleaseTag` 及 Web 端版本标识。
+  - 测试版现正确显示完整后缀（如 `v0.9.3-exp.3`）与 `BETA` 标签，并能正常检测到后续 Beta（`exp.N`）及正式版更新。
 
 #### 🪟 远程窗口悬浮工具栏支持移至窗口上方外部（macOS & Windows，#13、#17）
 - **双层箭头外置/放回切换（`ProxyWindowController.swift`、`ProxyWindow.xaml`、`ProxyWindow.xaml.cs`）**：
