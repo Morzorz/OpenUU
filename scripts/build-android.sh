@@ -20,10 +20,14 @@ if [ -f "$ROOT_DIR/.env.local" ]; then
 fi
 
 ALL_ABIS=false
+FORCE_DEBUG=false
 for arg in "$@"; do
   case "$arg" in
     --all-abis)
       ALL_ABIS=true
+      ;;
+    --debug)
+      FORCE_DEBUG=true
       ;;
   esac
 done
@@ -106,26 +110,104 @@ for abi in "${ABIS[@]}"; do
   fi
 done
 
-echo "==> 2/3 Building Android APK via Gradle (ABIs: $ABI_CSV)..."
+USE_RELEASE_SIGNING=false
+if [ "$FORCE_DEBUG" != true ] && [ -n "${OPENUU_ANDROID_KEYSTORE:-}" ] && [ -f "$OPENUU_ANDROID_KEYSTORE" ]; then
+  USE_RELEASE_SIGNING=true
+fi
+
+BUILD_TOOLS_DIR="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)"
+APKSIGNER_BIN="${BUILD_TOOLS_DIR:+$BUILD_TOOLS_DIR/apksigner}"
+ZIPALIGN_BIN="${BUILD_TOOLS_DIR:+$BUILD_TOOLS_DIR/zipalign}"
+
+echo "==> 2/3 Building Android APK via Gradle (ABIs: $ABI_CSV, release_signing=$USE_RELEASE_SIGNING)..."
 cat > "$ROOT_DIR/apps/android/local.properties" << EOF
 sdk.dir=$ANDROID_HOME
 EOF
 
-"$GRADLE_BIN" \
-  --no-daemon \
-  -p "$ROOT_DIR/apps/android" \
-  -PopenuuAbis="$ABI_CSV" \
-  assembleDebug
-
-APK_SRC="$ROOT_DIR/apps/android/app/build/outputs/apk/debug/app-debug.apk"
 APK_DST="$ROOT_DIR/build/OpenUU-Android.apk"
-if [ ! -f "$APK_SRC" ]; then
-  echo "ERROR: Expected APK not found at $APK_SRC" >&2
-  exit 1
+mkdir -p "$ROOT_DIR/build"
+
+if [ "$USE_RELEASE_SIGNING" = true ]; then
+  if [ -z "$APKSIGNER_BIN" ] || [ ! -x "$APKSIGNER_BIN" ] || [ -z "$ZIPALIGN_BIN" ] || [ ! -x "$ZIPALIGN_BIN" ]; then
+    echo "ERROR: Android build-tools (apksigner/zipalign) not found under $ANDROID_HOME/build-tools" >&2
+    exit 1
+  fi
+
+  "$GRADLE_BIN" \
+    --no-daemon \
+    -p "$ROOT_DIR/apps/android" \
+    -PopenuuAbis="$ABI_CSV" \
+    assembleRelease
+
+  APK_UNSIGNED="$ROOT_DIR/apps/android/app/build/outputs/apk/release/app-release-unsigned.apk"
+  if [ ! -f "$APK_UNSIGNED" ]; then
+    echo "ERROR: Expected unsigned release APK not found at $APK_UNSIGNED" >&2
+    exit 1
+  fi
+
+  echo "==> 3/3 Aligning & signing Release APK -> $APK_DST ..."
+  APK_ALIGNED="$(mktemp "/tmp/openuu-android-aligned.XXXXXX.apk")"
+  trap 'rm -f "$APK_ALIGNED" "${APK_DST}.idsig"' EXIT
+  "$ZIPALIGN_BIN" -f -p 4 "$APK_UNSIGNED" "$APK_ALIGNED"
+
+  KEY_ALIAS="${OPENUU_ANDROID_KEY_ALIAS:-openuu-release}"
+  STORE_PASS="${OPENUU_ANDROID_STORE_PASS:?OPENUU_ANDROID_STORE_PASS is required for release signing}"
+  KEY_PASS="${OPENUU_ANDROID_KEY_PASS:-$STORE_PASS}"
+
+  if [ -n "${OPENUU_ANDROID_LINEAGE:-}" ] && [ -f "$OPENUU_ANDROID_LINEAGE" ] \
+    && [ -n "${OPENUU_ANDROID_LEGACY_KEYSTORE:-}" ] && [ -f "$OPENUU_ANDROID_LEGACY_KEYSTORE" ]; then
+    echo "    -> Signing with APK Signature Scheme v1/v2/v3 + key rotation lineage (min-sdk=28)"
+    "$APKSIGNER_BIN" sign \
+      --v1-signing-enabled true \
+      --v2-signing-enabled true \
+      --v3-signing-enabled true \
+      --v4-signing-enabled false \
+      --rotation-min-sdk-version 28 \
+      --lineage "$OPENUU_ANDROID_LINEAGE" \
+      --ks "$OPENUU_ANDROID_LEGACY_KEYSTORE" \
+      --ks-key-alias "${OPENUU_ANDROID_LEGACY_KEY_ALIAS:-androiddebugkey}" \
+      --ks-pass "pass:${OPENUU_ANDROID_LEGACY_STORE_PASS:-android}" \
+      --key-pass "pass:${OPENUU_ANDROID_LEGACY_KEY_PASS:-android}" \
+      --next-signer \
+      --ks "$OPENUU_ANDROID_KEYSTORE" \
+      --ks-key-alias "$KEY_ALIAS" \
+      --ks-pass "pass:$STORE_PASS" \
+      --key-pass "pass:$KEY_PASS" \
+      --out "$APK_DST" \
+      "$APK_ALIGNED"
+  else
+    echo "    -> Signing with APK Signature Scheme v1/v2/v3 (release keystore only)"
+    "$APKSIGNER_BIN" sign \
+      --v1-signing-enabled true \
+      --v2-signing-enabled true \
+      --v3-signing-enabled true \
+      --v4-signing-enabled false \
+      --ks "$OPENUU_ANDROID_KEYSTORE" \
+      --ks-key-alias "$KEY_ALIAS" \
+      --ks-pass "pass:$STORE_PASS" \
+      --key-pass "pass:$KEY_PASS" \
+      --out "$APK_DST" \
+      "$APK_ALIGNED"
+  fi
+
+  "$APKSIGNER_BIN" verify --print-certs "$APK_DST"
+else
+  echo "    -> Note: OPENUU_ANDROID_KEYSTORE not configured (or --debug passed); building debug-signed APK."
+  "$GRADLE_BIN" \
+    --no-daemon \
+    -p "$ROOT_DIR/apps/android" \
+    -PopenuuAbis="$ABI_CSV" \
+    assembleDebug
+
+  APK_SRC="$ROOT_DIR/apps/android/app/build/outputs/apk/debug/app-debug.apk"
+  if [ ! -f "$APK_SRC" ]; then
+    echo "ERROR: Expected APK not found at $APK_SRC" >&2
+    exit 1
+  fi
+
+  echo "==> 3/3 Copying debug APK to $APK_DST ..."
+  cp "$APK_SRC" "$APK_DST"
 fi
 
-echo "==> 3/3 Copying APK to $APK_DST ..."
-mkdir -p "$ROOT_DIR/build"
-cp "$APK_SRC" "$APK_DST"
 ls -lh "$APK_DST"
 echo "==> Done! Android APK ready at $APK_DST"

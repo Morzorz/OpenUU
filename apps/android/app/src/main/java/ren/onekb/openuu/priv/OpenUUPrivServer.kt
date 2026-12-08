@@ -1,5 +1,6 @@
 package ren.onekb.openuu.priv
 
+import android.annotation.SuppressLint
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -1491,6 +1492,7 @@ private class PerDisplayInputInjector(
         return null to null
     }
 
+    @SuppressLint("BlockedPrivateApi")
     private val setDisplayIdMethod = runCatching {
         InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType).apply {
             isAccessible = true

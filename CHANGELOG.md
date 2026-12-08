@@ -4,6 +4,28 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.9.7-exp.1] - 2026-12-08 (Beta — Android Only)
+
+### English
+
+#### 🤖 Android Release Signing & Seamless Upgrade via APK v3 Key Rotation (#18)
+- **Official Release Build & Signing (`scripts/build-android.sh`, `OpenUUPrivServer.kt`)**:
+  - Switched Android release packaging from `assembleDebug` (`CN=Android Debug`, `isDebuggable=true`) to `assembleRelease` (`isDebuggable=false`), aligned with `zipalign -p 4`, and signed with a dedicated RSA-4096 Release certificate (`CN=OpenUU, O=onekb, C=CN`) using APK Signature Scheme v1/v2/v3.
+  - Enabled APK Signature Scheme v3 key rotation (`--rotation-min-sdk-version 28 --lineage`) from the legacy debug keystore so existing users on Android 9+ (and Android 8.x via v2 fallback) can upgrade in-place without uninstalling or losing paired devices/settings.
+  - Added `@SuppressLint("BlockedPrivateApi")` to the privileged ADB `app_process` helper (`setDisplayIdMethod` in `OpenUUPrivServer.kt`) so `lintVitalRelease` passes cleanly.
+- **Note**: This Beta pre-release only includes the Android APK (`OpenUU-v0.9.7-exp.1-Android-arm64.apk`) for verifying #18.
+
+### 简体中文
+
+#### 🤖 Android 正式 Release 签名与 v3 密钥轮换无缝升级（#18）
+- **切换为正式 Release 构建与签名（`scripts/build-android.sh`、`OpenUUPrivServer.kt`）**：
+  - 将 Android 发包流程由 `assembleDebug`（`CN=Android Debug`、`isDebuggable=true`）切换为 `assembleRelease`（移除调试标记），并在 `zipalign -p 4` 对齐后使用独立 RSA-4096 正式发布证书（`CN=OpenUU, O=onekb, C=CN`）进行 APK Signature Scheme v1/v2/v3 签名，解决部分机型安装时提示缺少正式签名的问题。
+  - 通过 APK Signature Scheme v3 密钥轮换链（`--rotation-min-sdk-version 28 --lineage`）衔接旧版签名，**已安装旧版的用户可直接覆盖升级，无需卸载重装，本地配对记录和设置完整保留**。
+  - 为 `OpenUUPrivServer.kt` 中用于 ADB `app_process` 提权的 `setDisplayId` 反射调用补充 `@SuppressLint("BlockedPrivateApi")`，确保 `lintVitalRelease` 检查通过。
+- **说明**：本 Beta 预发布版仅包含 Android 安装包（`OpenUU-v0.9.7-exp.1-Android-arm64.apk`），用于验证 #18 修复效果。
+
+---
+
 ## [v0.9.5] - 2026-12-08
 
 ### English
