@@ -4,6 +4,40 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.9.5-exp.3] - 2026-12-08 (Beta)
+
+### English
+
+#### 🔄 Platform-Aware Update Prompts (macOS, Android, iOS)
+- **Skip Irrelevant Platform Updates (`AppUpdater.swift`, `AppUpdater.kt`, `MobileAppUpdater.swift`)**:
+  - Aligned macOS, Android, and iOS update detection with Windows so `hasUpdate` only triggers when the target release actually includes an installer/package for the current platform—preventing false update popups on single-platform Beta releases.
+
+#### 🛠️ Fix Windows Network & Logs Custom WAN Config Reset (#11)
+- **Unsaved Form Dirty Guard (`MainWindow.xaml`, `MainWindow.xaml.cs`)**:
+  - Added a `_wanFormDirty` flag across all 5 WAN configuration controls (`WanCoordBox`, `WanRelayBox`, `WanTokenBox`, `WanFallbackCheck`, `WanInsecureCheck`) so background UI refreshes (`SyncAllFromState()`) no longer overwrite unsaved edits when switching focus or clicking Save.
+  - Captured all 5 control values atomically before writing to state and persisting on Save.
+
+#### ✨ Included from `v0.9.5-exp.2` / `v0.9.5-exp.1`
+- Removed the redundant standalone direct-port box from macOS & Windows Home Quick Connect (`host:port` remains supported).
+- Dual-architecture macOS releases (`arm64` + `x86_64`, #8) and Windows `ProxyWindow` drag/resize & cross-monitor DPI fix (#3).
+
+### 简体中文
+
+#### 🔄 跨端更新提示按平台安装包精准触发（macOS / Android / iOS）
+- **无本平台安装包时不弹窗（`AppUpdater.swift`、`AppUpdater.kt`、`MobileAppUpdater.swift`）**：
+  - 将 macOS、Android、iOS 三端更新检测逻辑与 Windows 对齐，仅当目标 Release 包含当前平台对应的安装包时才判定为有更新，避免单端 Beta 发布时误向无关平台弹窗。
+
+#### 🛠️ 修复 Windows「网络与日志」自建 Coord / Relay / Token 自动回弹无法保存（#11）
+- **网络配置表单脏状态保护（`MainWindow.xaml`、`MainWindow.xaml.cs`）**：
+  - 为 5 个网络配置控件（Coord / Relay / Token 输入框及两个开关）引入 `_wanFormDirty` 脏标记，用户编辑期间后台 `SyncAllFromState()` 不再覆写未保存内容，防止切换输入框或点击保存时内容回弹为官方默认值。
+  - 点击「保存网络配置」时先一次性读取全部 5 个控件值，再统一写入状态并持久化。
+
+#### ✨ 承接 `v0.9.5-exp.2` / `v0.9.5-exp.1` 更新
+- 移除 macOS 与 Windows 首页快速连接冗余端口输入框（直连仍支持 `域名:端口` / `IP:端口`）。
+- macOS 双架构打包（`arm64` + `x86_64`，#8）及 Windows `ProxyWindow` 拖拽缩放与跨屏 DPI 变形修复（#3）。
+
+---
+
 ## [v0.9.5-exp.2] - 2026-12-08 (Beta)
 
 ### English

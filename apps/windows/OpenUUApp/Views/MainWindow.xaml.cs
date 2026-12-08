@@ -25,6 +25,7 @@ public partial class MainWindow : Window
     private readonly System.Windows.Threading.DispatcherTimer _connectingTickTimer;
     private SoftwareUpdateDialog? _activeUpdateDialog;
     private bool _syncingUi;
+    private bool _wanFormDirty;
     private string _selectedGroupFilter = FilterAll;
     private bool _isDrawerCollapsed;
     private bool _isShowingAntiFraudDialog;
@@ -416,12 +417,15 @@ public partial class MainWindow : Window
             UpdatePolicyCombo.SelectedIndex = (int)_state.Updater.Policy;
             UpdateChannelCombo.SelectedIndex = (int)_state.Updater.Channel;
 
-            // Network Page (sync only if not actively editing)
-            if (!WanCoordBox.IsKeyboardFocused) WanCoordBox.Text = _state.WanCoordUrl;
-            if (!WanRelayBox.IsKeyboardFocused) WanRelayBox.Text = _state.WanRelayUrl;
-            if (!WanTokenBox.IsKeyboardFocused) WanTokenBox.Text = _state.WanRelayAuthToken;
-            WanFallbackCheck.IsChecked = _state.WanEnablePublicFallback;
-            WanInsecureCheck.IsChecked = _state.WanAllowInsecureTls;
+            // Network Page (preserve unsaved user edits across background state refreshes, #11)
+            if (!_wanFormDirty)
+            {
+                if (WanCoordBox.Text != _state.WanCoordUrl) WanCoordBox.Text = _state.WanCoordUrl;
+                if (WanRelayBox.Text != _state.WanRelayUrl) WanRelayBox.Text = _state.WanRelayUrl;
+                if (WanTokenBox.Text != _state.WanRelayAuthToken) WanTokenBox.Text = _state.WanRelayAuthToken;
+                WanFallbackCheck.IsChecked = _state.WanEnablePublicFallback;
+                WanInsecureCheck.IsChecked = _state.WanAllowInsecureTls;
+            }
         }
         finally
         {
@@ -1813,8 +1817,21 @@ public partial class MainWindow : Window
         _state.AutoStartHostOnLaunch = AutoStartHostCheck.IsChecked == true;
     }
 
+    private void WanFormField_Changed(object sender, TextChangedEventArgs e)
+    {
+        if (!_syncingUi && IsInitialized)
+            _wanFormDirty = true;
+    }
+
+    private void WanFormCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_syncingUi && IsInitialized)
+            _wanFormDirty = true;
+    }
+
     private void ResetPublicWanBtn_Click(object sender, RoutedEventArgs e)
     {
+        _wanFormDirty = false;
         _state.WanCoordUrl = "https://openuu.1kb.ren";
         _state.WanRelayUrl = "https://openuu-relay.1kb.ren";
         _state.WanRelayAuthToken = AppState.DefaultRelayToken;
@@ -1826,12 +1843,20 @@ public partial class MainWindow : Window
 
     private void SaveWanBtn_Click(object sender, RoutedEventArgs e)
     {
-        _state.WanCoordUrl = WanCoordBox.Text.Trim();
-        _state.WanRelayUrl = WanRelayBox.Text.Trim();
-        _state.WanRelayAuthToken = WanTokenBox.Text.Trim();
-        _state.WanEnablePublicFallback = WanFallbackCheck.IsChecked == true;
-        _state.WanAllowInsecureTls = WanInsecureCheck.IsChecked == true;
+        string coord = WanCoordBox.Text.Trim();
+        string relay = WanRelayBox.Text.Trim();
+        string token = WanTokenBox.Text.Trim();
+        bool fallback = WanFallbackCheck.IsChecked == true;
+        bool insecure = WanInsecureCheck.IsChecked == true;
+
+        _wanFormDirty = false;
+        _state.WanCoordUrl = coord;
+        _state.WanRelayUrl = relay;
+        _state.WanRelayAuthToken = token;
+        _state.WanEnablePublicFallback = fallback;
+        _state.WanAllowInsecureTls = insecure;
         _state.SaveWanSettings();
+        SyncAllFromState();
     }
 
     private void CopyDeployPromptOnlyBtn_Click(object sender, RoutedEventArgs e) => CopyDeployPrompt(openGithub: false);

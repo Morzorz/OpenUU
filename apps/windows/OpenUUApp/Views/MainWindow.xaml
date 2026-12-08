@@ -1454,7 +1454,7 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="{DynamicResource L_net_coord_label}" VerticalAlignment="Center" FontSize="12.5" />
-                                <TextBox x:Name="WanCoordBox" Grid.Column="1" FontFamily="Consolas" Style="{StaticResource RoundedTextBoxStyle}" />
+                                <TextBox x:Name="WanCoordBox" Grid.Column="1" FontFamily="Consolas" Style="{StaticResource RoundedTextBoxStyle}" TextChanged="WanFormField_Changed" />
                             </Grid>
 
                             <Grid Margin="0,0,0,8">
@@ -1463,7 +1463,7 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="{DynamicResource L_net_relay_label}" VerticalAlignment="Center" FontSize="12.5" />
-                                <TextBox x:Name="WanRelayBox" Grid.Column="1" FontFamily="Consolas" Style="{StaticResource RoundedTextBoxStyle}" />
+                                <TextBox x:Name="WanRelayBox" Grid.Column="1" FontFamily="Consolas" Style="{StaticResource RoundedTextBoxStyle}" TextChanged="WanFormField_Changed" />
                             </Grid>
 
                             <Grid Margin="0,0,0,12">
@@ -1472,13 +1472,13 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="{DynamicResource L_net_token_label}" VerticalAlignment="Center" FontSize="12.5" />
-                                <TextBox x:Name="WanTokenBox" Grid.Column="1" FontFamily="Consolas" Style="{StaticResource RoundedTextBoxStyle}" views:UiAssist.Placeholder="{DynamicResource L_net_token_ph}" />
+                                <TextBox x:Name="WanTokenBox" Grid.Column="1" FontFamily="Consolas" Style="{StaticResource RoundedTextBoxStyle}" views:UiAssist.Placeholder="{DynamicResource L_net_token_ph}" TextChanged="WanFormField_Changed" />
                             </Grid>
 
                             <Grid>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <CheckBox x:Name="WanFallbackCheck" Style="{StaticResource ModernToggleSwitchStyle}" Content="{DynamicResource L_net_public_fallback}" Margin="0,0,22,0" FontSize="12" />
-                                    <CheckBox x:Name="WanInsecureCheck" Style="{StaticResource ModernToggleSwitchStyle}" Content="{DynamicResource L_net_allow_insecure}" FontSize="12" />
+                                    <CheckBox x:Name="WanFallbackCheck" Style="{StaticResource ModernToggleSwitchStyle}" Content="{DynamicResource L_net_public_fallback}" Margin="0,0,22,0" FontSize="12" Checked="WanFormCheck_Changed" Unchecked="WanFormCheck_Changed" />
+                                    <CheckBox x:Name="WanInsecureCheck" Style="{StaticResource ModernToggleSwitchStyle}" Content="{DynamicResource L_net_allow_insecure}" FontSize="12" Checked="WanFormCheck_Changed" Unchecked="WanFormCheck_Changed" />
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                     <Button Content="{DynamicResource L_net_use_public}"
