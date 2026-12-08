@@ -245,7 +245,15 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, @unchecked Sendable {
         self.lastEncodedPTS = .invalid
         self.encodedFrameCount = 0
         self.resizeDropBudget = 0
-        self.captureScaleFactor = min(scaleFactor, max(1.0, filterScale))
+        // Apple's official window-capture sample always requests 2x window dimensions. Capturing a normal
+        // window at its 1x native size (e.g. a 2560x1440 iMac or a 1080p external display) makes the Client
+        // upscale the stream 2x on a Retina screen and look very blurry. Keep the 2x request even when the
+        // filter reports `pointPixelScale == 1.0`; ScreenCaptureKit renders the window backing store at 2x.
+        if self.isFloatingPopover {
+            self.captureScaleFactor = min(scaleFactor, max(1.0, filterScale))
+        } else {
+            self.captureScaleFactor = max(2.0, min(scaleFactor, filterScale))
+        }
         self.lastTrackedSize = window.frame.size
 
         // Wire headers always carry 2x Retina-equivalent logical dimensions so Clients compute `logical = header / 2`.

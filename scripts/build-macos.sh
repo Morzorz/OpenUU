@@ -4,8 +4,40 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP_VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo "0.9.0")"
 APP_BUILD="900"
+
+# arm64 stays the default; set OPENUU_MAC_ARCH=x86_64 to cross-compile an Intel build.
+OPENUU_MAC_ARCH="${OPENUU_MAC_ARCH:-arm64}"
+case "$OPENUU_MAC_ARCH" in
+  arm64)
+    CORE_LIB_DIR="../../target/release"
+    SWIFT_CACHE_DIR="/tmp/openuu-spm-cache"
+    CARGO_ARCH_FLAGS=()
+    SWIFT_ARCH_FLAGS=()
+    APP_DIR="$ROOT_DIR/build/OpenUU.app"
+    ;;
+  x86_64)
+    CORE_LIB_DIR="../../target/x86_64-apple-darwin/release"
+    SWIFT_CACHE_DIR="/tmp/openuu-spm-cache-x86_64"
+    CARGO_ARCH_FLAGS=(--target x86_64-apple-darwin)
+    SWIFT_ARCH_FLAGS=(--arch x86_64 --scratch-path /tmp/openuu-spm-scratch-x86_64)
+    APP_DIR="$ROOT_DIR/build/OpenUU-x86_64.app"
+    ;;
+  *)
+    echo "ERROR: OPENUU_MAC_ARCH must be arm64 or x86_64 (got: $OPENUU_MAC_ARCH)" >&2
+    exit 2
+    ;;
+esac
+export OPENUU_CORE_LIB_DIR="$CORE_LIB_DIR"
+# Keep native objects aligned with LSMinimumSystemVersion in Info.plist.
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
+
 export PATH="$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/bin:$HOME/.cargo/bin:$PATH"
-export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-/tmp/openuu-clang-cache}"
+if [ "$OPENUU_MAC_ARCH" = "arm64" ]; then
+  CLANG_CACHE_DIR="/tmp/openuu-clang-cache"
+else
+  CLANG_CACHE_DIR="/tmp/openuu-clang-cache-x86_64"
+fi
+export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$CLANG_CACHE_DIR}"
 
 if [ -f "$ROOT_DIR/.env.local" ]; then
   set -a
@@ -14,18 +46,20 @@ if [ -f "$ROOT_DIR/.env.local" ]; then
   set +a
 fi
 
-echo "==> 1/3 Building openuu-core (Rust release staticlib)..."
-cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p openuu-core --release --offline
+echo "==> 1/3 Building openuu-core (Rust release staticlib for $OPENUU_MAC_ARCH)..."
+cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p openuu-core --release --offline ${CARGO_ARCH_FLAGS[@]+"${CARGO_ARCH_FLAGS[@]}"}
 
-echo "==> 2/3 Building OpenUUApp (macOS Swift release)..."
-swift build \
-  --disable-sandbox \
-  --cache-path /tmp/openuu-spm-cache \
-  --package-path "$ROOT_DIR/apps/macos" \
+echo "==> 2/3 Building OpenUUApp (macOS Swift release for $OPENUU_MAC_ARCH)..."
+SWIFT_BUILD_ARGS=(
+  --disable-sandbox
+  --cache-path "$SWIFT_CACHE_DIR"
+  --package-path "$ROOT_DIR/apps/macos"
   -c release
+  ${SWIFT_ARCH_FLAGS[@]+"${SWIFT_ARCH_FLAGS[@]}"}
+)
+swift build "${SWIFT_BUILD_ARGS[@]}"
 
-BIN_PATH="$(swift build --disable-sandbox --cache-path /tmp/openuu-spm-cache --package-path "$ROOT_DIR/apps/macos" -c release --show-bin-path)/OpenUUApp"
-APP_DIR="$ROOT_DIR/build/OpenUU.app"
+BIN_PATH="$(swift build "${SWIFT_BUILD_ARGS[@]}" --show-bin-path)/OpenUUApp"
 
 echo "==> 3/3 Packaging standalone $APP_DIR ..."
 rm -rf "$APP_DIR"
@@ -209,6 +243,6 @@ else
   codesign --force --deep --sign - "$APP_DIR"
 fi
 
-echo "==> Done! Standalone app created at:"
+echo "==> Done! Standalone $OPENUU_MAC_ARCH app created at:"
 echo "    $APP_DIR"
 echo "    Double-click it in Finder, drag to /Applications, or copy to your other Mac."
