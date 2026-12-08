@@ -323,6 +323,17 @@
       "dl.web_desc": "免安装控制端，在 Chrome、Edge、Safari 26+、Firefox 中直接连接远端电脑。Chrome / Edge 116+ 可安装为 PWA 并弹出独立窗口。",
       "dl.web_btn": "在浏览器中打开 →",
       "dl.web_zip": "自托管静态包 (.zip) ›",
+      "dl.mirror.label": "下载线路",
+      "dl.mirror.testing": "正在测速，为你挑选最快的下载线路…",
+      "dl.mirror.auto": "已自动选择最快线路 {name} · {ms} ms",
+      "dl.mirror.manual": "当前使用 {name} 线路下载",
+      "dl.mirror.failed": "线路测速未完成，暂时使用 {name} 下载",
+      "dl.mirror.fastest": "最快",
+      "dl.mirror.unreachable": "不可用",
+      "dl.mirror.untested": "未测速",
+      "dl.mirror.ms": "{ms} ms",
+      "dl.mirror.retest": "重新测速",
+      "dl.mirror.retest_title": "重新测试所有下载线路",
       "dl.sub_q": "需要查看历史版本、SHA-256 校验值或自行编译？",
       "dl.sub_rel": "GitHub Releases 全部版本 ›",
 
@@ -648,6 +659,17 @@
       "dl.web_desc": "免安裝控制端，在 Chrome、Edge、Safari 26+、Firefox 中直接連線遠端電腦。Chrome / Edge 116+ 可安裝為 PWA 並彈出獨立視窗。",
       "dl.web_btn": "在瀏覽器中開啟 →",
       "dl.web_zip": "自架靜態套件 (.zip) ›",
+      "dl.mirror.label": "下載線路",
+      "dl.mirror.testing": "正在測速，為你挑選最快的下載線路…",
+      "dl.mirror.auto": "已自動選擇最快線路 {name} · {ms} ms",
+      "dl.mirror.manual": "目前使用 {name} 線路下載",
+      "dl.mirror.failed": "線路測速未完成，暫時使用 {name} 下載",
+      "dl.mirror.fastest": "最快",
+      "dl.mirror.unreachable": "無法連線",
+      "dl.mirror.untested": "未測速",
+      "dl.mirror.ms": "{ms} ms",
+      "dl.mirror.retest": "重新測速",
+      "dl.mirror.retest_title": "重新測試所有下載線路",
       "dl.sub_q": "需要查看歷史版本、SHA-256 校驗值或自行編譯？",
       "dl.sub_rel": "GitHub Releases 全部版本 ›",
 
@@ -973,6 +995,17 @@
       "dl.web_desc": "Zero-install controller that connects to remote computers from Chrome, Edge, Safari 26+, or Firefox. In Chrome / Edge 116+ you can install it as a PWA and pop windows out.",
       "dl.web_btn": "Open in browser →",
       "dl.web_zip": "Self-host bundle (.zip) ›",
+      "dl.mirror.label": "Download mirror",
+      "dl.mirror.testing": "Testing mirrors to find the fastest download…",
+      "dl.mirror.auto": "Fastest mirror selected: {name} · {ms} ms",
+      "dl.mirror.manual": "Downloading via {name}",
+      "dl.mirror.failed": "Couldn't test mirrors — downloading via {name}",
+      "dl.mirror.fastest": "Fastest",
+      "dl.mirror.unreachable": "Unreachable",
+      "dl.mirror.untested": "Not tested",
+      "dl.mirror.ms": "{ms} ms",
+      "dl.mirror.retest": "Re-test",
+      "dl.mirror.retest_title": "Test all download mirrors again",
       "dl.sub_q": "Looking for older releases, SHA-256 checksums, or building from source?",
       "dl.sub_rel": "All GitHub Releases ›",
 
@@ -1021,7 +1054,7 @@ Requirements:
     }
   };
 
-  const I18N_ASSET_VER = "20261207-1";
+  const I18N_ASSET_VER = "20261207-3";
   let currentLang = detectInitialLang();
   const pendingLoads = {};
 

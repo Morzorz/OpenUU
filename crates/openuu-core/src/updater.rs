@@ -36,6 +36,16 @@ impl UpdateChannel {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DownloadMirror {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub url: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateCheckResult {
     pub ok: bool,
@@ -51,6 +61,8 @@ pub struct UpdateCheckResult {
     pub html_url: String,
     pub asset_name: String,
     pub download_url: String,
+    #[serde(default)]
+    pub download_urls: Vec<DownloadMirror>,
     pub asset_size_bytes: u64,
     pub asset_sha256: String,
     pub error: String,
@@ -84,6 +96,8 @@ struct GithubReleaseAsset {
     size: u64,
     #[serde(default)]
     browser_download_url: String,
+    #[serde(default)]
+    download_urls: Vec<DownloadMirror>,
     #[serde(default)]
     digest: Option<String>,
 }
@@ -281,23 +295,38 @@ fn parse_release_payload(
     let has_update = is_newer_version(&cur_norm, &latest_norm);
 
     let matched = select_platform_asset(&payload.assets, platform, arch);
-    let (asset_name, download_url, asset_size_bytes, asset_sha256) = if let Some(a) = matched {
-        let sha = a
-            .digest
-            .as_deref()
-            .unwrap_or("")
-            .strip_prefix("sha256:")
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        (
-            a.name.clone(),
-            a.browser_download_url.clone(),
-            a.size,
-            sha,
-        )
-    } else {
-        (String::new(), String::new(), 0, String::new())
-    };
+    let (asset_name, download_url, download_urls, asset_size_bytes, asset_sha256) =
+        if let Some(a) = matched {
+            let sha = a
+                .digest
+                .as_deref()
+                .unwrap_or("")
+                .strip_prefix("sha256:")
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let mut mirrors: Vec<DownloadMirror> = a
+                .download_urls
+                .iter()
+                .filter(|m| !m.url.trim().is_empty())
+                .cloned()
+                .collect();
+            if mirrors.is_empty() && !a.browser_download_url.trim().is_empty() {
+                mirrors.push(DownloadMirror {
+                    id: "default".to_string(),
+                    label: "Default".to_string(),
+                    url: a.browser_download_url.clone(),
+                });
+            }
+            (
+                a.name.clone(),
+                a.browser_download_url.clone(),
+                mirrors,
+                a.size,
+                sha,
+            )
+        } else {
+            (String::new(), String::new(), Vec::new(), 0, String::new())
+        };
 
     let html_url = if payload.html_url.trim().is_empty() {
         GITHUB_RELEASES_PAGE.to_string()
@@ -325,6 +354,7 @@ fn parse_release_payload(
         html_url,
         asset_name,
         download_url,
+        download_urls,
         asset_size_bytes,
         asset_sha256,
         error: String::new(),
@@ -492,6 +522,7 @@ impl UpdateCheckResult {
             html_url: GITHUB_RELEASES_PAGE.to_string(),
             asset_name: String::new(),
             download_url: String::new(),
+            download_urls: Vec::new(),
             asset_size_bytes: 0,
             asset_sha256: String::new(),
             error,

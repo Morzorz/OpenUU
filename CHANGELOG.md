@@ -4,6 +4,36 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
+## [v0.9.1] - 2026-12-08
+
+### English
+
+#### ⚡ Multi-Mirror Download Acceleration (Cloudflare R2 + Cloudflare CDN + GitHub) & Live Speed-Test UI
+- **Dual Cloudflare Acceleration Backends (`deploy/cloudflare-worker/src/index.js`, `scripts/sync-release-r2.sh`)**:
+  - Added **Cloudflare R2** release distribution (`GET/HEAD /v1/r2/<tag>/<filename>`) backed by the `openuu-releases` bucket and **Cloudflare CDN Reverse Proxy + Edge Cache** (`GET/HEAD /v1/download/<tag>/<filename>`), both supporting `Range` requests, CORS, and immutable edge caching.
+  - Updated `/v1/latest-release` to return all available mirrors in `download_urls` (`Cloudflare R2`, `Cloudflare CDN`, `GitHub`) while defaulting `browser_download_url` to R2 (or CF CDN if unsynced) so legacy clients immediately benefit from accelerated downloads.
+  - Configured path-only Workers Routes (`/v1/latest-release*`, `/v1/download/*`, `/v1/r2/*`) so the Hong Kong origin server continues serving the website, `/health`, and coordination services untouched.
+- **Client-Side 3-Mirror Speed Test, Automatic Fallback & Animated UI (macOS, Windows, Android, iOS & Rust Core)**:
+  - All four native updaters (`AppUpdater.swift`, `AppUpdater.cs`, `AppUpdater.kt`, `MobileAppUpdater.swift`) and `openuu-core` now race **Cloudflare R2**, **Cloudflare CDN**, and **GitHub** concurrently with lightweight `Range` probes, pick the fastest mirror automatically, and seamlessly fall back to remaining mirrors if a download or SHA-256 verification fails.
+  - Added live mirror speed-test status panels with native animations (testing pulse → fastest mirror highlight with latency/throughput badge → amber fallback notice) across macOS (SwiftUI), Windows (WPF), Android (Compose), and iOS (SwiftUI, background race with manual re-test), localized in all 10 languages.
+- **Official Website Download Mirror Selector (`deploy/cloudflare-worker/public/`)**:
+  - Added an interactive 3-mirror speed-test bar above the download cards showing live probe ripples, animated latency count-up, signal bars, automatic fastest-mirror selection, keyboard/click manual mirror switching, and a re-test button across all 10 languages (respecting `prefers-reduced-motion`).
+
+### 简体中文
+
+#### ⚡ 多镜像下载加速（Cloudflare R2 + Cloudflare CDN + GitHub）与可视化测速动效
+- **Cloudflare 双通道加速后端（`deploy/cloudflare-worker/src/index.js`、`scripts/sync-release-r2.sh`）**：
+  - 新增 **Cloudflare R2** 专属发布桶分发（`GET/HEAD /v1/r2/<tag>/<filename>`）与 **Cloudflare CDN 反代边缘缓存**（`GET/HEAD /v1/download/<tag>/<filename>`），均原生支持 `Range` 断点续传、CORS 与长效不可变缓存。
+  - `/v1/latest-release` 接口现在为每个安装包返回 `download_urls` 三路源（`Cloudflare R2`、`Cloudflare CDN`、`GitHub`），并将 `browser_download_url` 默认指向 R2（未同步时自动降级为 CF CDN），旧版客户端无需升级即可直接享受加速。
+  - Worker 采用仅接管 `/v1/latest-release*`、`/v1/download/*`、`/v1/r2/*` 的路径路由，完全不影响香港服务器上的官网、`/health` 与寻址服务。
+- **客户端三路并发测速、自动故障回退与测速动效（macOS、Windows、Android、iOS & Rust 核心）**：
+  - 四端更新器（`AppUpdater.swift`、`AppUpdater.cs`、`AppUpdater.kt`、`MobileAppUpdater.swift`）与 `openuu-core` 更新下载时并发探测 **Cloudflare R2 / Cloudflare CDN / GitHub**，谁最先完成探针即选中谁开始下载；若下载中途出错或 SHA-256 校验不通过，自动依次回退到其余镜像。
+  - 四端更新弹窗新增实时测速面板与原生动效（测速脉冲 → 绿色「最快」徽章与延迟/速率展示 → 备用源切换提示），覆盖全部 10 种语言（iOS 支持后台异步测速与手动重测）。
+- **官网下载区三路测速与线路切换条（`deploy/cloudflare-worker/public/`）**：
+  - 下载卡片上方新增可视化测速条，支持脉冲扫动、延迟数字滚动计数、信号格指示、自动选中最快线路、点击/方向键手动切换节点与重新测速，覆盖全部 10 种语言并遵循 `prefers-reduced-motion`。
+
+---
+
 ## [v0.9.0] - 2026-12-07
 
 ### English
