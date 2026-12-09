@@ -4,10 +4,10 @@ import SwiftUI
 import UIKit
 
 enum MobileAppVersion {
-    static let fallback = "0.9.3"
+    static let fallback = "0.9.7"
     /// Non-empty prerelease identifier marks a Beta build and renders the BETA badge.
     /// Set to `""` on stable releases.
-    static let prereleaseTag = "exp.3"
+    static let prereleaseTag = "exp.1"
 
     static var current: String {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
@@ -413,7 +413,7 @@ final class MobileAppUpdater: ObservableObject {
                 }
 
                 let info = MobileReleaseInfo(
-                    hasUpdate: newer,
+                    hasUpdate: newer && !primaryDL.isEmpty,
                     isPrerelease: isPre,
                     currentVersion: curVer,
                     latestVersion: latestClean,

@@ -291,6 +291,8 @@ internal static class L10nStrings_ko
         ["proxy.close_stream"] = "✕ 숨기기",
         ["proxy.exit_desktop"] = "✕ 원격 종료",
         ["proxy.close_stream_tip"] = "로컬 미러 창만 닫기 (원격 앱은 계속 실행됨)",
+        ["proxy.dock_bar_above_tip"] = "플로팅 도구 모음을 창 위쪽 바깥으로 이동 (원격 메뉴/탭 표시줄 가림 방지)",
+        ["proxy.dock_bar_inside_tip"] = "도구 모음을 창 내부 자동 숨김 모드로 되돌리기",
         ["proxy.waiting_stream"] = "비디오 스트림 대기 중...",
         ["proxy.drop_default"] = "파일을 놓아 원격 창으로 전송",
         ["proxy.drop_multi"] = "파일 {0}개를 놓아 {1}(으)로 전송",

@@ -249,13 +249,14 @@ OpenUU 默认使用公共节点，开箱即可跨公网连接，不需要先准�
 open ./build/OpenUU.app
 ```
 
-**macOS 控制端 & 被控端（Intel x86_64）**——官方未提供，可本地自行构建：
+**macOS 控制端 & 被控端（Apple Silicon + Intel）**
 ```bash
-rustup target add x86_64-apple-darwin
-OPENUU_MAC_ARCH=x86_64 ./scripts/build-macos-dmg.sh
-# 产物：./build/release-v<version>/OpenUU-v<version>-macOS-x86_64.dmg
+./scripts/build-macos.sh                  # 默认 MACOS_ARCH=all：arm64 + x86_64
+MACOS_ARCH=arm64  ./scripts/build-macos.sh
+MACOS_ARCH=x86_64 ./scripts/build-macos.sh
+./scripts/package-release.sh              # → OpenUU-v<version>-macOS-{arm64,x86_64}.dmg
 ```
-在 Apple Silicon 上交叉编译出的应用需 Rosetta 2 才能本机运行；在 Intel Mac 上可原生运行。默认 arm64 构建流程保持不变。
+`MACOS_ARCH` 可选 `all`（默认）、`arm64`、`x86_64`，产物分别为 `build/OpenUU.app`（arm64）与 `build/OpenUU-x86_64.app`。交叉编译出的 Intel 包在 Apple Silicon 上需 Rosetta 2，在 Intel Mac 上原生运行。
 
 **Windows 控制端 & 被控端**
 ```powershell

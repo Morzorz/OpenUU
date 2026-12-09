@@ -28,10 +28,17 @@ public partial class ProxyWindow : Window
     private readonly Action<string>? _onDebugLog;
 
     private IntPtr _hwnd;
+    private HwndSource? _hwndSource;
     private uint _currentWindowId;
     private bool _hasAutoSized;
     private bool _isClosingProgrammatically;
     private bool _isApplyingProgrammaticSize;
+    private bool _isInSizeMoveLoop;
+    private bool _sizeMoveDidResize;
+    private long _lastDpiChangedMs;
+    private const int WM_ENTERSIZEMOVE = 0x0231;
+    private const int WM_EXITSIZEMOVE = 0x0232;
+    private const int WM_DPICHANGED = 0x02E0;
     private const string DetachedBarRegPath = @"Software\OpenUU";
     private const string DetachedBarRegValue = "ProxyTitlebarDetached";
     private bool _isTitlebarDetached;
@@ -156,6 +163,11 @@ public partial class ProxyWindow : Window
         };
         Closing += (_, _) =>
         {
+            if (_hwndSource != null)
+            {
+                _hwndSource.RemoveHook(WndProc);
+                _hwndSource = null;
+            }
             TeardownDetachedBar();
             _hudIdleTimer?.Stop();
             _settleAspectCts?.Cancel();
@@ -205,6 +217,66 @@ public partial class ProxyWindow : Window
         }
 
         ApplyExStylesForPopover();
+
+        _hwndSource = HwndSource.FromHwnd(_hwnd);
+        _hwndSource?.AddHook(WndProc);
+    }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (IsFloatingPopover)
+            return IntPtr.Zero;
+
+        switch (msg)
+        {
+            case WM_ENTERSIZEMOVE:
+                _isInSizeMoveLoop = true;
+                _sizeMoveDidResize = false;
+                _settleAspectCts?.Cancel();
+                break;
+
+            case WM_EXITSIZEMOVE:
+                _isInSizeMoveLoop = false;
+                if (_sizeMoveDidResize && _hasAutoSized && _currentWindowId != 0 && WindowState == WindowState.Normal)
+                {
+                    _sizeMoveDidResize = false;
+                    _lastUserResizeMs = Environment.TickCount64;
+                    if (_currentWindowId != MultiWindowCaptureManager.FullDesktopWindowId)
+                    {
+                        _lastResizeSentMs = _lastUserResizeMs;
+                        _bridge.SendResizeWindow(_currentWindowId, (float)ActualWidth, (float)ActualHeight);
+                    }
+                    ScheduleAspectSettleFallback();
+                }
+                else
+                {
+                    _sizeMoveDidResize = false;
+                }
+                break;
+
+            case WM_DPICHANGED:
+                _lastDpiChangedMs = Environment.TickCount64;
+                _settleAspectCts?.Cancel();
+                break;
+        }
+        return IntPtr.Zero;
+    }
+
+    private Rect GetCurrentMonitorWorkAreaDip()
+    {
+        if (_hwnd != IntPtr.Zero)
+        {
+            try
+            {
+                var wa = System.Windows.Forms.Screen.FromHandle(_hwnd).WorkingArea;
+                double dpi = Math.Max(0.5, Win32Interop.GetDpiScale(_hwnd));
+                return new Rect(wa.Left / dpi, wa.Top / dpi, wa.Width / dpi, wa.Height / dpi);
+            }
+            catch
+            {
+            }
+        }
+        return SystemParameters.WorkArea;
     }
 
     public void RefreshLocalizedUi()
@@ -333,7 +405,7 @@ public partial class ProxyWindow : Window
                            Math.Abs(RemoteLogicalSize.Height - logH) > 2.0;
         RemoteLogicalSize = new System.Windows.Size(logW, logH);
 
-        bool recentlyResizedByUser = (Environment.TickCount64 - _lastUserResizeMs) < 750;
+        bool recentlyResizedByUser = _isInSizeMoveLoop || (Environment.TickCount64 - _lastUserResizeMs) < 750;
         if (!_hasAutoSized || (sizeChanged && !recentlyResizedByUser))
         {
             _hasAutoSized = true;
@@ -389,7 +461,16 @@ public partial class ProxyWindow : Window
             return;
 
         long now = Environment.TickCount64;
+        // Ignore size notifications triggered by cross-monitor DPI changes or maximized transitions
+        if (WindowState != WindowState.Normal || (now - _lastDpiChangedMs) < 400)
+        {
+            _settleAspectCts?.Cancel();
+            return;
+        }
+
         _lastUserResizeMs = now;
+        if (_isInSizeMoveLoop)
+            _sizeMoveDidResize = true;
 
         if (_currentWindowId != MultiWindowCaptureManager.FullDesktopWindowId && now - _lastResizeSentMs >= 75)
         {
@@ -397,6 +478,16 @@ public partial class ProxyWindow : Window
             _bridge.SendResizeWindow(_currentWindowId, (float)e.NewSize.Width, (float)e.NewSize.Height);
         }
 
+        // While user is actively dragging a resize border, defer aspect-ratio settle until WM_EXITSIZEMOVE
+        // so the final size is sent first and the window never snaps/deforms mid-drag or on pure moves.
+        if (!_isInSizeMoveLoop)
+        {
+            ScheduleAspectSettleFallback();
+        }
+    }
+
+    private void ScheduleAspectSettleFallback()
+    {
         // Aspect-ratio settle fallback if Host window hit max/min size or is non-resizable
         _settleAspectCts?.Cancel();
         var cts = new CancellationTokenSource();
@@ -409,7 +500,8 @@ public partial class ProxyWindow : Window
                 await Task.Delay(320, ct);
                 Dispatcher.Invoke(() =>
                 {
-                    if (ct.IsCancellationRequested || RemoteLogicalSize.Width <= 10 || RemoteLogicalSize.Height <= 10)
+                    if (ct.IsCancellationRequested || _isInSizeMoveLoop || WindowState != WindowState.Normal ||
+                        RemoteLogicalSize.Width <= 10 || RemoteLogicalSize.Height <= 10)
                         return;
                     if (Math.Abs(ActualWidth - RemoteLogicalSize.Width) <= 8 &&
                         Math.Abs(ActualHeight - RemoteLogicalSize.Height) <= 8)
@@ -421,18 +513,26 @@ public partial class ProxyWindow : Window
                     if (Math.Abs(localAspect - remoteAspect) <= 0.02)
                         return;
 
-                    var work = SystemParameters.WorkArea;
-                    double fittedW = ActualWidth;
+                    var work = GetCurrentMonitorWorkAreaDip();
+                    double maxW = Math.Max(320.0, work.Width - 24.0);
+                    double maxH = Math.Max(240.0, work.Height - 24.0);
+                    double fittedW = Math.Min(ActualWidth, maxW);
                     double fittedH = Math.Round(fittedW / remoteAspect);
-                    if (fittedH > work.Height - 24)
+                    if (fittedH > maxH)
                     {
-                        fittedH = work.Height - 24;
+                        fittedH = maxH;
                         fittedW = Math.Round(fittedH * remoteAspect);
                     }
                     _isApplyingProgrammaticSize = true;
-                    Width = fittedW;
-                    Height = fittedH;
-                    _isApplyingProgrammaticSize = false;
+                    try
+                    {
+                        Width = fittedW;
+                        Height = fittedH;
+                    }
+                    finally
+                    {
+                        _isApplyingProgrammaticSize = false;
+                    }
                 });
             }
             catch

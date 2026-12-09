@@ -249,13 +249,14 @@ The transport and protocol core is shared Rust (`openuu-core`); each platform ha
 open ./build/OpenUU.app
 ```
 
-**macOS Client & Host (Intel x86_64)** — not shipped upstream; build it locally:
+**macOS Client & Host (Apple Silicon + Intel)**
 ```bash
-rustup target add x86_64-apple-darwin
-OPENUU_MAC_ARCH=x86_64 ./scripts/build-macos-dmg.sh
-# Output: ./build/release-v<version>/OpenUU-v<version>-macOS-x86_64.dmg
+./scripts/build-macos.sh                  # MACOS_ARCH=all by default: arm64 + x86_64
+MACOS_ARCH=arm64  ./scripts/build-macos.sh
+MACOS_ARCH=x86_64 ./scripts/build-macos.sh
+./scripts/package-release.sh              # → OpenUU-v<version>-macOS-{arm64,x86_64}.dmg
 ```
-On Apple Silicon the cross-compiled app needs Rosetta 2 to run locally; on Intel Macs it runs natively. The default arm64 flow is unchanged.
+`MACOS_ARCH` accepts `all` (default), `arm64`, or `x86_64`; builds land in `build/OpenUU.app` (arm64) and `build/OpenUU-x86_64.app`. A cross-compiled Intel build needs Rosetta 2 to run on Apple Silicon and runs natively on Intel Macs.
 
 **Windows Client & Host**
 ```powershell

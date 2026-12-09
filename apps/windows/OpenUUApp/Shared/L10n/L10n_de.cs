@@ -291,6 +291,8 @@ internal static class L10nStrings_de
         ["proxy.close_stream"] = "✕ Ausblenden",
         ["proxy.exit_desktop"] = "✕ Beenden",
         ["proxy.close_stream_tip"] = "Nur lokales Spiegelfenster schließen (Remote-App läuft weiter)",
+        ["proxy.dock_bar_above_tip"] = "Schwebende Symbolleiste außerhalb über das Fenster verschieben (verdeckt keine Menüs/Tabs)",
+        ["proxy.dock_bar_inside_tip"] = "Symbolleiste wieder im Fenster einblenden (bei Mauszeiger oben)",
         ["proxy.waiting_stream"] = "Warte auf Videostream...",
         ["proxy.drop_default"] = "Dateien zum Senden an Remote-Fenster ablegen",
         ["proxy.drop_multi"] = "{0} Dateien zum Senden an {1} ablegen",

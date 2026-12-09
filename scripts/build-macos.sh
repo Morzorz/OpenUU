@@ -2,42 +2,10 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo "0.9.3")"
-APP_BUILD="903"
-
-# arm64 stays the default; set OPENUU_MAC_ARCH=x86_64 to cross-compile an Intel build.
-OPENUU_MAC_ARCH="${OPENUU_MAC_ARCH:-arm64}"
-case "$OPENUU_MAC_ARCH" in
-  arm64)
-    CORE_LIB_DIR="../../target/release"
-    SWIFT_CACHE_DIR="/tmp/openuu-spm-cache"
-    CARGO_ARCH_FLAGS=()
-    SWIFT_ARCH_FLAGS=()
-    APP_DIR="$ROOT_DIR/build/OpenUU.app"
-    ;;
-  x86_64)
-    CORE_LIB_DIR="../../target/x86_64-apple-darwin/release"
-    SWIFT_CACHE_DIR="/tmp/openuu-spm-cache-x86_64"
-    CARGO_ARCH_FLAGS=(--target x86_64-apple-darwin)
-    SWIFT_ARCH_FLAGS=(--arch x86_64 --scratch-path /tmp/openuu-spm-scratch-x86_64)
-    APP_DIR="$ROOT_DIR/build/OpenUU-x86_64.app"
-    ;;
-  *)
-    echo "ERROR: OPENUU_MAC_ARCH must be arm64 or x86_64 (got: $OPENUU_MAC_ARCH)" >&2
-    exit 2
-    ;;
-esac
-export OPENUU_CORE_LIB_DIR="$CORE_LIB_DIR"
-# Keep native objects aligned with LSMinimumSystemVersion in Info.plist.
-export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
-
+APP_VERSION="$(tr -d '[:space:]' < "$ROOT_DIR/VERSION" 2>/dev/null || echo "0.9.7")"
+APP_BUILD="907"
 export PATH="$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/bin:$HOME/.cargo/bin:$PATH"
-if [ "$OPENUU_MAC_ARCH" = "arm64" ]; then
-  CLANG_CACHE_DIR="/tmp/openuu-clang-cache"
-else
-  CLANG_CACHE_DIR="/tmp/openuu-clang-cache-x86_64"
-fi
-export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$CLANG_CACHE_DIR}"
+export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-/tmp/openuu-clang-cache}"
 
 if [ -f "$ROOT_DIR/.env.local" ]; then
   set -a
@@ -46,22 +14,53 @@ if [ -f "$ROOT_DIR/.env.local" ]; then
   set +a
 fi
 
-echo "==> 1/3 Building openuu-core (Rust release staticlib for $OPENUU_MAC_ARCH)..."
-cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p openuu-core --release --offline ${CARGO_ARCH_FLAGS[@]+"${CARGO_ARCH_FLAGS[@]}"}
+echo "==> 1/3 Building openuu-core (Rust release staticlib)..."
+MACOS_ARCH="${MACOS_ARCH:-all}"
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
 
-echo "==> 2/3 Building OpenUUApp (macOS Swift release for $OPENUU_MAC_ARCH)..."
-SWIFT_BUILD_ARGS=(
-  --disable-sandbox
-  --cache-path "$SWIFT_CACHE_DIR"
-  --package-path "$ROOT_DIR/apps/macos"
-  -c release
-  ${SWIFT_ARCH_FLAGS[@]+"${SWIFT_ARCH_FLAGS[@]}"}
-)
-swift build "${SWIFT_BUILD_ARGS[@]}"
+mkdir -p "$ROOT_DIR/target/release"
+case "$MACOS_ARCH" in
+  all)
+    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p openuu-core --release --target aarch64-apple-darwin --offline
+    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p openuu-core --release --target x86_64-apple-darwin --offline
+    lipo -create \
+      "$ROOT_DIR/target/aarch64-apple-darwin/release/libopenuu_core.a" \
+      "$ROOT_DIR/target/x86_64-apple-darwin/release/libopenuu_core.a" \
+      -output "$ROOT_DIR/target/release/libopenuu_core.a"
+    BUILD_ARCHS=("arm64" "x86_64")
+    ;;
+  arm64)
+    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p openuu-core --release --target aarch64-apple-darwin --offline
+    cp "$ROOT_DIR/target/aarch64-apple-darwin/release/libopenuu_core.a" "$ROOT_DIR/target/release/libopenuu_core.a"
+    BUILD_ARCHS=("arm64")
+    ;;
+  x86_64)
+    cargo build --manifest-path "$ROOT_DIR/Cargo.toml" -p openuu-core --release --target x86_64-apple-darwin --offline
+    cp "$ROOT_DIR/target/x86_64-apple-darwin/release/libopenuu_core.a" "$ROOT_DIR/target/release/libopenuu_core.a"
+    BUILD_ARCHS=("x86_64")
+    ;;
+  *)
+    echo "ERROR: Unsupported MACOS_ARCH='$MACOS_ARCH' (use all, arm64, or x86_64)" >&2
+    exit 1
+    ;;
+esac
 
-BIN_PATH="$(swift build "${SWIFT_BUILD_ARGS[@]}" --show-bin-path)/OpenUUApp"
+package_macos_app() {
+  local ARCH="$1"
+  local APP_DIR="$2"
 
-echo "==> 3/3 Packaging standalone $APP_DIR ..."
+  echo "==> 2/3 Building OpenUUApp (macOS Swift release, arch=${ARCH})..."
+  swift build \
+    --disable-sandbox \
+    --cache-path /tmp/openuu-spm-cache \
+    --package-path "$ROOT_DIR/apps/macos" \
+    -c release \
+    --arch "$ARCH"
+
+  local BIN_PATH
+  BIN_PATH="$(swift build --disable-sandbox --cache-path /tmp/openuu-spm-cache --package-path "$ROOT_DIR/apps/macos" -c release --arch "$ARCH" --show-bin-path)/OpenUUApp"
+
+  echo "==> 3/3 Packaging standalone $APP_DIR (arch=${ARCH})..."
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" \
   "$APP_DIR/Contents/Resources/zh-Hans.lproj" \
@@ -235,14 +234,22 @@ if [ -z "$SIGN_ID" ]; then
   fi
 fi
 
-if [ -n "$SIGN_ID" ]; then
-  echo "==> Signing with persistent certificate: $SIGN_ID"
-  codesign --force --deep --sign "$SIGN_ID" "$APP_DIR"
-else
-  echo "==> WARNING: No persistent code-signing certificate found; falling back to ad-hoc signing (TCC permissions will reset on rebuild)."
-  codesign --force --deep --sign - "$APP_DIR"
-fi
+  if [ -n "$SIGN_ID" ]; then
+    echo "==> Signing with persistent certificate: $SIGN_ID"
+    codesign --force --deep --sign "$SIGN_ID" "$APP_DIR"
+  else
+    echo "==> WARNING: No persistent code-signing certificate found; falling back to ad-hoc signing (TCC permissions will reset on rebuild)."
+    codesign --force --deep --sign - "$APP_DIR"
+  fi
 
-echo "==> Done! Standalone $OPENUU_MAC_ARCH app created at:"
-echo "    $APP_DIR"
-echo "    Double-click it in Finder, drag to /Applications, or copy to your other Mac."
+  echo "==> Done! Standalone app created at:"
+  echo "    $APP_DIR ($(lipo -archs "$APP_DIR/Contents/MacOS/OpenUU"))"
+}
+
+for ARCH in "${BUILD_ARCHS[@]}"; do
+  if [ "$ARCH" = "arm64" ]; then
+    package_macos_app "arm64" "$ROOT_DIR/build/OpenUU.app"
+  else
+    package_macos_app "x86_64" "$ROOT_DIR/build/OpenUU-x86_64.app"
+  fi
+done

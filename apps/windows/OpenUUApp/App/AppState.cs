@@ -1145,8 +1145,8 @@ public sealed class AppState : ObservableBase, IDisposable
             StatusLog = L10n.T("state.err_empty_target");
             return null;
         }
-        ushort port = ushort.TryParse(QuickConnectPort.Trim(), out ushort p) && p > 0 ? p : (ushort)39481;
         var matched = DeviceBook.FindMatchingDevice(rawTarget);
+        ushort port = matched is { Port: > 0 } ? matched.Port : (ushort)39481;
         string typedPw = QuickConnectPassword.Trim();
         string password = !string.IsNullOrEmpty(typedPw) ? typedPw : (matched?.SavedPassword ?? "");
 
@@ -1175,7 +1175,6 @@ public sealed class AppState : ObservableBase, IDisposable
     {
         string target = peer.PreferredIp;
         QuickConnectTarget = target;
-        QuickConnectPort = peer.Port.ToString();
         var matched = DeviceBook.Devices.FirstOrDefault(d =>
             d.RemoteDeviceId == peer.DeviceId || d.Target == target);
         string pw = matched != null && !string.IsNullOrEmpty(matched.SavedPassword)

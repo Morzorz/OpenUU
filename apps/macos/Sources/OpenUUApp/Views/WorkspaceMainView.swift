@@ -617,8 +617,13 @@ struct RemoteControlHomeView: View {
                     Menu {
                         ForEach(deviceBook.devices) { dev in
                             Button("\(dev.alias) (\(dev.formattedTarget))") {
-                                state.quickConnectTarget = DeviceCodeFormatter.formatInput(dev.target)
-                                state.quickConnectPort = "\(dev.port)"
+                                let isDirectCustomPort = dev.port != 39481
+                                    && !dev.target.contains(":")
+                                    && !DeviceCodeFormatter.isDeviceCodeLike(dev.target)
+                                    && !dev.target.hasPrefix("openuu://")
+                                state.quickConnectTarget = isDirectCustomPort
+                                    ? "\(dev.target):\(dev.port)"
+                                    : DeviceCodeFormatter.formatInput(dev.target)
                                 state.quickConnectPassword = dev.savedPassword
                             }
                         }
@@ -647,47 +652,32 @@ struct RemoteControlHomeView: View {
                 )
             }
 
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(L10n.t("client.pw_label"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    HStack(spacing: 6) {
-                        Group {
-                            if state.isQuickPasswordRevealed {
-                                TextField(L10n.t("client.pw_placeholder"), text: $state.quickConnectPassword)
-                            } else {
-                                SecureField(L10n.t("client.pw_placeholder"), text: $state.quickConnectPassword)
-                            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text(L10n.t("client.pw_label"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 6) {
+                    Group {
+                        if state.isQuickPasswordRevealed {
+                            TextField(L10n.t("client.pw_placeholder"), text: $state.quickConnectPassword)
+                        } else {
+                            SecureField(L10n.t("client.pw_placeholder"), text: $state.quickConnectPassword)
                         }
-                        .font(.system(size: 13.5, design: .monospaced))
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit {
-                            state.connectFromQuickInput(autoOpenDesktop: false)
-                        }
-
-                        Button {
-                            state.isQuickPasswordRevealed.toggle()
-                        } label: {
-                            Image(systemName: state.isQuickPasswordRevealed ? "eye.slash" : "eye")
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.borderless)
-                        .help(state.isQuickPasswordRevealed ? L10n.t("client.pw_hide_help") : L10n.t("client.pw_show_help"))
                     }
-                }
+                    .font(.system(size: 13.5, design: .monospaced))
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit {
+                        state.connectFromQuickInput(autoOpenDesktop: false)
+                    }
 
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(L10n.t("client.port_label"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    TextField("39481", text: $state.quickConnectPort)
-                        .font(.system(size: 13.5, design: .monospaced))
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 74)
-                        .onSubmit {
-                            state.connectFromQuickInput(autoOpenDesktop: false)
-                        }
+                    Button {
+                        state.isQuickPasswordRevealed.toggle()
+                    } label: {
+                        Image(systemName: state.isQuickPasswordRevealed ? "eye.slash" : "eye")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(state.isQuickPasswordRevealed ? L10n.t("client.pw_hide_help") : L10n.t("client.pw_show_help"))
                 }
             }
 

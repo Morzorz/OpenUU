@@ -4,7 +4,81 @@ This file tracks key updates for each OpenUU release and stays in sync with GitH
 
 本文件记录 OpenUU 各版本的核心更新内容，并与 GitHub Releases 发布说明保持同步。自 `v0.7.15` 起，所有发布说明均同步提供**英文**与**简体中文**版本。
 
-## [v0.9.3-exp.3] - 2026-12-08 (Beta)
+## [v0.9.7-exp.1] - 2026-12-08 (Beta — Android Only)
+
+### English
+
+#### 🤖 Android Release Signing & Seamless Upgrade via APK v3 Key Rotation (#18)
+- **Official Release Build & Signing (`scripts/build-android.sh`, `OpenUUPrivServer.kt`)**:
+  - Switched Android release packaging from `assembleDebug` (`CN=Android Debug`, `isDebuggable=true`) to `assembleRelease` (`isDebuggable=false`), aligned with `zipalign -p 4`, and signed with a dedicated RSA-4096 Release certificate (`CN=OpenUU, O=onekb, C=CN`) using APK Signature Scheme v1/v2/v3.
+  - Enabled APK Signature Scheme v3 key rotation (`--rotation-min-sdk-version 28 --lineage`) from the legacy debug keystore so existing users on Android 9+ (and Android 8.x via v2 fallback) can upgrade in-place without uninstalling or losing paired devices/settings.
+  - Added `@SuppressLint("BlockedPrivateApi")` to the privileged ADB `app_process` helper (`setDisplayIdMethod` in `OpenUUPrivServer.kt`) so `lintVitalRelease` passes cleanly.
+- **Note**: This Beta pre-release only includes the Android APK (`OpenUU-v0.9.7-exp.1-Android-arm64.apk`) for verifying #18.
+
+### 简体中文
+
+#### 🤖 Android 正式 Release 签名与 v3 密钥轮换无缝升级（#18）
+- **切换为正式 Release 构建与签名（`scripts/build-android.sh`、`OpenUUPrivServer.kt`）**：
+  - 将 Android 发包流程由 `assembleDebug`（`CN=Android Debug`、`isDebuggable=true`）切换为 `assembleRelease`（移除调试标记），并在 `zipalign -p 4` 对齐后使用独立 RSA-4096 正式发布证书（`CN=OpenUU, O=onekb, C=CN`）进行 APK Signature Scheme v1/v2/v3 签名，解决部分机型安装时提示缺少正式签名的问题。
+  - 通过 APK Signature Scheme v3 密钥轮换链（`--rotation-min-sdk-version 28 --lineage`）衔接旧版签名，**已安装旧版的用户可直接覆盖升级，无需卸载重装，本地配对记录和设置完整保留**。
+  - 为 `OpenUUPrivServer.kt` 中用于 ADB `app_process` 提权的 `setDisplayId` 反射调用补充 `@SuppressLint("BlockedPrivateApi")`，确保 `lintVitalRelease` 检查通过。
+- **说明**：本 Beta 预发布版仅包含 Android 安装包（`OpenUU-v0.9.7-exp.1-Android-arm64.apk`），用于验证 #18 修复效果。
+
+---
+
+## [v0.9.5] - 2026-12-08
+
+### English
+
+#### 🪟 Fix Windows Remote Window Deformation on Drag/Resize End & Cross-Monitor DPI Switch (#3)
+- **Win32 `WM_ENTERSIZEMOVE` / `WM_EXITSIZEMOVE` / `WM_DPICHANGED` Lifecycle Guard (`ProxyWindow.xaml.cs`)**:
+  - Hooked `WndProc` on `ProxyWindow` to track interactive move/resize modal loops (`_isInSizeMoveLoop`) and defer `ScheduleAspectSettleFallback` until `WM_EXITSIZEMOVE`, sending the final logical window size first so remote windows no longer snap mid-drag or deform upon releasing the mouse or completing a pure window move.
+  - Ignored transient `SizeChanged` events and cancelled pending aspect-ratio settle tasks during `WM_DPICHANGED` (cross-monitor DPI changes) and maximized/minimized window state transitions.
+- **Per-Monitor DPI-Aware Work Area Bounds (`ProxyWindow.xaml.cs`)**:
+  - Updated `ScheduleAspectSettleFallback` to clamp against the active monitor's DIP work area (`Screen.FromHandle(_hwnd).WorkingArea` scaled by per-window DPI) instead of the primary monitor's `SystemParameters.WorkArea`, preventing multi-monitor size clamping distortion.
+
+#### 🛠️ Fix Windows Network & Logs Custom WAN Config Reset (#11)
+- **Unsaved Form Dirty Guard (`MainWindow.xaml`, `MainWindow.xaml.cs`)**:
+  - Added a `_wanFormDirty` flag across all 5 WAN configuration controls (`WanCoordBox`, `WanRelayBox`, `WanTokenBox`, `WanFallbackCheck`, `WanInsecureCheck`) so background UI refreshes (`SyncAllFromState()`) no longer overwrite unsaved edits when switching focus or clicking Save.
+  - Captured all 5 control values atomically before writing to state and persisting on Save.
+
+#### 🔄 Platform-Aware Update Prompts (macOS, Android, iOS)
+- **Skip Irrelevant Platform Updates (`AppUpdater.swift`, `AppUpdater.kt`, `MobileAppUpdater.swift`)**:
+  - Aligned macOS, Android, and iOS update detection with Windows so `hasUpdate` only triggers when the target release actually includes an installer/package for the current platform—preventing false update popups on single-platform releases.
+
+#### ✨ Streamlined Home Quick Connect UI & macOS Dual-Arch Packaging (#8)
+- **Removed Redundant Direct Port Box (`WorkspaceMainView.swift`, `OpenUUApp.swift`, `MainWindow.xaml`, `MainWindow.xaml.cs`, `AppState.cs`)**:
+  - Removed the legacy standalone port input box from the macOS and Windows Home Quick Connect card so the password field spans the full width, matching iOS and Android (`host:port` direct connect remains supported).
+- **Apple Silicon (`arm64`) + Intel (`x86_64`) DMGs**:
+  - Built and published both `OpenUU-v0.9.5-macOS-arm64.dmg` and `OpenUU-v0.9.5-macOS-x86_64.dmg`.
+
+### 简体中文
+
+#### 🪟 修复 Windows 远程窗口拖拽/缩放松手变形与跨显示器 DPI 切换异常（#3）
+- **Win32 `WM_ENTERSIZEMOVE` / `WM_EXITSIZEMOVE` / `WM_DPICHANGED` 生命周期保护（`ProxyWindow.xaml.cs`）**：
+  - 在 `ProxyWindow` 中接入 `WndProc` 监听窗口交互式移动/缩放循环（`_isInSizeMoveLoop`），在拖拽缩放边框期间暂缓比例回弹校准（`ScheduleAspectSettleFallback`），待松手触发 `WM_EXITSIZEMOVE` 时先同步最终逻辑尺寸再执行兜底比例收敛，彻底消除拖拽中途回弹、纯移动触发变形及缩放松手瞬间的画面拉伸变形。
+  - 在跨屏幕触发 `WM_DPICHANGED` 或处于最大化/最小化非普通窗口状态时，自动忽略瞬态 `SizeChanged` 事件并取消待执行的比例校准任务，避免向远端误发错误尺寸。
+- **多显示器独立 DPI 工作区边界计算（`ProxyWindow.xaml.cs`）**：
+  - 将比例校准中的工作区上限从主屏幕 `SystemParameters.WorkArea` 升级为当前窗口所在显示器的逻辑 DIP 工作区（`Screen.FromHandle(_hwnd).WorkingArea` 结合窗口实时 DPI 换算），解决副屏不同分辨率/缩放比下被主屏尺寸错误截断变形的问题。
+
+#### 🛠️ 修复 Windows「网络与日志」自建 Coord / Relay / Token 自动回弹无法保存（#11）
+- **网络配置表单脏状态保护（`MainWindow.xaml`、`MainWindow.xaml.cs`）**：
+  - 为 5 个网络配置控件（Coord / Relay / Token 输入框及两个开关）引入 `_wanFormDirty` 脏标记，用户编辑期间后台 `SyncAllFromState()` 不再覆写未保存内容，防止切换输入框或点击保存时内容回弹为官方默认值。
+  - 点击「保存网络配置」时先一次性读取全部 5 个控件值，再统一写入状态并持久化。
+
+#### 🔄 跨端更新提示按平台安装包精准触发（macOS / Android / iOS）
+- **无本平台安装包时不弹窗（`AppUpdater.swift`、`AppUpdater.kt`、`MobileAppUpdater.swift`）**：
+  - 将 macOS、Android、iOS 三端更新检测逻辑与 Windows 对齐，仅当目标 Release 包含当前平台对应的安装包时才判定为有更新，避免单端发布时误向无关平台弹窗。
+
+#### ✨ 精简首页快速连接界面 & macOS 双架构同步打包（#8）
+- **移除首页冗余端口输入框（`WorkspaceMainView.swift`、`OpenUUApp.swift`、`MainWindow.xaml`、`MainWindow.xaml.cs`、`AppState.cs`）**：
+  - 移除 macOS 与 Windows 首页「快速连接」卡片中的历史遗留独立端口输入框，密码框拉满整行，与 iOS / Android 保持一致（直连仍支持 `域名:端口` / `IP:端口`）。
+- **Apple Silicon (`arm64`) + Intel (`x86_64`) 双安装包**：
+  - 同步构建并发布 `OpenUU-v0.9.5-macOS-arm64.dmg` 与 `OpenUU-v0.9.5-macOS-x86_64.dmg`。
+
+---
+
+## [v0.9.3] - 2026-12-08
 
 ### English
 

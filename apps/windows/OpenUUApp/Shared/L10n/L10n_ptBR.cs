@@ -291,6 +291,8 @@ internal static class L10nStrings_ptBR
         ["proxy.close_stream"] = "✕ Ocultar",
         ["proxy.exit_desktop"] = "✕ Sair do remoto",
         ["proxy.close_stream_tip"] = "Fechar apenas a janela local espelhada (mantém o app remoto aberto)",
+        ["proxy.dock_bar_above_tip"] = "Mover a barra flutuante para fora acima da janela (não cobre menus ou abas)",
+        ["proxy.dock_bar_inside_tip"] = "Voltar a barra para dentro da janela (mostrar ao passar o mouse)",
         ["proxy.waiting_stream"] = "Aguardando fluxo de vídeo...",
         ["proxy.drop_default"] = "Solte arquivos para enviar à janela remota",
         ["proxy.drop_multi"] = "Solte {0} arquivos para enviar para {1}",

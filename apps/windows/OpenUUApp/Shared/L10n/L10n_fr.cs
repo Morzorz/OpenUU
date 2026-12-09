@@ -291,6 +291,8 @@ internal static class L10nStrings_fr
         ["proxy.close_stream"] = "✕ Masquer",
         ["proxy.exit_desktop"] = "✕ Quitter",
         ["proxy.close_stream_tip"] = "Ferme uniquement l'affichage local (l'app distante reste ouverte)",
+        ["proxy.dock_bar_above_tip"] = "Placer la barre flottante au-dessus de la fenêtre (ne masque plus la barre de menus/onglets)",
+        ["proxy.dock_bar_inside_tip"] = "Replacer la barre dans la fenêtre (affichage au survol)",
         ["proxy.waiting_stream"] = "En attente du flux vidéo...",
         ["proxy.drop_default"] = "Déposer des fichiers pour envoyer vers la fenêtre distante",
         ["proxy.drop_multi"] = "Déposer {0} fichiers pour envoyer vers {1}",
