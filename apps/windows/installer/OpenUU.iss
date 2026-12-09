@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "0.9.3"
+  #define MyAppVersion "0.9.7"
 #endif
 
 #ifndef PublishDir

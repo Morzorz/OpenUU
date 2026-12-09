@@ -8,6 +8,7 @@ REL_DIR="$ROOT_DIR/build/release-v${RELEASE_VERSION}"
 
 for required in \
   "$ROOT_DIR/build/OpenUU.app" \
+  "$ROOT_DIR/build/OpenUU-x86_64.app" \
   "$ROOT_DIR/build/OpenUU-Android.apk" \
   "$ROOT_DIR/build/OpenUUMobile-iOS.app"
 do
@@ -21,7 +22,7 @@ done
 rm -rf "$REL_DIR"
 mkdir -p "$REL_DIR"
 
-echo "==> 1/4 Packaging OpenUU-v${RELEASE_VERSION}-macOS-arm64.dmg ..."
+echo "==> 1/5 Packaging OpenUU-v${RELEASE_VERSION}-macOS-arm64.dmg ..."
 DMG_STAGE="$(mktemp -d "/tmp/openuu-dmg-stage.XXXXXX")"
 trap 'rm -rf "$DMG_STAGE"' EXIT
 ditto "$ROOT_DIR/build/OpenUU.app" "$DMG_STAGE/OpenUU.app"
@@ -33,10 +34,21 @@ hdiutil create \
   -format UDZO \
   "$REL_DIR/OpenUU-v${RELEASE_VERSION}-macOS-arm64.dmg"
 
-echo "==> 2/4 Copying OpenUU-v${RELEASE_VERSION}-Android-arm64.apk ..."
+echo "==> 2/5 Packaging OpenUU-v${RELEASE_VERSION}-macOS-x86_64.dmg ..."
+rm -rf "$DMG_STAGE"/*
+ditto "$ROOT_DIR/build/OpenUU-x86_64.app" "$DMG_STAGE/OpenUU.app"
+ln -s /Applications "$DMG_STAGE/Applications"
+hdiutil create \
+  -volname "OpenUU v${RELEASE_VERSION} (Intel)" \
+  -srcfolder "$DMG_STAGE" \
+  -ov \
+  -format UDZO \
+  "$REL_DIR/OpenUU-v${RELEASE_VERSION}-macOS-x86_64.dmg"
+
+echo "==> 3/5 Copying OpenUU-v${RELEASE_VERSION}-Android-arm64.apk ..."
 cp "$ROOT_DIR/build/OpenUU-Android.apk" "$REL_DIR/OpenUU-v${RELEASE_VERSION}-Android-arm64.apk"
 
-echo "==> 3/4 Packaging OpenUU-v${RELEASE_VERSION}-iOS-unsigned.ipa ..."
+echo "==> 4/5 Packaging OpenUU-v${RELEASE_VERSION}-iOS-unsigned.ipa ..."
 IPA_STAGE="$(mktemp -d "/tmp/openuu-ipa-stage.XXXXXX")"
 mkdir -p "$IPA_STAGE/Payload"
 ditto "$ROOT_DIR/build/OpenUUMobile-iOS.app" "$IPA_STAGE/Payload/OpenUUMobile.app"
@@ -88,7 +100,7 @@ WEBEOF
   rm -rf "$WEB_STAGE"
 fi
 
-echo "==> 4/4 Generating SHA256SUMS.txt ..."
+echo "==> 5/5 Generating SHA256SUMS.txt ..."
 (
   cd "$REL_DIR"
   shasum -a 256 OpenUU-v${RELEASE_VERSION}-* > SHA256SUMS.txt
